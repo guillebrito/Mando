@@ -4248,6 +4248,71 @@
       border: 1px solid var(--status-ok);
       border-radius: var(--radius-pill);
       padding: 2px 8px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    #audioHubModal .audio-modal-head {
+      gap: 8px;
+      flex-wrap: nowrap;
+      min-width: 0;
+    }
+    #audioHubModal .audio-modal-head .tag {
+      white-space: nowrap;
+    }
+    .phone-mic-btn {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-control);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+    }
+    .phone-mic-btn:active {
+      background: var(--bg-hover);
+    }
+    .phone-mic-btn svg {
+      flex-shrink: 0;
+    }
+    .phone-mic-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-disabled);
+      flex-shrink: 0;
+      transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+    }
+    .phone-mic-btn.connecting {
+      background: var(--status-warn-bg);
+      border-color: var(--status-warn);
+      color: var(--status-warn);
+    }
+    .phone-mic-btn.connecting .phone-mic-dot {
+      background: var(--status-warn);
+      animation: phoneMicPulse 1.1s ease-in-out infinite;
+    }
+    .phone-mic-btn.active {
+      background: var(--status-ok-bg);
+      border-color: var(--status-ok);
+      color: var(--status-ok);
+    }
+    .phone-mic-btn.active .phone-mic-dot {
+      background: var(--status-ok);
+      box-shadow: 0 0 8px var(--status-ok);
+      animation: phoneMicPulse 1.8s ease-in-out infinite;
+    }
+    @keyframes phoneMicPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
     }
 
     /* ==================== FEATURE #6: DISCORD VOICE BAR & MODAL ==================== */

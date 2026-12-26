@@ -514,6 +514,7 @@ namespace PCMonitor
             try { if (IndexWatcher != null) { IndexWatcher.EnableRaisingEvents = false; IndexWatcher.Dispose(); IndexWatcher = null; } } catch { }
             try { if (UiWatcher != null) { UiWatcher.EnableRaisingEvents = false; UiWatcher.Dispose(); UiWatcher = null; } } catch { }
             try { PipManager.RestoreHiddenWindow(); } catch { }
+            try { PhoneMicManager.StopActiveStream(); } catch { }
             try { if (Listener != null) Listener.Stop(); } catch { }
             StopNvidiaProcess();
         }
@@ -2480,6 +2481,7 @@ namespace PCMonitor
                    path == "/api/volume" || path == "/api/volume/step" ||
                    path == "/api/volume/mute" || path == "/api/audio/select" ||
                    path == "/api/audio/select-input" ||
+                   path == "/api/audio/phonemic/stop" || path == "/api/audio/phonemic/stream" ||
                    path == "/api/audio/appvol" || path == "/api/audio/appmute" ||
                    path == "/api/action" || path == "/api/search" || path == "/api/games/launch" ||
                    path == "/api/discord/action" || path == "/api/demo/toggle" ||
@@ -2514,6 +2516,7 @@ namespace PCMonitor
             TcpClient client = (TcpClient)obj;
             NetworkStream stream = null;
             bool handedOffToPip = false;
+            bool handedOffToMic = false;
             try
             {
                 client.NoDelay = true;
@@ -2710,6 +2713,11 @@ namespace PCMonitor
                             string json = AudioManager.GetCaptureDevicesJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
+                        else if (path == "/api/audio/phonemic/status")
+                        {
+                            string json = PhoneMicManager.GetStatusJson();
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
                         else if (path == "/api/audio/sessions")
                         {
                             bool ytMusicOpen;
@@ -2874,6 +2882,45 @@ namespace PCMonitor
                                 string devName = AudioManager.SelectCaptureDevice(devId);
                                 string resp = "{\"ok\":true,\"message\":\"Micrófono: " + Esc(devName) + "\"}";
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/audio/phonemic/stop")
+                            {
+                                PhoneMicManager.StopActiveStream();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/audio/phonemic/stream")
+                            {
+                                string rateParam = GetQueryParam(query, "rate");
+                                string nameParam = GetQueryParam(query, "name");
+                                TcpClient micClient = client;
+                                NetworkStream micStream = stream;
+                                Thread micThread = new Thread(delegate()
+                                {
+                                    try
+                                    {
+                                        PhoneMicManager.HandleStream(micClient, micStream, rateParam, nameParam);
+                                    }
+                                    catch { }
+                                    finally
+                                    {
+                                        try { if (micStream != null) micStream.Dispose(); } catch { }
+                                        try { if (micClient != null) micClient.Close(); } catch { }
+                                    }
+                                });
+                                micThread.Name = "PhoneMicStream";
+                                micThread.Priority = ThreadPriority.AboveNormal;
+                                micThread.IsBackground = true;
+                                handedOffToMic = true;
+                                try
+                                {
+                                    micThread.Start();
+                                }
+                                catch
+                                {
+                                    handedOffToMic = false;
+                                    throw;
+                                }
+                                return;
                             }
                             else if (path == "/api/audio/appvol")
                             {
@@ -3168,7 +3215,7 @@ namespace PCMonitor
             catch { }
             finally
             {
-                if (!handedOffToPip)
+                if (!handedOffToPip && !handedOffToMic)
                 {
                     try { if (stream != null) stream.Dispose(); } catch { }
                     try { client.Close(); } catch { }

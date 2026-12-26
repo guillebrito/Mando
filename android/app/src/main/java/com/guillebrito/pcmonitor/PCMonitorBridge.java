@@ -56,6 +56,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -137,6 +138,7 @@ public class PCMonitorBridge {
     private long lastAutoIrElapsedMs = 0L;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer speechRecognizer;
+    private PhoneMicStreamer phoneMicStreamer;
     private volatile boolean voiceListening = false;
     private volatile String activeVoiceSource = "";
     private volatile boolean destroyed = false;
@@ -169,6 +171,12 @@ public class PCMonitorBridge {
         this.httpPool = new ThreadPoolExecutor(
                 4, 4, 25L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
         this.httpPool.allowCoreThreadTimeOut(true);
+        this.phoneMicStreamer = new PhoneMicStreamer(new PhoneMicStreamer.Listener() {
+            @Override
+            public void onState(String state, String message) {
+                emitPhoneMicEvent(state, message);
+            }
+        });
         try {
             this.cameraManager = (CameraManager) appContext.getSystemService(Context.CAMERA_SERVICE);
             if (this.cameraManager != null) {
@@ -182,6 +190,7 @@ public class PCMonitorBridge {
 
     public void shutdown() {
         destroyed = true;
+        stopPhoneMic();
         voiceListening = false;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             destroySpeechRecognizerInternal();
@@ -1553,6 +1562,74 @@ public class PCMonitorBridge {
         emitVoiceState("error", message, "[]", source);
     }
 
+    void notifyPhoneMicError(String message) {
+        emitPhoneMicEvent("error", message);
+    }
+
+    private void emitPhoneMicEvent(String state, String message) {
+        if (destroyed || webView == null) return;
+        String script = "if (typeof window.onNativePhoneMicEvent === 'function') { window.onNativePhoneMicEvent("
+                + quoteJs(state != null ? state : "") + ", "
+                + quoteJs(message != null ? message : "") + "); }";
+        postJs(script);
+    }
+
+    @JavascriptInterface
+    public boolean startPhoneMic() {
+        if (destroyed) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).requestRecordAudioPermission("phonemic");
+            } else {
+                emitPhoneMicEvent("error", "Falta permiso de micrófono");
+            }
+            return false;
+        }
+        if (voiceListening) {
+            final String prevSource = activeVoiceSource;
+            voiceListening = false;
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                destroySpeechRecognizerInternal();
+                emitVoiceState("idle", "", "[]", prevSource);
+            } else {
+                final CountDownLatch latch = new CountDownLatch(1);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            destroySpeechRecognizerInternal();
+                            emitVoiceState("idle", "", "[]", prevSource);
+                        } finally {
+                            latch.countDown();
+                        }
+                    }
+                });
+                try {
+                    latch.await(300L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                }
+            }
+        }
+        if (phoneMicStreamer == null) {
+            emitPhoneMicEvent("error", "No se pudo iniciar micrófono");
+            return false;
+        }
+        return phoneMicStreamer.start(getServerUrl());
+    }
+
+    @JavascriptInterface
+    public void stopPhoneMic() {
+        if (phoneMicStreamer != null) {
+            phoneMicStreamer.stop();
+        }
+    }
+
+    @JavascriptInterface
+    public boolean isPhoneMicActive() {
+        return phoneMicStreamer != null && phoneMicStreamer.isActive();
+    }
+
     private void emitVoiceState(String state, String text, String candidatesJsonArray, String source) {
         if (destroyed) return;
         String cands = (candidatesJsonArray != null && !candidatesJsonArray.isEmpty()) ? candidatesJsonArray : "[]";
@@ -1652,6 +1729,9 @@ public class PCMonitorBridge {
                 emitVoiceState("error", "Falta permiso de micrófono", "[]", src);
             }
             return false;
+        }
+        if (isPhoneMicActive()) {
+            stopPhoneMic();
         }
 
         Runnable startTask = new Runnable() {

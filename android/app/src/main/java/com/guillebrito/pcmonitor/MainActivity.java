@@ -978,7 +978,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         pendingVoiceSource = src;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             if (bridge != null) {
-                bridge.startVoiceCommand(src);
+                if ("phonemic".equals(src)) {
+                    bridge.startPhoneMic();
+                } else {
+                    bridge.startVoiceCommand(src);
+                }
             }
             return;
         }
@@ -988,14 +992,22 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (isFinishing() || isDestroyed()) return;
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     if (bridge != null) {
-                        bridge.startVoiceCommand(src);
+                        if ("phonemic".equals(src)) {
+                            bridge.startPhoneMic();
+                        } else {
+                            bridge.startVoiceCommand(src);
+                        }
                     }
                 } else {
                     try {
                         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
                     } catch (Exception ignored) {
                         if (bridge != null) {
-                            bridge.notifyVoiceError("Permiso de micrófono denegado", src);
+                            if ("phonemic".equals(src)) {
+                                bridge.notifyPhoneMicError("Permiso de micrófono denegado");
+                            } else {
+                                bridge.notifyVoiceError("Permiso de micrófono denegado", src);
+                            }
                         }
                     }
                 }
@@ -1012,11 +1024,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             if (granted) {
                 if (bridge != null) {
-                    bridge.startVoiceCommand(pendingVoiceSource);
+                    if ("phonemic".equals(pendingVoiceSource)) {
+                        bridge.startPhoneMic();
+                    } else {
+                        bridge.startVoiceCommand(pendingVoiceSource);
+                    }
                 }
             } else {
                 if (bridge != null) {
-                    bridge.notifyVoiceError("Permiso de micrófono denegado", pendingVoiceSource);
+                    if ("phonemic".equals(pendingVoiceSource)) {
+                        bridge.notifyPhoneMicError("Permiso de micrófono denegado");
+                    } else {
+                        bridge.notifyVoiceError("Permiso de micrófono denegado", pendingVoiceSource);
+                    }
                 }
             }
         }

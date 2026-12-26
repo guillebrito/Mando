@@ -1367,6 +1367,132 @@
     let mixerDraggingProc = null;
     let mixerDragClearTimer = null;
     const appVolTimers = {};
+    let phoneMicState = 'stopped';
+    let phoneMicRefreshTimer = null;
+
+    function updatePhoneMicBtnUI(state) {
+      const next = (state === 'streaming' || state === 'connecting') ? state : 'stopped';
+      phoneMicState = next;
+      const btn = document.getElementById('btnPhoneMic');
+      const lbl = document.getElementById('phoneMicLabel');
+      if (btn) {
+        btn.classList.toggle('connecting', next === 'connecting');
+        btn.classList.toggle('active', next === 'streaming');
+        btn.setAttribute('aria-pressed', (next === 'streaming' || next === 'connecting') ? 'true' : 'false');
+      }
+      if (lbl) {
+        if (next === 'streaming') {
+          lbl.textContent = 'Mic Activo';
+        } else if (next === 'connecting') {
+          lbl.textContent = 'Conectando...';
+        } else {
+          lbl.textContent = 'Mic Celular';
+        }
+      }
+    }
+
+    function schedulePhoneMicInputsRefresh() {
+      clearTimeout(phoneMicRefreshTimer);
+      phoneMicRefreshTimer = setTimeout(function () {
+        lastAudioInputsSig = '';
+        loadAudioHubInputs(true);
+      }, 350);
+    }
+
+    window.onNativePhoneMicEvent = function (state, msg) {
+      const prev = phoneMicState;
+      const s = String(state || '').toLowerCase();
+      if (s === 'error') {
+        updatePhoneMicBtnUI('stopped');
+        showToast(msg || 'Error de micrófono', 'error');
+        if (prev === 'streaming' || prev === 'connecting') {
+          schedulePhoneMicInputsRefresh();
+        }
+        return;
+      }
+      if (s === 'streaming') {
+        updatePhoneMicBtnUI('streaming');
+        if (prev !== 'streaming') {
+          showToast('Micrófono celular activo', 'success');
+        }
+        schedulePhoneMicInputsRefresh();
+        return;
+      }
+      if (s === 'connecting') {
+        updatePhoneMicBtnUI('connecting');
+        return;
+      }
+      updatePhoneMicBtnUI('stopped');
+      if ((prev === 'streaming' || prev === 'connecting') && msg) {
+        showToast(msg);
+      }
+      schedulePhoneMicInputsRefresh();
+    };
+
+    function togglePhoneMic() {
+      if (phoneMicState === 'streaming' || phoneMicState === 'connecting') {
+        if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.stopPhoneMic === 'function') {
+          try {
+            window.PCMonitorNative.stopPhoneMic();
+          } catch (e) {}
+        }
+        apiFetch('/api/audio/phonemic/stop', { method: 'POST' }).catch(function () {});
+        updatePhoneMicBtnUI('stopped');
+        schedulePhoneMicInputsRefresh();
+        return;
+      }
+      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.startPhoneMic !== 'function') {
+        showToast('Usá la app Android para el micrófono');
+        return;
+      }
+      updatePhoneMicBtnUI('connecting');
+      try {
+        const ok = window.PCMonitorNative.startPhoneMic();
+        if (ok === false && phoneMicState === 'connecting') {
+          updatePhoneMicBtnUI('stopped');
+        }
+      } catch (e) {
+        updatePhoneMicBtnUI('stopped');
+        showToast('Error de micrófono', 'error');
+      }
+    }
+
+    async function pollPhoneMicStatus() {
+      let nativeActive = null;
+      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.isPhoneMicActive === 'function') {
+        try {
+          nativeActive = !!window.PCMonitorNative.isPhoneMicActive();
+        } catch (e) {
+          nativeActive = null;
+        }
+      }
+      try {
+        const res = await apiFetch('/api/audio/phonemic/status', { cache: 'no-store' });
+        if (!res || !res.ok) return;
+        const d = await res.json();
+        const serverStreaming = !!(d && d.streaming);
+        const serverActive = !!(d && d.active);
+        if (nativeActive === true) {
+          updatePhoneMicBtnUI(serverStreaming ? 'streaming' : (phoneMicState === 'streaming' ? 'streaming' : 'connecting'));
+        } else if (nativeActive === false) {
+          if (phoneMicState !== 'connecting' || !serverActive) {
+            updatePhoneMicBtnUI(serverStreaming ? 'streaming' : 'stopped');
+          }
+        } else {
+          if (serverStreaming) {
+            updatePhoneMicBtnUI('streaming');
+          } else if (serverActive) {
+            updatePhoneMicBtnUI('connecting');
+          } else {
+            updatePhoneMicBtnUI('stopped');
+          }
+        }
+      } catch (e) {
+        if (nativeActive === false && phoneMicState === 'streaming') {
+          updatePhoneMicBtnUI('stopped');
+        }
+      }
+    }
 
     function setAudioInputsDrawerOpen(open, fromUser) {
       audioInputsOpen = !!open;
@@ -1411,6 +1537,7 @@
       loadAudioHubDevices(false);
       loadAudioHubInputs(true);
       loadAudioHubSessions(false);
+      pollPhoneMicStatus();
       clearInterval(audioHubTimer);
       audioHubTimer = setInterval(() => {
         if (appHidden || document.hidden || pcOfflineMode) return;
@@ -1418,6 +1545,7 @@
           loadAudioHubDevices(true);
           loadAudioHubInputs(true);
           loadAudioHubSessions(true);
+          pollPhoneMicStatus();
         }
       }, 2200);
     }
@@ -1429,6 +1557,7 @@
       loadAudioHubDevices(false);
       loadAudioHubInputs(!audioInputsOpen);
       loadAudioHubSessions(false);
+      pollPhoneMicStatus();
     }
 
     function closeAudioHubModal() {

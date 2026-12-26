@@ -391,6 +391,20 @@ namespace PCMonitor
             }
         }
 
+        private static bool IsVirtualCableCaptureName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("CABLE Output", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static string FindVirtualCableCaptureDeviceId()
+        {
+            string id = FindCaptureDeviceIdByName("CABLE Output");
+            if (!string.IsNullOrEmpty(id)) return id;
+            return FindCaptureDeviceIdByName("VB-Audio Virtual Cable");
+        }
+
         public static string GetPlaybackDevicesJson()
         {
             return GetDevicesJsonByFlow(eRender);
@@ -462,6 +476,21 @@ namespace PCMonitor
                                     if (d.GetId(out id) >= 0 && id != null)
                                     {
                                         string name = GetDeviceFriendlyName(d);
+                                        if (dataFlow == eRender && !string.IsNullOrEmpty(name) &&
+                                            (name.IndexOf("CABLE Input", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                             name.IndexOf("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                             name.IndexOf("CABLE In", StringComparison.OrdinalIgnoreCase) >= 0))
+                                        {
+                                            continue;
+                                        }
+                                        if (dataFlow == eCapture && IsVirtualCableCaptureName(name))
+                                        {
+                                            if (!PhoneMicManager.IsActiveOrStreaming)
+                                            {
+                                                continue;
+                                            }
+                                            name = PhoneMicManager.GetDisplayName();
+                                        }
                                         if (written > 0) sb.Append(",");
                                         sb.Append("{\"id\":\"").Append(Program.Esc(id)).Append("\",");
                                         sb.Append("\"name\":\"").Append(Program.Esc(name)).Append("\",");
@@ -555,6 +584,121 @@ namespace PCMonitor
             return "";
         }
 
+        public static string GetDefaultCaptureDeviceId()
+        {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice currentDev = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                if (enumerator.GetDefaultAudioEndpoint(eCapture, eMultimedia, out currentDev) >= 0 && currentDev != null)
+                {
+                    string id;
+                    if (currentDev.GetId(out id) >= 0 && !string.IsNullOrEmpty(id)) return id;
+                }
+                ReleaseCom(currentDev);
+                currentDev = null;
+                if (enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications, out currentDev) >= 0 && currentDev != null)
+                {
+                    string id;
+                    if (currentDev.GetId(out id) >= 0 && !string.IsNullOrEmpty(id)) return id;
+                }
+                return "";
+            }
+            catch { return ""; }
+            finally
+            {
+                ReleaseCom(currentDev);
+                ReleaseCom(enumerator);
+            }
+        }
+
+        public static string FindCaptureDeviceIdByName(string containsName)
+        {
+            if (string.IsNullOrEmpty(containsName)) return "";
+            IMMDeviceEnumerator enumerator = null;
+            IMMDeviceCollection col = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                if (enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
+                    return "";
+                uint count;
+                if (col.GetCount(out count) < 0) return "";
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice d = null;
+                    try
+                    {
+                        if (col.Item(i, out d) >= 0 && d != null)
+                        {
+                            string id;
+                            if (d.GetId(out id) >= 0 && id != null)
+                            {
+                                string name = GetDeviceFriendlyName(d);
+                                if (!string.IsNullOrEmpty(name) && name.IndexOf(containsName, StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    return id;
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseCom(d);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(enumerator);
+            }
+            return "";
+        }
+
+        public static string GetCaptureDeviceNameById(string targetId)
+        {
+            if (string.IsNullOrEmpty(targetId)) return "";
+            IMMDeviceEnumerator enumerator = null;
+            IMMDeviceCollection col = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                if (enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
+                    return "";
+                uint count;
+                if (col.GetCount(out count) < 0) return "";
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice d = null;
+                    try
+                    {
+                        if (col.Item(i, out d) >= 0 && d != null)
+                        {
+                            string id;
+                            if (d.GetId(out id) >= 0 && string.Equals(id, targetId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return GetDeviceFriendlyName(d);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseCom(d);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(enumerator);
+            }
+            return "";
+        }
+
         public static string SelectPlaybackDevice(string targetId)
         {
             return SelectDeviceByFlow(targetId, eRender);
@@ -609,6 +753,11 @@ namespace PCMonitor
                     || policy.SetDefaultEndpoint(targetId, eCommunications) < 0)
                 {
                     return "Error al cambiar audio";
+                }
+
+                if (dataFlow == eCapture && IsVirtualCableCaptureName(matchedName))
+                {
+                    return PhoneMicManager.GetDisplayName();
                 }
 
                 int paren = matchedName.IndexOf('(');
