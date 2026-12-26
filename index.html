@@ -260,6 +260,17 @@
             <button class="hw-bright-btn" data-b="1" onclick="setHardwareBrightness(1)">100%</button>
           </div>
         </div>
+        <div class="hw-auto-curve-row" id="hwAutoCurveRow">
+          <div class="hw-auto-curve-head">
+            <span class="hw-bright-lbl">Curva Auto</span>
+            <span class="hw-auto-curve-val" id="hwAutoCurveVal">100%</span>
+          </div>
+          <div class="hw-auto-curve-ctrl">
+            <button type="button" class="hw-bright-btn hw-curve-step" onclick="nudgeAutoBrightnessScale(-0.1)">−</button>
+            <input type="range" id="autoBrightCurveSlider" class="hw-curve-slider" min="25" max="140" step="5" value="100" oninput="setAutoBrightnessScale(this.value / 100, true)" onchange="setAutoBrightnessScale(this.value / 100, false)">
+            <button type="button" class="hw-bright-btn hw-curve-step" onclick="nudgeAutoBrightnessScale(0.1)">+</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

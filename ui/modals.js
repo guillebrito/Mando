@@ -312,6 +312,7 @@
     const OLED_DIM_KEY = 'pcmonitor_oled_dim';
     const ECO_MODE_KEY = 'pcmonitor_eco_mode';
     const HW_BRIGHT_KEY = 'pcmonitor_hw_brightness';
+    const HW_AUTO_CURVE_KEY = 'pcmonitor_hw_auto_curve_v1';
 
     let oledDimOn = (function () {
       try { return localStorage.getItem(OLED_DIM_KEY) === '1'; } catch (e) { return false; }
@@ -325,6 +326,38 @@
         return (!isNaN(raw) && ((raw >= 0.03 && raw <= 1) || raw < 0)) ? raw : -1;
       } catch (e) { return -1; }
     })();
+    let autoBrightnessScale = (function () {
+      try {
+        const raw = parseFloat(localStorage.getItem(HW_AUTO_CURVE_KEY));
+        if (!isNaN(raw) && raw >= 0.25 && raw <= 1.4) {
+          return Math.round(raw * 20) / 20;
+        }
+      } catch (e) {}
+      return 1.0;
+    })();
+    let autoCurveUiRefreshTimer = null;
+    let autoCurveLivePollTimer = null;
+
+    function startAutoCurveLivePoll() {
+      stopAutoCurveLivePoll();
+      if (!IS_NATIVE_APK) return;
+      syncAutoCurveUI();
+      autoCurveLivePollTimer = setInterval(function () {
+        const pm = document.getElementById('powerModal');
+        if (!pm || !pm.classList.contains('open')) {
+          stopAutoCurveLivePoll();
+          return;
+        }
+        syncAutoCurveUI();
+      }, 650);
+    }
+
+    function stopAutoCurveLivePoll() {
+      if (autoCurveLivePollTimer) {
+        clearInterval(autoCurveLivePollTimer);
+        autoCurveLivePollTimer = null;
+      }
+    }
 
     function applyNativeBrightness(val) {
       if (IS_NATIVE_APK && typeof window.PCMonitorNative.setScreenBrightness === 'function') {
@@ -332,14 +365,79 @@
       }
     }
 
+    function applyNativeAutoCurve(scale) {
+      if (IS_NATIVE_APK && typeof window.PCMonitorNative.setAutoBrightnessScale === 'function') {
+        try { window.PCMonitorNative.setAutoBrightnessScale(scale); } catch (e) {}
+      }
+    }
+
+    function syncAutoCurveUI() {
+      const row = document.getElementById('hwAutoCurveRow');
+      if (row) {
+        row.style.display = IS_NATIVE_APK ? 'flex' : 'none';
+        row.classList.toggle('is-dimmed', oledDimOn || userBrightnessPref >= 0);
+      }
+      const pct = Math.round(autoBrightnessScale * 100);
+      const slider = document.getElementById('autoBrightCurveSlider');
+      if (slider && String(slider.value) !== String(pct)) {
+        slider.value = String(pct);
+      }
+      const valEl = document.getElementById('hwAutoCurveVal');
+      if (!valEl) return;
+      let txt = (!oledDimOn && userBrightnessPref < 0)
+        ? ('AUTO ' + pct + '%')
+        : ('FIJO (mové para volver a Auto) · ' + pct + '%');
+      if (!oledDimOn && userBrightnessPref < 0 && IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getAutoBrightnessStatus === 'function') {
+        try {
+          const st = JSON.parse(window.PCMonitorNative.getAutoBrightnessStatus() || '{}');
+          if (st && typeof st.lux === 'number' && st.lux >= 0 && typeof st.brightness === 'number' && st.brightness >= 0) {
+            txt = 'AUTO ' + pct + '% · ' + Math.round(st.lux) + ' lx → ' + Math.round(st.brightness * 100) + '%';
+          }
+        } catch (e) {}
+      }
+      valEl.textContent = txt;
+    }
+
+    function setAutoBrightnessScale(val, liveDrag) {
+      const num = Number(val);
+      const rounded = isNaN(num) ? 1.0 : Math.round(num * 20) / 20;
+      autoBrightnessScale = Math.max(0.25, Math.min(1.4, rounded));
+      try { localStorage.setItem(HW_AUTO_CURVE_KEY, String(autoBrightnessScale)); } catch (e) {}
+      if (oledDimOn || userBrightnessPref >= 0) {
+        oledDimOn = false;
+        userBrightnessPref = -1;
+        try {
+          localStorage.setItem(OLED_DIM_KEY, '0');
+          localStorage.setItem(HW_BRIGHT_KEY, '-1');
+        } catch (e) {}
+        applyOledDimUI();
+        syncBrightDeckLabel();
+      }
+      applyNativeAutoCurve(autoBrightnessScale);
+      syncHwBrightnessUI();
+      clearTimeout(autoCurveUiRefreshTimer);
+      autoCurveUiRefreshTimer = setTimeout(function () {
+        syncAutoCurveUI();
+      }, 120);
+      if (!liveDrag && typeof schedulePrefsBackupUpload === 'function') {
+        schedulePrefsBackupUpload();
+      }
+    }
+
+    function nudgeAutoBrightnessScale(delta) {
+      setAutoBrightnessScale(autoBrightnessScale + Number(delta || 0), false);
+      showToast('Curva Auto: ' + Math.round(autoBrightnessScale * 100) + '%');
+    }
+
     function syncHwBrightnessUI() {
       const row = document.getElementById('hwBrightRow');
       if (row) row.style.display = IS_NATIVE_APK ? 'flex' : 'none';
-      document.querySelectorAll('.hw-bright-btn').forEach(b => {
+      document.querySelectorAll('.hw-bright-btn[data-b]').forEach(b => {
         const bv = parseFloat(b.getAttribute('data-b'));
         const isMatch = (userBrightnessPref < 0 && bv < 0) || (userBrightnessPref >= 0 && Math.abs(bv - userBrightnessPref) < 0.02);
         b.classList.toggle('active', !oledDimOn && isMatch);
       });
+      syncAutoCurveUI();
     }
 
     function getBrightLabel() {
@@ -363,7 +461,18 @@
         syncHwBrightnessUI();
       }
       syncBrightDeckLabel();
-      showToast(userBrightnessPref < 0 ? 'Brillo: Automático' : `Brillo: ${Math.round(userBrightnessPref * 100)}%`);
+      if (userBrightnessPref < 0) {
+        let autoMsg = 'Brillo: Automático';
+        if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getAutoBrightnessStatus === 'function') {
+          try {
+            const st = JSON.parse(window.PCMonitorNative.getAutoBrightnessStatus() || '{}');
+            if (st && st.hasLightSensor) autoMsg = 'Brillo: Automático (sensor de luz)';
+          } catch (e) {}
+        }
+        showToast(autoMsg);
+      } else {
+        showToast(`Brillo: ${Math.round(userBrightnessPref * 100)}%`);
+      }
     }
 
     function applyOledDimUI() {
@@ -408,6 +517,7 @@
       showToast(ecoModeOn ? 'Modo Ahorro activado' : 'Modo Ahorro desactivado');
     }
 
+    applyNativeAutoCurve(autoBrightnessScale);
     applyOledDimUI();
     applyEcoModeUI();
     syncBrightDeckLabel();
@@ -1188,6 +1298,20 @@
             btnEl.onclick = function () { flashBtn(this); openBluetoothModal(); };
           } else if (key.startsWith('phone_')) {
             btnEl.onclick = function () { handlePhoneDeckAction(key, btnEl); };
+            if (key === 'phone_bright' && typeof bindLongPress === 'function') {
+              bindLongPress(btnEl, {
+                key: 'phoneBrightCurve',
+                duration: 480,
+                moveThreshold: 12,
+                suppressClick: true,
+                useCaptureClick: true,
+                stopImmediate: true,
+                onLongPress: function () {
+                  nativeVibrate('special_kickoff', [35]);
+                  openPowerModal();
+                }
+              });
+            }
             if (key === 'phone_dim') btnEl.classList.toggle('is-open', oledDimOn);
             else if (key === 'phone_eco') btnEl.classList.toggle('is-open', ecoModeOn);
             else if (key === 'phone_flashlight' && IS_NATIVE_APK && typeof window.PCMonitorNative.isFlashlightOn === 'function') {
@@ -2671,6 +2795,7 @@
       GEO_CACHE_KEY,
       GAMES_FAV_KEY,
       AC_STATE_KEY,
+      HW_AUTO_CURVE_KEY,
       'pcmon_player_collapsed_v1',
       'pcmon_voice_proximity_v1',
       'pcmon_voice_doubletap_v1'
@@ -2779,6 +2904,14 @@
               }
               if (typeof syncPlayerCollapsedFromStorage === 'function') syncPlayerCollapsedFromStorage();
               if (typeof syncVoiceTriggersFromStorage === 'function') syncVoiceTriggersFromStorage();
+              try {
+                const rawCurve = parseFloat(localStorage.getItem(HW_AUTO_CURVE_KEY));
+                if (!isNaN(rawCurve) && rawCurve >= 0.25 && rawCurve <= 1.4) {
+                  autoBrightnessScale = Math.round(rawCurve * 20) / 20;
+                  applyNativeAutoCurve(autoBrightnessScale);
+                  syncHwBrightnessUI();
+                }
+              } catch (e) {}
               if (typeof syncMdWatchBtnUI === 'function') syncMdWatchBtnUI();
               if (typeof lastWidgetsData !== 'undefined' && lastWidgetsData && typeof renderFutbolSection === 'function') {
                 renderFutbolSection(lastWidgetsData);

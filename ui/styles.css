@@ -5513,6 +5513,50 @@
       border-color: var(--accent);
       color: var(--accent-text);
     }
+    .hw-auto-curve-row {
+      grid-column: 1 / -1;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-radius: var(--radius-control);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+    }
+    .hw-auto-curve-row.is-dimmed {
+      opacity: 0.72;
+    }
+    .hw-auto-curve-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hw-auto-curve-val {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .hw-auto-curve-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hw-curve-step {
+      min-width: 36px;
+      min-height: 34px;
+      padding: 0;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .hw-curve-slider {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 24px;
+      cursor: pointer;
+    }
     #ecoModeBtn.on {
       background: var(--status-ok-bg);
       border-color: var(--status-ok);

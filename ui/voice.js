@@ -1367,6 +1367,10 @@
           return {
             matched: true,
             run: function () {
+              if (typeof userBrightnessPref === 'number' && userBrightnessPref < 0 && typeof nudgeAutoBrightnessScale === 'function') {
+                nudgeAutoBrightnessScale(0.15);
+                return { ok: true, message: 'Curva brillo auto al ' + Math.round(autoBrightnessScale * 100) + '%' };
+              }
               const cur = (typeof userBrightnessPref === 'number' && userBrightnessPref >= 0) ? userBrightnessPref : 0.5;
               const next = Math.min(1, cur + 0.2);
               if (typeof setHardwareBrightness === 'function') setHardwareBrightness(next);
@@ -1378,6 +1382,10 @@
           return {
             matched: true,
             run: function () {
+              if (typeof userBrightnessPref === 'number' && userBrightnessPref < 0 && typeof nudgeAutoBrightnessScale === 'function') {
+                nudgeAutoBrightnessScale(-0.15);
+                return { ok: true, message: 'Curva brillo auto al ' + Math.round(autoBrightnessScale * 100) + '%' };
+              }
               const cur = (typeof userBrightnessPref === 'number' && userBrightnessPref >= 0) ? userBrightnessPref : 0.5;
               const next = Math.max(0.05, cur - 0.2);
               if (typeof setHardwareBrightness === 'function') setHardwareBrightness(next);

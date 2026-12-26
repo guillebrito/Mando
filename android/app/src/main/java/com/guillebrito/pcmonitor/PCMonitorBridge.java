@@ -75,6 +75,7 @@ public class PCMonitorBridge {
     static final String PREFS_NAME = "pcmonitor_prefs";
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_BRIGHTNESS = "screen_brightness";
+    private static final String KEY_AUTO_BRIGHT_SCALE = "auto_brightness_scale";
     private static final String KEY_DISCONNECT_SLEEP = "disconnect_sleep_sec";
     private static final String KEY_TV_AUTO_OFF_PENDING_WAKE = "tv_auto_off_pending_wake";
     private static final String KEY_TV_SUPPRESS_OFF = "tv_suppress_off_until_reconnect";
@@ -348,6 +349,61 @@ public class PCMonitorBridge {
     }
 
     @JavascriptInterface
+    public float getAutoBrightnessScale() {
+        float raw = prefs.getFloat(KEY_AUTO_BRIGHT_SCALE, 1.0f);
+        if (Float.isNaN(raw) || Float.isInfinite(raw)) return 1.0f;
+        return Math.max(0.25f, Math.min(1.40f, raw));
+    }
+
+    @JavascriptInterface
+    public void setAutoBrightnessScale(final float scale) {
+        final float clamped = (Float.isNaN(scale) || Float.isInfinite(scale))
+                ? 1.0f
+                : Math.max(0.25f, Math.min(1.40f, scale));
+        prefs.edit().putFloat(KEY_AUTO_BRIGHT_SCALE, clamped).apply();
+        if (destroyed || activity == null) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || activity.isFinishing()) return;
+                if (activity instanceof MainActivity) {
+                    ((MainActivity) activity).onAutoCurveScaleChanged(clamped);
+                }
+            }
+        });
+    }
+
+    public boolean isAutoBrightnessEnabled() {
+        return getScreenBrightness() < 0f;
+    }
+
+    @JavascriptInterface
+    public String getAutoBrightnessStatus() {
+        boolean auto = isAutoBrightnessEnabled();
+        boolean hasSensor = false;
+        float lux = -1f;
+        float bri = -1f;
+        float scale = getAutoBrightnessScale();
+        if (activity instanceof MainActivity) {
+            MainActivity ma = (MainActivity) activity;
+            hasSensor = ma.hasLightSensor();
+            lux = ma.getLastAmbientLux();
+            bri = ma.getCurrentAutoBrightness();
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("auto", auto);
+            obj.put("hasLightSensor", hasSensor);
+            obj.put("lux", (double) lux);
+            obj.put("brightness", (double) bri);
+            obj.put("scale", (double) scale);
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"auto\":" + auto + ",\"hasLightSensor\":" + hasSensor + ",\"lux\":-1,\"brightness\":-1,\"scale\":" + scale + "}";
+        }
+    }
+
+    @JavascriptInterface
     public void setScreenBrightness(final float level) {
         float normalized = (level < 0f) ? -1.0f : Math.max(0.03f, Math.min(1.0f, level));
         prefs.edit().putFloat(KEY_BRIGHTNESS, normalized).apply();
@@ -365,11 +421,22 @@ public class PCMonitorBridge {
             public void run() {
                 if (destroyed || activity.isFinishing()) return;
                 try {
-                    WindowManager.LayoutParams lp = activity.getWindow().getAttributes();
-                    lp.screenBrightness = (level < 0f)
-                            ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                            : level;
-                    activity.getWindow().setAttributes(lp);
+                    if (level < 0f) {
+                        if (activity instanceof MainActivity && ((MainActivity) activity).hasLightSensor()) {
+                            ((MainActivity) activity).syncLightSensor();
+                            return;
+                        }
+                        WindowManager.LayoutParams lp = activity.getWindow().getAttributes();
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                        activity.getWindow().setAttributes(lp);
+                    } else {
+                        if (activity instanceof MainActivity) {
+                            ((MainActivity) activity).stopAutoBrightnessForManual();
+                        }
+                        WindowManager.LayoutParams lp = activity.getWindow().getAttributes();
+                        lp.screenBrightness = level;
+                        activity.getWindow().setAttributes(lp);
+                    }
                 } catch (Exception ignored) {
                 }
             }

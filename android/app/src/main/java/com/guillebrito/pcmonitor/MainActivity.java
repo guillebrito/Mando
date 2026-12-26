@@ -54,16 +54,31 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long PROX_MIN_WAVE_MS = 40L;
     private static final long PROX_MAX_WAVE_MS = 950L;
     private static final long PROX_COOLDOWN_MS = 1800L;
+    private static final long LIGHT_BRIGHTEN_DELAY_MS = 350L;
+    private static final long LIGHT_DIM_DELAY_MS = 1100L;
+    private static final long LIGHT_RAMP_DURATION_MS = 380L;
+    private static final long LIGHT_RAMP_STEP_MS = 32L;
 
     private WebView webView;
     private PCMonitorBridge bridge;
     private WebViewAssetLoader assetLoader;
     private SensorManager sensorManager;
     private Sensor proximitySensor;
+    private Sensor lightSensor;
     private boolean proximityRegistered = false;
     private boolean proxIsNear = false;
     private long proxNearStartMs = 0L;
     private long proxLastTriggerMs = 0L;
+    private boolean lightRegistered = false;
+    private boolean lightHasAppliedInitial = false;
+    private float lightCurrentApplied = -1f;
+    private float lightLastRawLux = -1f;
+    private float lightPendingTarget = -1f;
+    private int lightPendingDir = 0;
+    private long lightPendingSinceMs = 0L;
+    private float lightRampStart = -1f;
+    private float lightRampEnd = -1f;
+    private long lightRampStartMs = 0L;
     private String pendingVoiceSource = "manual";
     private boolean batteryReceiverRegistered = false;
     private boolean powerReceiverRegistered = false;
@@ -87,6 +102,46 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override
         public void run() {
             restoreScreenOffTimeout();
+        }
+    };
+
+    private final Runnable lightConfirmRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
+                    || bridge == null || !bridge.isAutoBrightnessEnabled()
+                    || lightPendingDir == 0) {
+                lightPendingDir = 0;
+                return;
+            }
+            lightPendingDir = 0;
+            if (lightLastRawLux >= 0f) {
+                float scale = bridge.getAutoBrightnessScale();
+                float target = luxToBrightness(lightLastRawLux, scale);
+                animateWindowBrightness(target, false);
+            }
+        }
+    };
+
+    private final Runnable lightRampRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
+                    || bridge == null || !bridge.isAutoBrightnessEnabled()) {
+                return;
+            }
+            long elapsed = SystemClock.elapsedRealtime() - lightRampStartMs;
+            if (elapsed >= LIGHT_RAMP_DURATION_MS) {
+                setWindowBrightnessImmediate(lightRampEnd);
+                lightCurrentApplied = lightRampEnd;
+                return;
+            }
+            float u = Math.max(0f, Math.min(1f, (float) elapsed / (float) LIGHT_RAMP_DURATION_MS));
+            float eased = u * u * (3f - 2f * u);
+            float val = lightRampStart + (lightRampEnd - lightRampStart) * eased;
+            setWindowBrightnessImmediate(val);
+            lightCurrentApplied = val;
+            mainHandler.postDelayed(this, LIGHT_RAMP_STEP_MS);
         }
     };
 
@@ -151,14 +206,15 @@ public class MainActivity extends Activity implements SensorEventListener {
                 .build();
 
         bridge = new PCMonitorBridge(this, webView);
-        bridge.applySavedBrightness();
         try {
             sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
             if (sensorManager != null) {
                 proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+                lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT);
             }
         } catch (Exception ignored) {
         }
+        bridge.applySavedBrightness();
         String initAutoIr = handleTvAutoIrIntent(getIntent());
         if ("off".equalsIgnoreCase(initAutoIr) || "suppress".equalsIgnoreCase(initAutoIr)) {
             suppressNextResumeWake = true;
@@ -317,6 +373,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
                 applyImmersiveFullscreen();
                 syncProximitySensor();
+                syncLightSensor();
             }
         });
 
@@ -381,6 +438,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 bridge.notifyStandbyBlackout(false);
             }
             syncProximitySensor();
+            syncLightSensor();
         }
     }
 
@@ -397,6 +455,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (!isResumed && !isScreenInteractive()) return;
         inStandbyBlackout = true;
         unregisterProximitySensor();
+        unregisterLightSensor();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -540,12 +599,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
         syncProximitySensor();
+        syncLightSensor();
     }
 
     @Override
     protected void onPause() {
         isResumed = false;
         unregisterProximitySensor();
+        unregisterLightSensor();
         if (bridge != null) {
             bridge.stopVoiceCommand();
         }
@@ -607,7 +668,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void unregisterProximitySensor() {
         if (proximityRegistered && sensorManager != null) {
             try {
-                sensorManager.unregisterListener(this);
+                if (proximitySensor != null) {
+                    sensorManager.unregisterListener(this, proximitySensor);
+                } else {
+                    sensorManager.unregisterListener(this);
+                }
             } catch (Exception ignored) {
             }
         }
@@ -616,9 +681,176 @@ public class MainActivity extends Activity implements SensorEventListener {
         proxNearStartMs = 0L;
     }
 
+    private static float luxToBrightness(float lux, float scale) {
+        float clampedLux = Math.max(0f, Math.min(2000f, lux));
+        float clampedScale = Math.max(0.25f, Math.min(1.40f, scale));
+        double t = Math.log10(1.0 + clampedLux) / Math.log10(1501.0);
+        if (t < 0.0) t = 0.0;
+        if (t > 1.0) t = 1.0;
+        float base = 0.03f + 0.82f * (float) Math.pow(t, 1.35);
+        float out = base * clampedScale;
+        return Math.max(0.03f, Math.min(1.0f, out));
+    }
+
+    public boolean hasLightSensor() {
+        return lightSensor != null;
+    }
+
+    public float getLastAmbientLux() {
+        return lightLastRawLux;
+    }
+
+    public float getCurrentAutoBrightness() {
+        return lightCurrentApplied;
+    }
+
+    public void syncLightSensor() {
+        boolean shouldRegister = isResumed
+                && !isFinishing()
+                && !isDestroyed()
+                && isScreenInteractive()
+                && !inStandbyBlackout
+                && bridge != null
+                && bridge.isAutoBrightnessEnabled()
+                && sensorManager != null
+                && lightSensor != null;
+        if (shouldRegister) {
+            if (!lightRegistered) {
+                lightHasAppliedInitial = false;
+                lightPendingDir = 0;
+                mainHandler.removeCallbacks(lightConfirmRunnable);
+                if (lightCurrentApplied >= 0f) {
+                    setWindowBrightnessImmediate(lightCurrentApplied);
+                }
+                try {
+                    lightRegistered = sensorManager.registerListener(
+                            this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL);
+                } catch (Exception ignored) {
+                    lightRegistered = false;
+                }
+            }
+        } else {
+            unregisterLightSensor();
+        }
+    }
+
+    public void stopAutoBrightnessForManual() {
+        unregisterLightSensor();
+    }
+
+    public void onAutoCurveScaleChanged(float scale) {
+        mainHandler.removeCallbacks(lightConfirmRunnable);
+        mainHandler.removeCallbacks(lightRampRunnable);
+        lightPendingDir = 0;
+        if (isResumed
+                && !isFinishing()
+                && !isDestroyed()
+                && !inStandbyBlackout
+                && bridge != null
+                && bridge.isAutoBrightnessEnabled()) {
+            if (lightLastRawLux >= 0f) {
+                lightHasAppliedInitial = true;
+                float target = luxToBrightness(lightLastRawLux, scale);
+                animateWindowBrightness(target, true);
+            }
+            syncLightSensor();
+        }
+    }
+
+    private void unregisterLightSensor() {
+        mainHandler.removeCallbacks(lightConfirmRunnable);
+        mainHandler.removeCallbacks(lightRampRunnable);
+        lightPendingDir = 0;
+        if (lightRegistered && sensorManager != null) {
+            try {
+                if (lightSensor != null) {
+                    sensorManager.unregisterListener(this, lightSensor);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        lightRegistered = false;
+    }
+
+    private void setWindowBrightnessImmediate(float level) {
+        if (isFinishing() || isDestroyed() || inStandbyBlackout) return;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = Math.max(0.03f, Math.min(1.0f, level));
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void animateWindowBrightness(float target, boolean immediate) {
+        mainHandler.removeCallbacks(lightRampRunnable);
+        float clamped = Math.max(0.03f, Math.min(1.0f, target));
+        if (immediate || lightCurrentApplied < 0f || Math.abs(clamped - lightCurrentApplied) < 0.01f) {
+            setWindowBrightnessImmediate(clamped);
+            lightCurrentApplied = clamped;
+            return;
+        }
+        lightRampStart = lightCurrentApplied;
+        lightRampEnd = clamped;
+        lightRampStartMs = SystemClock.elapsedRealtime();
+        mainHandler.post(lightRampRunnable);
+    }
+
+    private void handleLightEvent(SensorEvent event) {
+        if (event.values == null || event.values.length == 0) return;
+        float lux = event.values[0];
+        if (lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) return;
+        if (inStandbyBlackout || !isResumed || bridge == null || !bridge.isAutoBrightnessEnabled()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        lightLastRawLux = lux;
+        float scale = (bridge != null) ? bridge.getAutoBrightnessScale() : 1.0f;
+        float target = luxToBrightness(lux, scale);
+        if (!lightHasAppliedInitial) {
+            lightHasAppliedInitial = true;
+            mainHandler.removeCallbacks(lightConfirmRunnable);
+            lightPendingDir = 0;
+            animateWindowBrightness(target, true);
+            return;
+        }
+
+        float hyst = Math.max(0.012f, 0.02f * scale);
+        if (Math.abs(target - lightCurrentApplied) < hyst) {
+            mainHandler.removeCallbacks(lightConfirmRunnable);
+            lightPendingDir = 0;
+            return;
+        }
+
+        int dir = (target > lightCurrentApplied) ? 1 : -1;
+        long delay = (dir > 0) ? LIGHT_BRIGHTEN_DELAY_MS : LIGHT_DIM_DELAY_MS;
+        if (dir != lightPendingDir) {
+            lightPendingDir = dir;
+            lightPendingSinceMs = now;
+            lightPendingTarget = target;
+            mainHandler.removeCallbacks(lightConfirmRunnable);
+            mainHandler.postDelayed(lightConfirmRunnable, delay);
+        } else {
+            lightPendingTarget = target;
+            if ((now - lightPendingSinceMs) >= delay) {
+                mainHandler.removeCallbacks(lightConfirmRunnable);
+                lightPendingDir = 0;
+                animateWindowBrightness(lightPendingTarget, false);
+            }
+        }
+    }
+
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event == null || event.sensor == null || event.sensor.getType() != Sensor.TYPE_PROXIMITY) {
+        if (event == null || event.sensor == null) {
+            return;
+        }
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_LIGHT) {
+            handleLightEvent(event);
+            return;
+        }
+        if (type != Sensor.TYPE_PROXIMITY) {
             return;
         }
         if (event.values == null || event.values.length == 0) {
@@ -717,6 +949,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onDestroy() {
         unregisterProximitySensor();
+        unregisterLightSensor();
         mainHandler.removeCallbacks(disconnectSleepRunnable);
         mainHandler.removeCallbacks(restoreTimeoutRunnable);
         restoreScreenOffTimeout();

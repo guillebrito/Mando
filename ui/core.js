@@ -1097,8 +1097,15 @@
       el._flashTimer = setTimeout(() => el.classList.remove('flash'), 420);
     }
 
-    function openPowerModal() { document.getElementById('powerModal').classList.add('open'); }
-    function closePowerModal() { document.getElementById('powerModal').classList.remove('open'); }
+    function openPowerModal() {
+      document.getElementById('powerModal').classList.add('open');
+      if (typeof syncHwBrightnessUI === 'function') syncHwBrightnessUI();
+      if (typeof startAutoCurveLivePoll === 'function') startAutoCurveLivePoll();
+    }
+    function closePowerModal() {
+      document.getElementById('powerModal').classList.remove('open');
+      if (typeof stopAutoCurveLivePoll === 'function') stopAutoCurveLivePoll();
+    }
     function toggleVolPopover(ev) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const bg = document.getElementById('volPopoverBg');
