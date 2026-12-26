@@ -142,6 +142,7 @@ if (-not $CsFiles -or $CsFiles.Count -eq 0) { throw "No se encontraron archivos 
     /r:System.Windows.Forms.dll `
     /r:System.Runtime.dll `
     '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.WindowsRuntime.dll' `
+    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.InteropServices.WindowsRuntime.dll' `
     '/r:C:\Windows\System32\WinMetadata\Windows.Media.winmd' `
     '/r:C:\Windows\System32\WinMetadata\Windows.Foundation.winmd' `
     '/r:C:\Windows\System32\WinMetadata\Windows.Storage.winmd' `

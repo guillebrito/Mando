@@ -55,6 +55,7 @@ namespace PCMonitor
         // Voice commands triggers (Phase 1A)
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceDoubleTapEnabled = true;
+        public static bool VoiceHotkeyEnabled = true;
 
         // Mobile Stream Deck icon & text size preset: "small" | "medium" | "large"
         public static string DeckIconSize = "medium";
@@ -344,6 +345,7 @@ namespace PCMonitor
 
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
+                VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
                 s = ExtractJsonString(json, "deckIconSize");
                 if (!string.IsNullOrEmpty(s)) DeckIconSize = SanitizeDeckIconSize(s);
 
@@ -414,6 +416,7 @@ namespace PCMonitor
                     sb.AppendLine("  \"diskLowAlertGB\": " + DiskLowAlertGB + ",");
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"deckIconSize\": \"" + Program.Esc(SanitizeDeckIconSize(DeckIconSize)) + "\",");
                     sb.AppendLine("  \"specialRules\": {");
                     sb.AppendLine("    \"stremioAutoAudio\": " + (StremioAutoAudio ? "true" : "false") + ",");
@@ -543,7 +546,8 @@ namespace PCMonitor
             sb.Append("},");
             sb.Append("\"voice\":{");
             sb.Append("\"proximity\":").Append(VoiceProximityEnabled ? "true" : "false").Append(",");
-            sb.Append("\"doubleTap\":").Append(VoiceDoubleTapEnabled ? "true" : "false");
+            sb.Append("\"doubleTap\":").Append(VoiceDoubleTapEnabled ? "true" : "false").Append(",");
+            sb.Append("\"hotkey\":").Append(VoiceHotkeyEnabled ? "true" : "false");
             sb.Append("},");
             sb.Append("\"demoMode\":").Append(DemoSimulator.Enabled ? "true" : "false").Append(",");
             sb.Append("\"specialRules\":{");

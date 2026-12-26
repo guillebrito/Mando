@@ -1905,7 +1905,8 @@
         clearVoiceDangerCountdown();
         voiceIsListening = true;
         const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
-          : (voiceLastSource === 'doubletap' ? 'Escuchando · Doble toque' : 'Escuchando...');
+          : (voiceLastSource === 'doubletap' ? 'Escuchando · Doble toque'
+          : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC' : 'Escuchando...'));
         setVoiceOverlayState('listening', srcTag, '', 'Cancelar', 0);
         return;
       }
@@ -2007,6 +2008,7 @@
 
     function triggerVoiceCommand(source) {
       const src = String(source || 'manual');
+      if (src === 'pc_hotkey' && voiceIsListening) return;
       if (voiceDangerTimer) {
         clearVoiceDangerCountdown();
       }

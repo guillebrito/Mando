@@ -23,8 +23,9 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, resultados en vi
 
 ![Clima y fútbol en tiempo real](docs/screenshots/phone-weather-futbol.png)
 
-### Control Remoto IR, Voz y Widget
+### Control Remoto IR, Voz, Bluetooth y Widget
 - **TV y Aire Acondicionado** por infrarrojos sin depender de la PC.
+- **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
 - **Comandos de voz** para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
 - **Widget de inicio Android** con estado rápido del sistema y accesos directos de un toque.
 - **Brillo automático adaptativo** con ajuste de intensidad y modo noche.
@@ -36,20 +37,50 @@ Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar 
 
 ---
 
-## Instalación rápida
+## Qué necesitás (Requisitos)
 
-### Requisitos
-- **Windows 10 / 11** (.NET Framework 4.x incluido).
-- **Android** (APK nativo liviano o desde Chrome).
-- *(Opcional)* **MSI Afterburner + RTSS**, **GPU NVIDIA** y **JDK 17 + Android SDK + Gradle** para compilar el APK.
+**Obligatorios:**
+- **PC con Windows 10 u 11.**
+- **Celular Android** (recomendado con la app nativa instalada; también se puede abrir desde Chrome).
+- **Cable USB** para la conexión más estable (o ambos dispositivos en la misma red Wi-Fi).
 
-### En 3 pasos
-```powershell
-git clone https://github.com/guillebrito/PCMonitor.git
-cd PCMonitor
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Apk -Install -Run
-```
-*(Usá solo `-Run` si querés iniciar únicamente el servidor de Windows.)*
+**Opcionales (para desbloquear extras):**
+- **MSI Afterburner + RTSS:** muestra FPS y temperaturas detalladas de CPU.
+- **Emisor infrarrojo (IR) en el celular:** necesario para controlar TV y aire acondicionado.
+- **Discord:** para usar el control de voz y volumen por participante.
+- **JDK 17 + Android SDK:** solo si querés compilar e instalar el APK desde cero.
+
+---
+
+## Instalación paso a paso
+
+1. **Descargá el proyecto** (botón verde *Code → Download ZIP* y descomprimilo, o usá `git clone`):
+   ```powershell
+   git clone https://github.com/guillebrito/PCMonitor.git
+   cd PCMonitor
+   ```
+2. **Prepará el celular** *(solo si vas a instalar la app por USB)*:
+   - En Android abrí **Ajustes → Acerca del teléfono** y tocá **7 veces** en *Número de compilación*.
+   - Entrá a **Opciones de desarrollador**, activá **Depuración USB**, conectalo a la PC y aceptá el permiso en la pantalla.
+3. **Compilá e iniciá todo** desde PowerShell dentro de la carpeta `PCMonitor`:
+   ```powershell
+   # PC + APK Android instalado y abierto automáticamente
+   powershell -ExecutionPolicy Bypass -File .\build.ps1 -Apk -Install -Run
+   ```
+   *(Si solo querés correr el programa en Windows y abrirlo desde el navegador del celular, ejecutá únicamente `-Run`.)*
+
+---
+
+## Primer uso (en 2 minutos)
+
+1. **Conectá ambos equipos:** al iniciar `PCMonitor.exe`, el celular se vincula automáticamente por USB (si usás Wi-Fi, copiá la dirección que aparece en la pestaña *Estado*).
+2. **Abrí el panel de Windows:** buscá el ícono de **PCMonitor** en la bandeja del sistema (junto al reloj).
+3. **Personalizalo a tu gusto:**
+   - **Estado:** elegí tu **tema visual** (se sincroniza al instante con el celular) y el inicio automático con Windows.
+   - **Botonera:** arrastrá botones para ordenarlos, sumá tus apps o accesos favoritos y elegí el tamaño de los íconos.
+   - **Clima y Fútbol:** configurá tu ciudad y tus equipos favoritos para recibir alertas.
+   - **Alertas y Voz:** ajustá los límites de temperatura/disco y activá o desactivá los disparadores de voz.
+4. **Sumá el widget (opcional):** mantené apretada la pantalla de inicio del celular → **Widgets** → **PCMonitor**.
 
 ---
 

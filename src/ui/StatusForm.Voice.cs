@@ -53,6 +53,9 @@ namespace PCMonitor
         private Panel VoiceTriggersDiv;
         private FlatToggle VoiceDoubleTapToggle;
         private Label VoiceDoubleTapDescLbl;
+        private Panel VoiceTriggersDiv2;
+        private FlatToggle VoiceHotkeyToggle;
+        private Label VoiceHotkeyDescLbl;
 
         // Card 2: Guía completa de comandos de voz
         private CardPanel VoiceGuideCard;
@@ -109,7 +112,7 @@ namespace PCMonitor
             VoicePageDivider.BackColor = Palette.Border;
             VoiceColumn.Controls.Add(VoicePageDivider);
 
-            // --- Card 1: Activación en el celular ---
+            // --- Card 1: Activación de voz ---
             VoiceTriggersCard = new CardPanel();
             VoiceTriggersCard.CornerRadius = Palette.CardRadius;
             VoiceTriggersCard.BorderThickness = 1;
@@ -119,7 +122,7 @@ namespace PCMonitor
             VoiceColumn.Controls.Add(VoiceTriggersCard);
 
             VoiceTriggersHeadingLbl = new Label();
-            VoiceTriggersHeadingLbl.Text = "Activación en el celular";
+            VoiceTriggersHeadingLbl.Text = "Activación de voz";
             VoiceTriggersHeadingLbl.Font = TitleFont;
             VoiceTriggersHeadingLbl.ForeColor = Palette.Text;
             VoiceTriggersHeadingLbl.BackColor = Palette.Card;
@@ -178,6 +181,30 @@ namespace PCMonitor
             VoiceDoubleTapDescLbl.AutoSize = false;
             VoiceTriggersCard.Controls.Add(VoiceDoubleTapDescLbl);
 
+            VoiceTriggersDiv2 = new Panel();
+            VoiceTriggersDiv2.Height = 1;
+            VoiceTriggersDiv2.BackColor = Palette.Border;
+            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv2);
+
+            VoiceHotkeyToggle = new FlatToggle();
+            VoiceHotkeyToggle.LabelText = "Atajo Ctrl + Bloq Despl (PC)";
+            VoiceHotkeyToggle.Font = BodyBoldFont;
+            VoiceHotkeyToggle.ApplyPalette(Palette);
+            VoiceHotkeyToggle.CheckedChanged += delegate
+            {
+                if (SuppressVoiceEvents) return;
+                SetVoiceDirty(true);
+            };
+            VoiceTriggersCard.Controls.Add(VoiceHotkeyToggle);
+
+            VoiceHotkeyDescLbl = new Label();
+            VoiceHotkeyDescLbl.Text = "Presioná Ctrl + Bloq Despl en la PC para activar el micrófono del celular al instante.";
+            VoiceHotkeyDescLbl.Font = MetaFont;
+            VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
+            VoiceHotkeyDescLbl.BackColor = Palette.Card;
+            VoiceHotkeyDescLbl.AutoSize = false;
+            VoiceTriggersCard.Controls.Add(VoiceHotkeyDescLbl);
+
             // --- Card 2: Guía completa de comandos de voz ---
             VoiceGuideCard = new CardPanel();
             VoiceGuideCard.CornerRadius = Palette.CardRadius;
@@ -196,7 +223,7 @@ namespace PCMonitor
             VoiceGuideCard.Controls.Add(VoiceGuideHeadingLbl);
 
             VoiceGuideSubLbl = new Label();
-            VoiceGuideSubLbl.Text = "Activá el micrófono desde el celular y hablá en español argentino (es-AR).";
+            VoiceGuideSubLbl.Text = "Activá el micrófono desde el celular o con Ctrl + Bloq Despl en la PC y hablá en español argentino (es-AR).";
             VoiceGuideSubLbl.Font = MetaFont;
             VoiceGuideSubLbl.ForeColor = Palette.Muted;
             VoiceGuideSubLbl.BackColor = Palette.Card;
@@ -462,12 +489,13 @@ namespace PCMonitor
 
         private void LoadVoiceUi()
         {
-            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null) return;
+            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null || VoiceHotkeyToggle == null) return;
             SuppressVoiceEvents = true;
             try
             {
                 VoiceProxToggle.SetCheckedSilent(AppConfig.VoiceProximityEnabled);
                 VoiceDoubleTapToggle.SetCheckedSilent(AppConfig.VoiceDoubleTapEnabled);
+                VoiceHotkeyToggle.SetCheckedSilent(AppConfig.VoiceHotkeyEnabled);
                 UpdateVoiceFeedbackSummary();
             }
             finally
@@ -480,13 +508,14 @@ namespace PCMonitor
         private void UpdateVoiceFeedbackSummary()
         {
             if (VoiceFeedbackLbl == null) return;
-            int active = 0;
-            if (AppConfig.VoiceProximityEnabled) active++;
-            if (AppConfig.VoiceDoubleTapEnabled) active++;
-            if (active == 2) VoiceFeedbackLbl.Text = "Activos: Proximidad y doble toque";
-            else if (AppConfig.VoiceProximityEnabled) VoiceFeedbackLbl.Text = "Activo: solo Proximidad";
-            else if (AppConfig.VoiceDoubleTapEnabled) VoiceFeedbackLbl.Text = "Activo: solo doble toque";
-            else VoiceFeedbackLbl.Text = "Activación por voz desactivada";
+            List<string> active = new List<string>();
+            if (AppConfig.VoiceProximityEnabled) active.Add("Proximidad");
+            if (AppConfig.VoiceDoubleTapEnabled) active.Add("doble toque");
+            if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+Bloq Despl");
+            if (active.Count == 0) VoiceFeedbackLbl.Text = "Activación por voz desactivada";
+            else if (active.Count == 1) VoiceFeedbackLbl.Text = "Activo: solo " + active[0];
+            else if (active.Count == 2) VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
+            else VoiceFeedbackLbl.Text = "Activos: los 3 disparadores";
         }
 
         private void DiscardVoiceChanges()
@@ -500,16 +529,28 @@ namespace PCMonitor
 
         private bool SaveVoiceToConfig()
         {
-            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null) return true;
+            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null || VoiceHotkeyToggle == null) return true;
             AppConfig.VoiceProximityEnabled = VoiceProxToggle.Checked;
             AppConfig.VoiceDoubleTapEnabled = VoiceDoubleTapToggle.Checked;
+            AppConfig.VoiceHotkeyEnabled = VoiceHotkeyToggle.Checked;
             AppConfig.Save(Program.BaseDir);
+            if (MonitorAppContext.ActiveInstance != null)
+            {
+                MonitorAppContext.ActiveInstance.SyncVoiceHotkey();
+            }
             AppConfig.InvalidateClientConfigCache();
             Program.InvalidateStatsCache();
             LoadVoiceUi();
             if (VoiceFeedbackLbl != null)
             {
-                VoiceFeedbackLbl.Text = "Guardado · se sincroniza con el celular";
+                if (AppConfig.VoiceHotkeyEnabled && !Program.VoiceHotkeyOk)
+                {
+                    VoiceFeedbackLbl.Text = "Guardado · Ctrl+Bloq Despl ocupado en Windows";
+                }
+                else
+                {
+                    VoiceFeedbackLbl.Text = "Guardado · se sincroniza con el celular";
+                }
             }
             return true;
         }
@@ -538,7 +579,7 @@ namespace PCMonitor
             int divY = Math.Max(74, 48 + subH + 10);
             VoicePageDivider.SetBounds(pad, divY, contentW, 1);
 
-            // Card 1: Activación en el celular
+            // Card 1: Activación de voz
             int triggersY = divY + 18;
             VoiceTriggersHeadingLbl.Location = new Point(20, 14);
             VoiceFeedbackLbl.SetBounds(Math.Max(240, contentW - 310), 17, 290, 18);
@@ -555,7 +596,15 @@ namespace PCMonitor
             int dtDescH = MeasureWrappedHeight(VoiceDoubleTapDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
             VoiceDoubleTapDescLbl.SetBounds(67, dtY + 27, Math.Max(180, innerW - 47), dtDescH);
 
-            int triggersH = dtY + 27 + dtDescH + 18;
+            int tDiv2Y = dtY + 27 + dtDescH + 12;
+            VoiceTriggersDiv2.SetBounds(20, tDiv2Y, innerW, 1);
+
+            int hkY = tDiv2Y + 12;
+            VoiceHotkeyToggle.SetBounds(20, hkY, innerW, 26);
+            int hkDescH = MeasureWrappedHeight(VoiceHotkeyDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+            VoiceHotkeyDescLbl.SetBounds(67, hkY + 27, Math.Max(180, innerW - 47), hkDescH);
+
+            int triggersH = hkY + 27 + hkDescH + 18;
             VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
 
             // Card 2: Guía completa de comandos de voz
@@ -681,6 +730,13 @@ namespace PCMonitor
             {
                 VoiceDoubleTapDescLbl.ForeColor = Palette.Muted;
                 VoiceDoubleTapDescLbl.BackColor = Palette.Card;
+            }
+            if (VoiceTriggersDiv2 != null) VoiceTriggersDiv2.BackColor = Palette.Border;
+            if (VoiceHotkeyToggle != null) VoiceHotkeyToggle.ApplyPalette(Palette);
+            if (VoiceHotkeyDescLbl != null)
+            {
+                VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
+                VoiceHotkeyDescLbl.BackColor = Palette.Card;
             }
 
             if (VoiceGuideCard != null)

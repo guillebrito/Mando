@@ -69,6 +69,9 @@ namespace PCMonitor
         private static long RemoteNavSeq = 0;
         private static int RemoteNavSteps = 0;
         public static volatile bool RemoteHotkeysOk = false;
+        private static long RemoteVoiceSeq = 0;
+        private static long LastRemoteVoiceMs = 0;
+        public static volatile bool VoiceHotkeyOk = false;
 
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValueName = "PCMonitor";
@@ -339,6 +342,26 @@ namespace PCMonitor
             {
                 seq = RemoteNavSeq;
                 steps = RemoteNavSteps;
+            }
+        }
+
+        public static void QueueRemoteVoiceTrigger()
+        {
+            long nowMs = UnixTime.NowMs();
+            lock (RemoteNavLock)
+            {
+                if (nowMs - LastRemoteVoiceMs < 400) return;
+                LastRemoteVoiceMs = nowMs;
+                RemoteVoiceSeq++;
+            }
+            InvalidateStatsCache();
+        }
+
+        internal static long GetRemoteVoiceSeq()
+        {
+            lock (RemoteNavLock)
+            {
+                return RemoteVoiceSeq;
             }
         }
 
@@ -1804,10 +1827,10 @@ namespace PCMonitor
                 }
                 if (id == "bluetooth")
                 {
-                    ProcessStartInfo btPsi = new ProcessStartInfo("explorer.exe", "ms-actioncenter:controlcenter/bluetooth");
+                    ProcessStartInfo btPsi = new ProcessStartInfo("ms-settings:bluetooth");
                     btPsi.UseShellExecute = true;
                     StartDetached(btPsi);
-                    return "{\"ok\":true,\"message\":\"Menú Bluetooth\"}";
+                    return "{\"ok\":true,\"message\":\"Configuración Bluetooth\"}";
                 }
                 if (id == "xbox")
                 {
@@ -2462,7 +2485,7 @@ namespace PCMonitor
                    path == "/api/demo/event" || path == "/api/sessions/clear" ||
                    path == "/api/sessions/delete" ||
                    path == "/api/temps/sample" || path == "/api/temps/clear" ||
-                   path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio";
+                   path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
         private static bool IsAuthorizedForWrite(string[] headerLines, string query)
@@ -2693,6 +2716,11 @@ namespace PCMonitor
                             string json = BluetoothManager.GetDevicesJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
+                        else if (path == "/api/bluetooth/discover")
+                        {
+                            string json = BluetoothManager.DiscoverUnknownDevicesJson();
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
                         else if (path == "/api/games")
                         {
                             string json = GameLauncherManager.GetLibraryJson();
@@ -2863,6 +2891,13 @@ namespace PCMonitor
                                 string onStr = GetQueryParam(query, "on").Trim().ToLowerInvariant();
                                 bool turnOn = onStr == "1" || onStr == "true";
                                 string resp = BluetoothManager.SetRadioJson(turnOn);
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/bluetooth/pair")
+                            {
+                                string addr = GetQueryParam(query, "addr");
+                                string kind = GetQueryParam(query, "kind");
+                                string resp = BluetoothManager.PairDeviceJson(addr, kind);
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/action")

@@ -967,6 +967,7 @@
     let scrollSettleTimer = null;
     let lastRemoteNavSeq = null;
     let lastRemoteNavSteps = 0;
+    let lastRemoteVoiceSeq = null;
 
     function updatePageDots(idx) {
       for (let i = 0; i < 4; i++) {
@@ -2325,6 +2326,20 @@
               if (nextIdx !== currentPageIdx) {
                 goPage(nextIdx);
               }
+            }
+          }
+        }
+        if (d.remoteVoice && typeof d.remoteVoice.seq === 'number') {
+          if (lastRemoteVoiceSeq === null) {
+            // Initialize baseline on first poll without triggering voice
+            lastRemoteVoiceSeq = d.remoteVoice.seq;
+          } else if (d.remoteVoice.seq < lastRemoteVoiceSeq) {
+            // Server restarted and reset sequence counter
+            lastRemoteVoiceSeq = d.remoteVoice.seq;
+          } else if (d.remoteVoice.seq > lastRemoteVoiceSeq) {
+            lastRemoteVoiceSeq = d.remoteVoice.seq;
+            if (d.remoteVoice.enabled !== false && typeof triggerVoiceCommand === 'function') {
+              triggerVoiceCommand('pc_hotkey');
             }
           }
         }

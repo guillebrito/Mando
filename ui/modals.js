@@ -3560,9 +3560,143 @@
       }
     }
 
+    let _btScanOpen = false;
+    let _btScanInFlight = false;
+
+    function _syncBtScanSectionUI() {
+      const sec = document.getElementById('btScanSection');
+      const rescanBtn = document.getElementById('btRescanBtn');
+      if (sec) sec.classList.toggle('open', _btScanOpen);
+      if (rescanBtn) rescanBtn.style.display = _btScanOpen ? '' : 'none';
+    }
+
+    function toggleBluetoothDiscovery() {
+      _btScanOpen = !_btScanOpen;
+      _syncBtScanSectionUI();
+      if (_btScanOpen) {
+        scanUnknownBluetoothDevices();
+      }
+    }
+
+    async function scanUnknownBluetoothDevices() {
+      const list = document.getElementById('btDiscoveredList');
+      const rescanBtn = document.getElementById('btRescanBtn');
+      if (!list || _btScanInFlight) return;
+      _btScanInFlight = true;
+      if (rescanBtn) rescanBtn.disabled = true;
+      list.innerHTML = '<div class="empty-state" style="padding:10px 0;">Buscando dispositivos cercanos...</div>';
+      try {
+        const res = await apiFetch('/api/bluetooth/discover', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (d && d.radioOn === false) {
+          list.innerHTML = '<div class="empty-state" style="padding:10px 0;">Bluetooth apagado en la PC</div>';
+          return;
+        }
+        const devs = (d && Array.isArray(d.devices)) ? d.devices : [];
+        if (!devs.length) {
+          list.innerHTML = '<div class="empty-state" style="padding:10px 0;">No se encontraron equipos nuevos cerca</div>';
+          return;
+        }
+        list.innerHTML = '';
+        devs.forEach(dev => {
+          const cat = String(dev.category || 'device').toLowerCase();
+          const kind = String(dev.kind || 'classic').toLowerCase();
+          const addr = String(dev.address || '');
+          const row = document.createElement('div');
+          row.className = 'bt-row bt-unknown';
+          row.setAttribute('data-bt-addr', addr);
+
+          const icon = document.createElement('div');
+          icon.className = 'bt-icon';
+          icon.innerHTML = BT_CATEGORY_SVGS[cat] || BT_CATEGORY_SVGS.device;
+
+          const meta = document.createElement('div');
+          meta.className = 'bt-meta';
+
+          const name = document.createElement('div');
+          name.className = 'bt-name';
+          name.textContent = dev.name || addr || 'Dispositivo';
+
+          const sub = document.createElement('div');
+          sub.className = 'bt-sub';
+          const status = document.createElement('span');
+          status.className = 'bt-status';
+          status.textContent = 'Sin vincular';
+          sub.appendChild(status);
+
+          const kindTag = document.createElement('span');
+          kindTag.className = 'bt-kind-tag';
+          kindTag.textContent = (kind === 'ble') ? 'BLE' : 'BT';
+          sub.appendChild(kindTag);
+
+          meta.appendChild(name);
+          meta.appendChild(sub);
+
+          const actBtn = document.createElement('button');
+          actBtn.className = 'bt-act-btn';
+          actBtn.type = 'button';
+          actBtn.textContent = 'Vincular';
+          actBtn.onclick = function () {
+            pairUnknownBluetoothDevice(addr, kind, actBtn, row);
+          };
+
+          row.appendChild(icon);
+          row.appendChild(meta);
+          row.appendChild(actBtn);
+          list.appendChild(row);
+        });
+      } catch (e) {
+        list.innerHTML = '<div class="empty-state" style="padding:10px 0;">No se pudo escanear Bluetooth</div>';
+      } finally {
+        _btScanInFlight = false;
+        if (rescanBtn) rescanBtn.disabled = false;
+      }
+    }
+
+    async function pairUnknownBluetoothDevice(addr, kind, btnEl, rowEl) {
+      if (!addr) return;
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Vinculando...';
+      }
+      try {
+        const url = '/api/bluetooth/pair?addr=' + encodeURIComponent(addr) + '&kind=' + encodeURIComponent(kind || 'classic');
+        const res = await apiFetch(url, { method: 'POST' });
+        const d = await res.json().catch(() => null);
+        if (res.ok && d && d.ok) {
+          showToast(d.message || 'Dispositivo vinculado', 'success');
+          if (rowEl && rowEl.parentNode) rowEl.parentNode.removeChild(rowEl);
+          const list = document.getElementById('btDiscoveredList');
+          if (list && !list.querySelector('.bt-row')) {
+            list.innerHTML = '<div class="empty-state" style="padding:10px 0;">No quedan equipos nuevos</div>';
+          }
+          if (_btReloadTimer) clearTimeout(_btReloadTimer);
+          _btReloadTimer = setTimeout(() => {
+            const modal = document.getElementById('bluetoothModal');
+            if (modal && modal.classList.contains('open')) loadBluetoothDevices();
+          }, 700);
+        } else {
+          showToast((d && d.message) ? d.message : 'No se pudo vincular el equipo', 'error');
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = 'Vincular';
+          }
+        }
+      } catch (e) {
+        showToast('Sin conexión con la PC', 'error');
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = 'Vincular';
+        }
+      }
+    }
+
     function openBluetoothModal() {
       const modal = document.getElementById('bluetoothModal');
       if (!modal) return;
+      _btScanOpen = false;
+      _syncBtScanSectionUI();
       modal.classList.add('open');
       loadBluetoothDevices();
     }
@@ -3570,6 +3704,8 @@
     function closeBluetoothModal() {
       const modal = document.getElementById('bluetoothModal');
       if (modal) modal.classList.remove('open');
+      _btScanOpen = false;
+      _syncBtScanSectionUI();
       if (_btReloadTimer) {
         clearTimeout(_btReloadTimer);
         _btReloadTimer = null;
@@ -3581,9 +3717,9 @@
         const res = await apiFetch('/api/action?id=bluetooth', { method: 'POST' });
         const d = await res.json().catch(() => null);
         if (res.ok && (!d || d.ok !== false)) {
-          showToast((d && d.message) ? d.message : 'Panel Bluetooth abierto en la PC', 'success');
+          showToast((d && d.message) ? d.message : 'Configuración Bluetooth abierta en la PC', 'success');
         } else {
-          showToast((d && d.message) ? d.message : 'No se pudo abrir el panel Bluetooth', 'error');
+          showToast((d && d.message) ? d.message : 'No se pudo abrir la configuración Bluetooth', 'error');
         }
       } catch (e) {
         showToast('Sin conexión con la PC', 'error');

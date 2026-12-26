@@ -635,7 +635,7 @@
           <button class="bt-radio-btn" id="btRadioToggle" onclick="togglePcBluetoothRadio()">--</button>
         </div>
         <div class="bt-head-right">
-          <button class="bt-hdr-btn" id="btPcPanelBtn" onclick="openPcBluetoothPanel()" title="Abrir panel en Windows">Panel PC</button>
+          <button class="bt-hdr-btn" id="btPcPanelBtn" onclick="openPcBluetoothPanel()" title="Abrir configuración Bluetooth en Windows">Config PC</button>
           <button class="bt-hdr-icon-btn" id="btRefreshBtn" onclick="loadBluetoothDevices()" title="Actualizar" aria-label="Actualizar">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
@@ -644,6 +644,18 @@
       </div>
       <div class="bt-list" id="btDeviceList">
         <div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>
+      </div>
+      <div class="bt-scan-section" id="btScanSection">
+        <div class="bt-scan-bar">
+          <button type="button" class="bt-scan-toggle" id="btScanToggleBtn" onclick="toggleBluetoothDiscovery()">
+            <span class="bt-scan-title">Buscar dispositivos nuevos</span>
+            <span class="bt-scan-chev" id="btScanChev">▸</span>
+          </button>
+          <button type="button" class="bt-hdr-btn bt-rescan-btn" id="btRescanBtn" onclick="scanUnknownBluetoothDevices()" style="display:none;">Re-escanear</button>
+        </div>
+        <div class="bt-scan-body" id="btScanBody">
+          <div class="bt-discovered-list" id="btDiscoveredList"></div>
+        </div>
       </div>
     </div>
   </div>

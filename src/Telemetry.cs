@@ -1599,6 +1599,7 @@ namespace PCMonitor
             long navSeq;
             int navSteps;
             GetRemoteNavState(out navSeq, out navSteps);
+            long voiceSeq = GetRemoteVoiceSeq();
 
             StringBuilder sb = new StringBuilder();
             sb.Append("{");
@@ -1611,6 +1612,7 @@ namespace PCMonitor
             sb.Append("\"nvidia\":").Append(nvOk ? "true" : "false").Append(",");
             sb.Append("\"pipActive\":").Append(PipManager.HasActivePipCached() ? "true" : "false").Append(",");
             sb.Append("\"remoteNav\":{\"seq\":").Append(navSeq).Append(",\"steps\":").Append(navSteps).Append(",\"ok\":").Append(RemoteHotkeysOk ? "true" : "false").Append("},");
+            sb.Append("\"remoteVoice\":{\"seq\":").Append(voiceSeq).Append(",\"enabled\":").Append(AppConfig.VoiceHotkeyEnabled ? "true" : "false").Append(",\"ok\":").Append(VoiceHotkeyOk ? "true" : "false").Append("},");
             sb.Append("\"activeApp\":\"").Append(Esc(activeApp)).Append("\",");
             sb.Append("\"fps\":").Append(Fmt(fps, 0)).Append(",");
             sb.Append("\"fpsAvg\":").Append(Fmt(fpsAvg, 0)).Append(",");

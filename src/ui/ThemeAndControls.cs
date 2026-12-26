@@ -10,12 +10,32 @@ namespace PCMonitor
     class HotkeyWindow : NativeWindow, IDisposable
     {
         private const int WM_HOTKEY = 0x0312;
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
         private const uint MOD_CONTROL = 0x0002;
         private const uint MOD_NOREPEAT = 0x4000;
+        private const int VK_CONTROL = 0x11;
         private const uint VK_PRIOR = 0x21; // Page Up (RePag)
         private const uint VK_NEXT = 0x22;  // Page Down (AvPag)
+        private const uint VK_SCROLL = 0x91; // Scroll Lock (Bloq Despl)
+        private const uint VK_CANCEL = 0x03; // Ctrl+Break / Ctrl+ScrollLock translation in Windows
         private const int HOTKEY_PREV = 101;
         private const int HOTKEY_NEXT = 102;
+        private const int HOTKEY_VOICE = 103;
+        private const int HOTKEY_VOICE_CANCEL = 104;
+
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -23,14 +43,98 @@ namespace PCMonitor
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
         private bool Disposed = false;
+        private bool VoiceHotkeyRegistered = false;
+        private bool VoiceCancelRegistered = false;
+        private IntPtr VoiceHookId = IntPtr.Zero;
+        private readonly LowLevelKeyboardProc VoiceHookCallback;
 
         public HotkeyWindow()
         {
+            VoiceHookCallback = new LowLevelKeyboardProc(OnLowLevelKeyboard);
             CreateHandle(new CreateParams());
             bool okPrev = RegisterHotKey(this.Handle, HOTKEY_PREV, MOD_CONTROL | MOD_NOREPEAT, VK_PRIOR);
             bool okNext = RegisterHotKey(this.Handle, HOTKEY_NEXT, MOD_CONTROL | MOD_NOREPEAT, VK_NEXT);
             Program.RemoteHotkeysOk = okPrev && okNext;
+            SyncVoiceHotkey(AppConfig.VoiceHotkeyEnabled);
+        }
+
+        private IntPtr OnLowLevelKeyboard(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && AppConfig.VoiceHotkeyEnabled && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
+            {
+                try
+                {
+                    KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                    bool isScrollOrBreak = (info.vkCode == VK_SCROLL) || (info.vkCode == VK_CANCEL) || (info.scanCode == 0x46);
+                    if (isScrollOrBreak && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0))
+                    {
+                        Program.QueueRemoteVoiceTrigger();
+                        return (IntPtr)1;
+                    }
+                }
+                catch { }
+            }
+            return CallNextHookEx(VoiceHookId, nCode, wParam, lParam);
+        }
+
+        public void SyncVoiceHotkey(bool enabled)
+        {
+            if (Disposed || this.Handle == IntPtr.Zero) return;
+            if (enabled)
+            {
+                if (!VoiceHotkeyRegistered)
+                {
+                    VoiceHotkeyRegistered = RegisterHotKey(this.Handle, HOTKEY_VOICE, MOD_CONTROL | MOD_NOREPEAT, VK_SCROLL);
+                }
+                if (!VoiceCancelRegistered)
+                {
+                    VoiceCancelRegistered = RegisterHotKey(this.Handle, HOTKEY_VOICE_CANCEL, MOD_CONTROL | MOD_NOREPEAT, VK_CANCEL);
+                }
+                if (VoiceHookId == IntPtr.Zero)
+                {
+                    try
+                    {
+                        VoiceHookId = SetWindowsHookEx(WH_KEYBOARD_LL, VoiceHookCallback, GetModuleHandle(null), 0);
+                    }
+                    catch { }
+                }
+                Program.VoiceHotkeyOk = (VoiceHookId != IntPtr.Zero) || VoiceHotkeyRegistered || VoiceCancelRegistered;
+            }
+            else
+            {
+                if (VoiceHookId != IntPtr.Zero)
+                {
+                    try { UnhookWindowsHookEx(VoiceHookId); } catch { }
+                    VoiceHookId = IntPtr.Zero;
+                }
+                if (VoiceHotkeyRegistered)
+                {
+                    try { UnregisterHotKey(this.Handle, HOTKEY_VOICE); } catch { }
+                    VoiceHotkeyRegistered = false;
+                }
+                if (VoiceCancelRegistered)
+                {
+                    try { UnregisterHotKey(this.Handle, HOTKEY_VOICE_CANCEL); } catch { }
+                    VoiceCancelRegistered = false;
+                }
+                Program.VoiceHotkeyOk = false;
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -40,6 +144,7 @@ namespace PCMonitor
                 int id = m.WParam.ToInt32();
                 if (id == HOTKEY_PREV) Program.QueueRemotePageStep(-1);
                 else if (id == HOTKEY_NEXT) Program.QueueRemotePageStep(1);
+                else if ((id == HOTKEY_VOICE || id == HOTKEY_VOICE_CANCEL) && AppConfig.VoiceHotkeyEnabled) Program.QueueRemoteVoiceTrigger();
             }
             base.WndProc(ref m);
         }
@@ -50,10 +155,26 @@ namespace PCMonitor
             Disposed = true;
             try
             {
+                if (VoiceHookId != IntPtr.Zero)
+                {
+                    try { UnhookWindowsHookEx(VoiceHookId); } catch { }
+                    VoiceHookId = IntPtr.Zero;
+                }
                 if (this.Handle != IntPtr.Zero)
                 {
                     UnregisterHotKey(this.Handle, HOTKEY_PREV);
                     UnregisterHotKey(this.Handle, HOTKEY_NEXT);
+                    if (VoiceHotkeyRegistered)
+                    {
+                        UnregisterHotKey(this.Handle, HOTKEY_VOICE);
+                        VoiceHotkeyRegistered = false;
+                    }
+                    if (VoiceCancelRegistered)
+                    {
+                        UnregisterHotKey(this.Handle, HOTKEY_VOICE_CANCEL);
+                        VoiceCancelRegistered = false;
+                    }
+                    Program.VoiceHotkeyOk = false;
                     DestroyHandle();
                 }
             }

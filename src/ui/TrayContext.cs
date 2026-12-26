@@ -239,6 +239,15 @@ namespace PCMonitor
             ExitThread();
         }
 
+        public void SyncVoiceHotkey()
+        {
+            try
+            {
+                if (Hotkeys != null) Hotkeys.SyncVoiceHotkey(AppConfig.VoiceHotkeyEnabled);
+            }
+            catch { }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)

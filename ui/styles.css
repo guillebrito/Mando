@@ -6980,3 +6980,72 @@ body.app-hidden .game-running-pill::before {
   opacity: 0.55;
   cursor: default;
 }
+.bt-scan-section {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+.bt-scan-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bt-scan-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bt-scan-section.open .bt-scan-toggle {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.bt-scan-chev {
+  font-size: 12px;
+  transition: transform 140ms var(--ease-out);
+}
+.bt-scan-section.open .bt-scan-chev {
+  transform: rotate(90deg);
+}
+.bt-rescan-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+}
+.bt-scan-body {
+  display: none;
+  margin-top: 6px;
+}
+.bt-scan-section.open .bt-scan-body {
+  display: block;
+}
+.bt-discovered-list {
+  max-height: 36vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.bt-row.bt-unknown {
+  padding: 7px 4px;
+}
+.bt-kind-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
