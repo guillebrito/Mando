@@ -141,6 +141,23 @@ public class PCMonitorBridge {
     private PhoneMicStreamer phoneMicStreamer;
     private volatile boolean voiceListening = false;
     private volatile String activeVoiceSource = "";
+    private volatile boolean resumePhoneMicAfterVoice = false;
+    private volatile boolean suppressNextPhoneMicToast = false;
+    private final Runnable resumePhoneMicRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || voiceListening || !resumePhoneMicAfterVoice) return;
+            resumePhoneMicAfterVoice = false;
+            suppressNextPhoneMicToast = true;
+            startPhoneMic();
+        }
+    };
+
+    private void scheduleResumePhoneMicIfNeeded() {
+        if (destroyed || !resumePhoneMicAfterVoice) return;
+        mainHandler.removeCallbacks(resumePhoneMicRunnable);
+        mainHandler.postDelayed(resumePhoneMicRunnable, 300L);
+    }
     private volatile boolean destroyed = false;
     private volatile boolean flashlightOn = false;
     private static boolean tvIrToggle = false;
@@ -174,6 +191,14 @@ public class PCMonitorBridge {
         this.phoneMicStreamer = new PhoneMicStreamer(new PhoneMicStreamer.Listener() {
             @Override
             public void onState(String state, String message) {
+                if ("streaming".equals(state) && suppressNextPhoneMicToast) {
+                    suppressNextPhoneMicToast = false;
+                    emitPhoneMicEvent(state, "resumed");
+                    return;
+                }
+                if ("error".equals(state) || "stopped".equals(state)) {
+                    suppressNextPhoneMicToast = false;
+                }
                 emitPhoneMicEvent(state, message);
             }
         });
@@ -1577,6 +1602,8 @@ public class PCMonitorBridge {
     @JavascriptInterface
     public boolean startPhoneMic() {
         if (destroyed) return false;
+        resumePhoneMicAfterVoice = false;
+        mainHandler.removeCallbacks(resumePhoneMicRunnable);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (activity instanceof MainActivity) {
@@ -1620,6 +1647,9 @@ public class PCMonitorBridge {
 
     @JavascriptInterface
     public void stopPhoneMic() {
+        resumePhoneMicAfterVoice = false;
+        suppressNextPhoneMicToast = false;
+        mainHandler.removeCallbacks(resumePhoneMicRunnable);
         if (phoneMicStreamer != null) {
             phoneMicStreamer.stop();
         }
@@ -1730,8 +1760,14 @@ public class PCMonitorBridge {
             }
             return false;
         }
-        if (isPhoneMicActive()) {
-            stopPhoneMic();
+        final boolean pausedPhoneMic = isPhoneMicActive() || resumePhoneMicAfterVoice;
+        if (pausedPhoneMic) {
+            mainHandler.removeCallbacks(resumePhoneMicRunnable);
+            resumePhoneMicAfterVoice = true;
+            suppressNextPhoneMicToast = false;
+            if (phoneMicStreamer != null) {
+                phoneMicStreamer.stop();
+            }
         }
 
         Runnable startTask = new Runnable() {
@@ -1747,6 +1783,7 @@ public class PCMonitorBridge {
                 } catch (Exception e) {
                     voiceListening = false;
                     emitVoiceState("error", "No se pudo iniciar el micrófono", "[]", src);
+                    scheduleResumePhoneMicIfNeeded();
                     return;
                 }
                 speechRecognizer = sr;
@@ -1780,6 +1817,7 @@ public class PCMonitorBridge {
                         voiceListening = false;
                         destroySpeechRecognizerInternal();
                         emitVoiceState("error", mapVoiceError(error), "[]", s);
+                        scheduleResumePhoneMicIfNeeded();
                     }
 
                     @Override
@@ -1811,6 +1849,7 @@ public class PCMonitorBridge {
                                     .replace("\u2029", "\\u2029");
                             emitVoiceState("result", top, arrJson, s);
                         }
+                        scheduleResumePhoneMicIfNeeded();
                     }
 
                     @Override
@@ -1849,11 +1888,14 @@ public class PCMonitorBridge {
                     voiceListening = false;
                     destroySpeechRecognizerInternal();
                     emitVoiceState("error", "Error al iniciar reconocimiento de voz", "[]", src);
+                    scheduleResumePhoneMicIfNeeded();
                 }
             }
         };
 
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (pausedPhoneMic) {
+            mainHandler.postDelayed(startTask, 220L);
+        } else if (Looper.myLooper() == Looper.getMainLooper()) {
             startTask.run();
         } else {
             mainHandler.post(startTask);
@@ -1872,6 +1914,7 @@ public class PCMonitorBridge {
                 if (!destroyed) {
                     emitVoiceState("idle", "", "[]", s);
                 }
+                scheduleResumePhoneMicIfNeeded();
             }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {

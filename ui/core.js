@@ -1389,6 +1389,15 @@
           lbl.textContent = 'Mic Celular';
         }
       }
+      const edgeTab = document.getElementById('phoneMicEdgeTab');
+      const edgeLbl = document.getElementById('phoneMicEdgeLabel');
+      if (edgeTab) {
+        edgeTab.classList.toggle('show', next === 'streaming' || next === 'connecting');
+        edgeTab.classList.toggle('connecting', next === 'connecting');
+      }
+      if (edgeLbl) {
+        edgeLbl.textContent = (next === 'connecting') ? 'MIC...' : 'MIC';
+      }
     }
 
     function schedulePhoneMicInputsRefresh() {
@@ -1412,7 +1421,7 @@
       }
       if (s === 'streaming') {
         updatePhoneMicBtnUI('streaming');
-        if (prev !== 'streaming') {
+        if (prev !== 'streaming' && msg !== 'resumed') {
           showToast('Micrófono celular activo', 'success');
         }
         schedulePhoneMicInputsRefresh();
@@ -1492,6 +1501,12 @@
           updatePhoneMicBtnUI('stopped');
         }
       }
+    }
+
+    if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.isPhoneMicActive === 'function') {
+      try {
+        if (window.PCMonitorNative.isPhoneMicActive()) updatePhoneMicBtnUI('streaming');
+      } catch (e) {}
     }
 
     function setAudioInputsDrawerOpen(open, fromUser) {
