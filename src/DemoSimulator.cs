@@ -756,6 +756,8 @@ namespace PCMonitor
 
             sb.Append("\"discord\":").Append(BuildDiscordJson()).Append(",");
 
+            sb.Append("\"agents\":{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"count\":0,\"updatedAtMs\":0,\"agents\":[]},");
+
             sb.Append("\"prefs\":").Append(string.IsNullOrEmpty(prefsJson) ? "{}" : prefsJson).Append(",");
 
             sb.Append("\"media\":{");

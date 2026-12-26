@@ -27,11 +27,39 @@
   </div>
 
   <div class="fs-hint" id="fsHint">Tocá cualquier parte para pantalla completa</div>
-  <button type="button" class="phone-mic-edge-tab" id="phoneMicEdgeTab" onclick="openAudioHubModal()" aria-label="Micrófono celular activo">
-    <span class="phone-mic-edge-dot"></span>
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-    <span id="phoneMicEdgeLabel">MIC</span>
-  </button>
+  <div class="edge-tabs-dock" id="edgeTabsDock">
+    <button type="button" class="phone-mic-edge-tab" id="phoneMicEdgeTab" onclick="openAudioHubModal()" aria-label="Micrófono celular activo">
+      <span class="phone-mic-edge-dot"></span>
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span id="phoneMicEdgeLabel">MIC</span>
+    </button>
+    <button type="button" class="hive-edge-tab" id="hiveEdgeTab" onclick="openHivePopup()" aria-label="Ver abejitas Antigravity">
+      <span class="hive-edge-dot"></span>
+      <canvas class="hive-edge-canvas" id="hiveEdgeCanvas" width="22" height="18" aria-hidden="true"></canvas>
+      <span id="hiveEdgeLabel">IA</span>
+    </button>
+  </div>
+  <div class="hive-popup" id="hivePopup" aria-live="polite">
+    <div class="hive-nests-layer" id="hiveNestsLayer" aria-hidden="true">
+      <div class="hive-nest" id="hiveNest-think" data-zone="think">
+        <canvas class="hive-nest-canvas" width="20" height="22"></canvas>
+        <span class="hive-nest-label">Pensar</span>
+      </div>
+      <div class="hive-nest" id="hiveNest-read" data-zone="read">
+        <canvas class="hive-nest-canvas" width="20" height="22"></canvas>
+        <span class="hive-nest-label">Leer</span>
+      </div>
+      <div class="hive-nest" id="hiveNest-code" data-zone="code">
+        <canvas class="hive-nest-canvas" width="20" height="22"></canvas>
+        <span class="hive-nest-label">Código</span>
+      </div>
+      <div class="hive-nest" id="hiveNest-term" data-zone="term">
+        <canvas class="hive-nest-canvas" width="20" height="22"></canvas>
+        <span class="hive-nest-label">Terminal</span>
+      </div>
+    </div>
+    <div class="hive-bees-layer" id="hiveBeesLayer"></div>
+  </div>
   <div class="voice-overlay" id="voiceOverlay" aria-live="polite" role="status">
     <div class="voice-pill-row">
       <span class="voice-dot" id="voiceDot"></span>
@@ -1246,5 +1274,6 @@
 <script src="/ui/futbol.js"></script>
 <script src="/ui/modals.js"></script>
 <script src="/ui/voice.js"></script>
+<script src="/ui/hive.js"></script>
 </body>
 </html>

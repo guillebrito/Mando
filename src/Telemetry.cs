@@ -1713,6 +1713,8 @@ namespace PCMonitor
 
             sb.Append("\"discord\":").Append(DiscordRpcManager.BuildJson()).Append(",");
 
+            sb.Append("\"agents\":").Append(AntigravityMonitor.GetAgentsJson(null)).Append(",");
+
             sb.Append("\"prefs\":").Append(AppConfig.BuildClientConfigJson()).Append(",");
 
             sb.Append("\"media\":").Append(MediaManager.BuildJson());

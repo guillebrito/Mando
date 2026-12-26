@@ -2590,6 +2590,7 @@
         if (typeof syncPipAvailability === 'function') {
           syncPipAvailability(!!d.pipActive);
         }
+        if (typeof updateHiveFromStats === 'function') updateHiveFromStats(d.agents);
         if (d.remoteNav && typeof d.remoteNav.seq === 'number') {
           if (lastRemoteNavSeq === null) {
             // Initialize baseline on first poll without jumping screens

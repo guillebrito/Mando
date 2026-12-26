@@ -35,6 +35,8 @@ namespace PCMonitor
         public static bool StremioMonitor2Fullscreen = true;
         // Regla especial pedida: ocultar ventana de EA Desktop al cerrar SWGoH
         public static bool SwgohHideEaApp = true;
+        // Antigravity Bees live visualizer en el celular
+        public static bool AntigravityBeesEnabled = true;
 
         // 15-feature round preferences & hardware alerts
         public static bool AutoStadiumFavorites = false;
@@ -323,6 +325,7 @@ namespace PCMonitor
                 StremioAutoAudio = ExtractJsonBool(specialRulesObj, "stremioAutoAudio", StremioAutoAudio);
                 StremioMonitor2Fullscreen = ExtractJsonBool(specialRulesObj, "stremioMonitor2Fullscreen", StremioMonitor2Fullscreen);
                 SwgohHideEaApp = ExtractJsonBool(specialRulesObj, "swgohHideEaApp", SwgohHideEaApp);
+                AntigravityBeesEnabled = ExtractJsonBool(json, "antigravityBeesEnabled", true);
 
                 string favRulesObj = JsonMini.ExtractObject(json, "favFootballRules") ?? json;
                 AutoStadiumFavorites = ExtractJsonBool(json, "autoStadiumFavorites", AutoStadiumFavorites);
@@ -397,6 +400,7 @@ namespace PCMonitor
                     sb.AppendLine("  \"adbPath\": \"" + Program.Esc(AdbPath) + "\",");
                     sb.AppendLine("  \"disconnectSleepSeconds\": " + DisconnectSleepSeconds + ",");
                     sb.AppendLine("  \"demoMode\": " + (DemoMode ? "true" : "false") + ",");
+                    sb.AppendLine("  \"antigravityBeesEnabled\": " + (AntigravityBeesEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"autoStadiumFavorites\": " + (AutoStadiumFavorites ? "true" : "false") + ",");
                     sb.AppendLine("  \"alertTeams\": \"" + Program.Esc(FavoriteTeams) + "\",");
                     sb.AppendLine("  \"favFootballRules\": {");
@@ -550,6 +554,7 @@ namespace PCMonitor
             sb.Append("\"hotkey\":").Append(VoiceHotkeyEnabled ? "true" : "false");
             sb.Append("},");
             sb.Append("\"demoMode\":").Append(DemoSimulator.Enabled ? "true" : "false").Append(",");
+            sb.Append("\"antigravityBees\":").Append(AntigravityBeesEnabled ? "true" : "false").Append(",");
             sb.Append("\"specialRules\":{");
             sb.Append("\"stremioAutoAudio\":").Append(StremioAutoAudio ? "true" : "false").Append(",");
             sb.Append("\"stremioMonitor2Fullscreen\":").Append(StremioMonitor2Fullscreen ? "true" : "false").Append(",");

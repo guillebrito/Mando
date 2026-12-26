@@ -2774,6 +2774,12 @@ namespace PCMonitor
                             string json = DemoSimulator.Enabled ? DemoSimulator.BuildTempHistoryJson() : TempHistoryManager.GetHistoryJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
+                        else if (path == "/api/agents" && method == "GET")
+                        {
+                            string demo = GetQueryParam(query, "demo");
+                            string json = AntigravityMonitor.GetAgentsJson(demo);
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
                         else if (IsExclusiveWriteRoute(path) ||
                                  ((path == "/api/prefs/backup" || path == "/api/sessions") && method == "POST"))
                         {
