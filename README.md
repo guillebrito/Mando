@@ -46,6 +46,11 @@ PCMonitor aprovecha un teléfono en horizontal con estética **OLED negra** para
 - **Modo autónomo:** los comandos de **Aire, TV, Clima, Fútbol, pantallas y celular** funcionan incluso con la **PC apagada**.
 - **Configuración y guía:** activá o desactivá cada disparador y consultá la lista completa de frases desde la pestaña **Voz** (`Ctrl+6`) en la app de PC.
 
+### 📱 Widget de pantalla de inicio (Android · Fase 1)
+- Tarjeta **Stealth OLED (`4×2`)** para la pantalla de inicio con métricas de **CPU, GPU y RAM** e indicador de estado y última actualización.
+- **5 accesos rápidos:** **Voz**, **Media** (Play/Pausa), **Mute PC**, **TV IR** y **Aire IR** (recuerda el último estado y temperatura).
+- **Soporte IR offline:** los botones de **TV y aire acondicionado** funcionan directamente desde el widget incluso con la **PC apagada**.
+
 ### 🌤️ Reloj, Clima, Fútbol y Modo Cine PiP
 - Hora, pronóstico por hora/diario, resultados de fútbol (calendario completo de **Los más grandes** como Boca, San Martín de Tucumán, Inter Miami, etc.), torneos y **Modo Estadio OLED**. Todas las reglas (alertas automáticas de goles, inicio/tiempos, rojas, amarillas, resultado final, festejo de campeón, salto automático a Fútbol, vibración y Modo Estadio) se aplican a cada equipo favorito y se activan o desactivan individualmente desde la app de PC.
 - **Modo autónomo:** cuando la PC está apagada, tu escritorio sigue teniendo reloj, clima, fútbol y control IR.

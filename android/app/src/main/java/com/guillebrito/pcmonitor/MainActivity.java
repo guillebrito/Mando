@@ -80,6 +80,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private float lightRampEnd = -1f;
     private long lightRampStartMs = 0L;
     private String pendingVoiceSource = "manual";
+    private boolean pendingWidgetVoiceStart = false;
     private boolean batteryReceiverRegistered = false;
     private boolean powerReceiverRegistered = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -102,6 +103,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override
         public void run() {
             restoreScreenOffTimeout();
+        }
+    };
+
+    private final Runnable widgetVoiceStartRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout || bridge == null) {
+                return;
+            }
+            bridge.startVoiceCommand("widget");
         }
     };
 
@@ -219,6 +230,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if ("off".equalsIgnoreCase(initAutoIr) || "suppress".equalsIgnoreCase(initAutoIr)) {
             suppressNextResumeWake = true;
         }
+        handleWidgetVoiceIntent(getIntent());
         webView.addJavascriptInterface(bridge, "PCMonitorNative");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -303,6 +315,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else {
             suppressNextResumeWake = true;
         }
+        if (handleWidgetVoiceIntent(intent)) {
+            maybeStartPendingWidgetVoice();
+        }
+    }
+
+    private boolean handleWidgetVoiceIntent(Intent intent) {
+        if (intent == null) return false;
+        String startVoice = intent.getStringExtra("start_voice");
+        if (startVoice != null && !startVoice.trim().isEmpty()) {
+            intent.removeExtra("start_voice");
+            pendingWidgetVoiceStart = true;
+            return true;
+        }
+        return false;
+    }
+
+    private void maybeStartPendingWidgetVoice() {
+        if (!pendingWidgetVoiceStart || !isResumed || inStandbyBlackout
+                || isFinishing() || isDestroyed() || bridge == null) {
+            return;
+        }
+        pendingWidgetVoiceStart = false;
+        mainHandler.removeCallbacks(widgetVoiceStartRunnable);
+        mainHandler.postDelayed(widgetVoiceStartRunnable, 400L);
     }
 
     private String handleTvAutoIrIntent(Intent intent) {
@@ -454,6 +490,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (isFinishing() || isDestroyed()) return;
         if (!isResumed && !isScreenInteractive()) return;
         inStandbyBlackout = true;
+        mainHandler.removeCallbacks(widgetVoiceStartRunnable);
         unregisterProximitySensor();
         unregisterLightSensor();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -600,11 +637,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         syncProximitySensor();
         syncLightSensor();
+        maybeStartPendingWidgetVoice();
     }
 
     @Override
     protected void onPause() {
         isResumed = false;
+        mainHandler.removeCallbacks(widgetVoiceStartRunnable);
         unregisterProximitySensor();
         unregisterLightSensor();
         if (bridge != null) {
@@ -627,6 +666,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (webView != null) {
             webView.onPause();
             webView.pauseTimers();
+        }
+        try {
+            PCMonitorWidgetProvider.requestRefresh(getApplicationContext());
+        } catch (Exception ignored) {
         }
         super.onPause();
     }
@@ -952,6 +995,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         unregisterLightSensor();
         mainHandler.removeCallbacks(disconnectSleepRunnable);
         mainHandler.removeCallbacks(restoreTimeoutRunnable);
+        mainHandler.removeCallbacks(widgetVoiceStartRunnable);
         restoreScreenOffTimeout();
         synchronized (wakeLockGuard) {
             if (wakeLock != null) {

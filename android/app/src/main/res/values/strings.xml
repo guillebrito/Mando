@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PCMonitor</string>
+    <string name="widget_description">Monitor rápido de PC, audio, voz e IR (TV y Aire)</string>
 </resources>

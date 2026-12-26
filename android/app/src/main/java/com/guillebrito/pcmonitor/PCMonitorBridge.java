@@ -90,6 +90,14 @@ public class PCMonitorBridge {
     static final String KEY_AC_TIMER_TURBO = "ac_timer_turbo";
     static final String KEY_AC_TIMER_LIGHT = "ac_timer_light";
     static final String KEY_AC_TIMER_XFAN = "ac_timer_xfan";
+    static final String KEY_AC_LAST_POWER = "ac_last_power";
+    static final String KEY_AC_LAST_MODE = "ac_last_mode";
+    static final String KEY_AC_LAST_TEMP = "ac_last_temp";
+    static final String KEY_AC_LAST_FAN = "ac_last_fan";
+    static final String KEY_AC_LAST_SWING = "ac_last_swing";
+    static final String KEY_AC_LAST_TURBO = "ac_last_turbo";
+    static final String KEY_AC_LAST_LIGHT = "ac_last_light";
+    static final String KEY_AC_LAST_XFAN = "ac_last_xfan";
     private static final int AC_TIMER_REQ_CODE = 4071;
     private static final String DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
     private static final String USER_AGENT = "PCMonitor-Android/1.0";
@@ -116,7 +124,7 @@ public class PCMonitorBridge {
 
     private final Activity activity;
     private final Object torchLock = new Object();
-    private final Object irTransmitLock = new Object();
+    private static final Object irTransmitLock = new Object();
     private final Context appContext;
     private final WebView webView;
     private final SharedPreferences prefs;
@@ -133,7 +141,7 @@ public class PCMonitorBridge {
     private volatile String activeVoiceSource = "";
     private volatile boolean destroyed = false;
     private volatile boolean flashlightOn = false;
-    private boolean tvIrToggle = false;
+    private static boolean tvIrToggle = false;
     private CameraManager cameraManager;
     private volatile String torchCameraId;
     private boolean torchCallbackRegistered = false;
@@ -266,13 +274,47 @@ public class PCMonitorBridge {
         }
     }
 
+    static void vibrateWidgetTapStatic(Context context) {
+        if (context == null) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) appCtx = context;
+            Vibrator vibrator = getVibratorStatic(appCtx);
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int amp = vibrator.hasAmplitudeControl() ? 90 : VibrationEffect.DEFAULT_AMPLITUDE;
+                VibrationEffect effect = VibrationEffect.createOneShot(20L, amp);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    VibrationAttributes attrs = new VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .build();
+                    vibrator.vibrate(effect, attrs);
+                } else {
+                    vibrator.vibrate(effect);
+                }
+            } else {
+                vibrateOneShotLegacy(vibrator, 20L);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @SuppressWarnings("deprecation")
-    private Vibrator getVibrator() {
+    private static Vibrator getVibratorStatic(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            VibratorManager vm = (VibratorManager) appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
             return vm != null ? vm.getDefaultVibrator() : null;
         }
-        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
+        return (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    private Vibrator getVibrator() {
+        return getVibratorStatic(appContext);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void vibrateOneShotLegacy(Vibrator vibrator, long ms) {
+        vibrator.vibrate(ms);
     }
 
     @SuppressWarnings("deprecation")
@@ -302,6 +344,22 @@ public class PCMonitorBridge {
         if ("special_kickoff".equals(level)) return AMPS_SPECIAL_KICKOFF;
         if ("voice_soft".equals(level)) return AMPS_VOICE_SOFT;
         return null;
+    }
+
+    static String getSavedServerUrlStatic(Context context) {
+        if (context == null) return DEFAULT_SERVER_URL;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) appCtx = context;
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String saved = sp.getString(KEY_SERVER_URL, null);
+            if (saved == null || saved.trim().isEmpty()) {
+                return DEFAULT_SERVER_URL;
+            }
+            return normalizeServerUrl(saved);
+        } catch (Exception ignored) {
+            return DEFAULT_SERVER_URL;
+        }
     }
 
     @JavascriptInterface
@@ -1005,78 +1063,85 @@ public class PCMonitorBridge {
         return false;
     }
 
-    @JavascriptInterface
-    public boolean sendTvIr(String mode) {
+    static boolean sendTvIrStatic(Context context, String mode) {
+        if (context == null) return false;
+        Context appCtx = context.getApplicationContext();
+        if (appCtx == null) appCtx = context;
         synchronized (irTransmitLock) {
             try {
-                ConsumerIrManager ir = (ConsumerIrManager) appContext.getSystemService(Context.CONSUMER_IR_SERVICE);
+                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
                 if (ir == null || !ir.hasIrEmitter()) return false;
 
-            String m = (mode != null) ? mode.trim().toLowerCase() : "toggle";
-            int[] pattern;
-            if (m.startsWith("rc6:")) {
-                String[] parts = m.split(":");
-                if (parts.length != 3) return false;
-                int addr = parseIrByte(parts[1]);
-                int cmd = parseIrByte(parts[2]);
-                pattern = buildRc6Mode0Pattern(addr, cmd, tvIrToggle);
-            } else if (m.startsWith("rc5:")) {
-                String[] parts = m.split(":");
-                if (parts.length != 3) return false;
-                int addr = parseIrByte(parts[1]);
-                int cmd = parseIrByte(parts[2]);
-                pattern = buildRc5Pattern(addr, cmd, tvIrToggle);
-            } else if ("vol_up".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x10, tvIrToggle, 1);
-            } else if ("vol_down".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x11, tvIrToggle, 1);
-            } else if ("tv_mute".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x0D, tvIrToggle, 1);
-            } else if ("ch_up".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x20, tvIrToggle, 1);
-            } else if ("ch_down".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x21, tvIrToggle, 1);
-            } else if ("tv_source".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x38, tvIrToggle, 1);
-            } else if ("tv_home".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x54, tvIrToggle, 1);
-            } else if ("tv_back".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x0A, tvIrToggle, 1);
-            } else if ("tv_options".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x40, tvIrToggle, 1);
-            } else if ("tv_up".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x58, tvIrToggle, 1);
-            } else if ("tv_down".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x59, tvIrToggle, 1);
-            } else if ("tv_left".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x5A, tvIrToggle, 1);
-            } else if ("tv_right".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x5B, tvIrToggle, 1);
-            } else if ("tv_ok".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x5C, tvIrToggle, 1);
-            } else if ("tv_info".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x0F, tvIrToggle, 1);
-            } else if ("off".equals(m)) {
-                pattern = buildRc5Pattern(0x00, 0x3D, tvIrToggle);
-            } else if ("on".equals(m)) {
-                pattern = buildRc5Pattern(0x00, 0x3F, tvIrToggle);
-            } else if ("rc6_off".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x3D, tvIrToggle);
-            } else if ("rc6_on".equals(m)) {
-                pattern = buildRc6Mode0Pattern(0x00, 0x3F, tvIrToggle);
-            } else if ("rc5_toggle".equals(m)) {
-                pattern = buildRc5Pattern(0x00, 0x0C, tvIrToggle);
-            } else {
-                pattern = buildRc6Mode0Pattern(0x00, 0x0C, tvIrToggle);
-            }
+                String m = (mode != null) ? mode.trim().toLowerCase() : "toggle";
+                int[] pattern;
+                if (m.startsWith("rc6:")) {
+                    String[] parts = m.split(":");
+                    if (parts.length != 3) return false;
+                    int addr = parseIrByte(parts[1]);
+                    int cmd = parseIrByte(parts[2]);
+                    pattern = buildRc6Mode0Pattern(addr, cmd, tvIrToggle);
+                } else if (m.startsWith("rc5:")) {
+                    String[] parts = m.split(":");
+                    if (parts.length != 3) return false;
+                    int addr = parseIrByte(parts[1]);
+                    int cmd = parseIrByte(parts[2]);
+                    pattern = buildRc5Pattern(addr, cmd, tvIrToggle);
+                } else if ("vol_up".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x10, tvIrToggle, 1);
+                } else if ("vol_down".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x11, tvIrToggle, 1);
+                } else if ("tv_mute".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x0D, tvIrToggle, 1);
+                } else if ("ch_up".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x20, tvIrToggle, 1);
+                } else if ("ch_down".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x21, tvIrToggle, 1);
+                } else if ("tv_source".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x38, tvIrToggle, 1);
+                } else if ("tv_home".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x54, tvIrToggle, 1);
+                } else if ("tv_back".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x0A, tvIrToggle, 1);
+                } else if ("tv_options".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x40, tvIrToggle, 1);
+                } else if ("tv_up".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x58, tvIrToggle, 1);
+                } else if ("tv_down".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x59, tvIrToggle, 1);
+                } else if ("tv_left".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x5A, tvIrToggle, 1);
+                } else if ("tv_right".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x5B, tvIrToggle, 1);
+                } else if ("tv_ok".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x5C, tvIrToggle, 1);
+                } else if ("tv_info".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x0F, tvIrToggle, 1);
+                } else if ("off".equals(m)) {
+                    pattern = buildRc5Pattern(0x00, 0x3D, tvIrToggle);
+                } else if ("on".equals(m)) {
+                    pattern = buildRc5Pattern(0x00, 0x3F, tvIrToggle);
+                } else if ("rc6_off".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x3D, tvIrToggle);
+                } else if ("rc6_on".equals(m)) {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x3F, tvIrToggle);
+                } else if ("rc5_toggle".equals(m)) {
+                    pattern = buildRc5Pattern(0x00, 0x0C, tvIrToggle);
+                } else {
+                    pattern = buildRc6Mode0Pattern(0x00, 0x0C, tvIrToggle);
+                }
 
-            ir.transmit(36000, pattern);
-            tvIrToggle = !tvIrToggle;
-            return true;
+                ir.transmit(36000, pattern);
+                tvIrToggle = !tvIrToggle;
+                return true;
             } catch (Exception ignored) {
                 return false;
             }
         }
+    }
+
+    @JavascriptInterface
+    public boolean sendTvIr(String mode) {
+        return sendTvIrStatic(appContext, mode);
     }
 
     private static int parseIrByte(String s) {
@@ -1176,10 +1241,75 @@ public class PCMonitorBridge {
                 if (ir == null || !ir.hasIrEmitter()) return false;
                 int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
                 ir.transmit(38000, pattern);
+                prefs.edit()
+                        .putBoolean(KEY_AC_LAST_POWER, powerOn)
+                        .putInt(KEY_AC_LAST_MODE, Math.max(0, Math.min(4, mode)))
+                        .putInt(KEY_AC_LAST_TEMP, Math.max(16, Math.min(30, tempC)))
+                        .putInt(KEY_AC_LAST_FAN, Math.max(0, Math.min(3, fan)))
+                        .putBoolean(KEY_AC_LAST_SWING, swing)
+                        .putBoolean(KEY_AC_LAST_TURBO, turbo)
+                        .putBoolean(KEY_AC_LAST_LIGHT, light)
+                        .putBoolean(KEY_AC_LAST_XFAN, xfan)
+                        .apply();
                 return true;
             } catch (Exception ignored) {
                 return false;
             }
+        }
+    }
+
+    static boolean toggleAcFromWidgetStatic(Context context) {
+        if (context == null) return false;
+        Context appCtx = context.getApplicationContext();
+        if (appCtx == null) appCtx = context;
+        synchronized (irTransmitLock) {
+            try {
+                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
+                if (ir == null || !ir.hasIrEmitter()) return false;
+                SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                boolean lastPower = sp.getBoolean(KEY_AC_LAST_POWER, false);
+                int mode = sp.getInt(KEY_AC_LAST_MODE, 1);
+                int tempC = sp.getInt(KEY_AC_LAST_TEMP, 24);
+                int fan = sp.getInt(KEY_AC_LAST_FAN, 0);
+                boolean swing = sp.getBoolean(KEY_AC_LAST_SWING, false);
+                boolean turbo = sp.getBoolean(KEY_AC_LAST_TURBO, false);
+                boolean light = sp.getBoolean(KEY_AC_LAST_LIGHT, true);
+                boolean xfan = sp.getBoolean(KEY_AC_LAST_XFAN, false);
+                boolean powerOn = !lastPower;
+                int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, false, light, xfan);
+                ir.transmit(38000, pattern);
+                sp.edit().putBoolean(KEY_AC_LAST_POWER, powerOn).commit();
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    static boolean isLastAcPowerOnStatic(Context context) {
+        if (context == null) return false;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) appCtx = context;
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return sp.getBoolean(KEY_AC_LAST_POWER, false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static String getLastAcStatusLabelStatic(Context context) {
+        if (context == null) return "Aire OFF";
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) appCtx = context;
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            boolean on = sp.getBoolean(KEY_AC_LAST_POWER, false);
+            if (!on) return "Aire OFF";
+            int temp = Math.max(16, Math.min(30, sp.getInt(KEY_AC_LAST_TEMP, 24)));
+            return "Aire ON · " + temp + "°C";
+        } catch (Exception ignored) {
+            return "Aire OFF";
         }
     }
 
