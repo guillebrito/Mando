@@ -1711,6 +1711,8 @@ namespace PCMonitor
             }
             sb.Append("],");
 
+            sb.Append("\"btBatteries\":").Append(BluetoothManager.GetConnectedBatteriesJson()).Append(",");
+
             sb.Append("\"discord\":").Append(DiscordRpcManager.BuildJson()).Append(",");
 
             sb.Append("\"agents\":").Append(AntigravityMonitor.GetAgentsJson(null)).Append(",");

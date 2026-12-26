@@ -835,6 +835,94 @@ namespace PCMonitor
         // ============================================================
         // Public API
         // ============================================================
+        private static readonly object BatteryCacheLock = new object();
+        private static string CachedBatteriesJson = "[]";
+        private static DateTime CachedBatteriesUtc = DateTime.MinValue;
+        private static bool CachedBatteriesRadioOn = false;
+        private const int BATTERY_CACHE_TTL_MS = 30000;
+
+        private static void InvalidateBatteryCache()
+        {
+            lock (BatteryCacheLock)
+            {
+                CachedBatteriesJson = "[]";
+                CachedBatteriesUtc = DateTime.MinValue;
+                CachedBatteriesRadioOn = false;
+            }
+        }
+
+        public static string GetConnectedBatteriesJson()
+        {
+            bool radioOn = GetCachedRadioOn(false);
+            lock (BatteryCacheLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                if (!radioOn)
+                {
+                    CachedBatteriesJson = "[]";
+                    CachedBatteriesUtc = now;
+                    CachedBatteriesRadioOn = false;
+                    return "[]";
+                }
+                if (CachedBatteriesRadioOn && (now - CachedBatteriesUtc).TotalMilliseconds < BATTERY_CACHE_TTL_MS)
+                {
+                    return CachedBatteriesJson;
+                }
+
+                string json = "[]";
+                try
+                {
+                    Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
+                    Dictionary<string, BtDeviceEntry> connected = new Dictionary<string, BtDeviceEntry>(StringComparer.OrdinalIgnoreCase);
+                    foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
+                    {
+                        if (kv.Value != null && kv.Value.Connected)
+                        {
+                            connected[kv.Key] = kv.Value;
+                        }
+                    }
+
+                    if (connected.Count > 0)
+                    {
+                        PopulateBatteries(connected);
+                        StringBuilder sb = new StringBuilder(256);
+                        sb.Append("[");
+                        bool first = true;
+                        foreach (KeyValuePair<string, BtDeviceEntry> kv in connected)
+                        {
+                            BtDeviceEntry d = kv.Value;
+                            if (d == null || !d.Battery.HasValue) continue;
+                            int pct = d.Battery.Value;
+                            if (pct < 0 || pct > 100) continue;
+                            if (!first) sb.Append(",");
+                            first = false;
+                            sb.Append("{\"mac\":\"");
+                            sb.Append(Program.Esc(d.Address));
+                            sb.Append("\",\"name\":\"");
+                            sb.Append(Program.Esc(d.Name));
+                            sb.Append("\",\"battery\":");
+                            sb.Append(pct);
+                            sb.Append(",\"category\":\"");
+                            sb.Append(Program.Esc(d.Category ?? "device"));
+                            sb.Append("\"}");
+                        }
+                        sb.Append("]");
+                        json = sb.ToString();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("BluetoothManager.GetConnectedBatteriesJson", ex);
+                    json = "[]";
+                }
+
+                CachedBatteriesJson = json;
+                CachedBatteriesUtc = DateTime.UtcNow;
+                CachedBatteriesRadioOn = true;
+                return json;
+            }
+        }
+
         public static string GetDevicesJson()
         {
             try
@@ -910,6 +998,7 @@ namespace PCMonitor
                 Thread.Sleep(300);
                 bool nowOn = IsRadioOn();
                 UpdateCachedRadioOn(nowOn);
+                InvalidateBatteryCache();
                 Program.SetBluetoothState(nowOn);
                 string msg = nowOn ? "Bluetooth encendido" : "Bluetooth apagado";
                 return "{\"ok\":true,\"radioOn\":" + (nowOn ? "true" : "false") + ",\"message\":\"" + Program.Esc(msg) + "\"}";
@@ -959,6 +1048,7 @@ namespace PCMonitor
                     Thread.Sleep(550);
                     nowConnected = IsDeviceConnected(mac);
                 }
+                InvalidateBatteryCache();
 
                 bool ok = (nowConnected == connect) || triggered;
                 string msg;

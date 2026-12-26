@@ -8,7 +8,7 @@ namespace PCMonitor
 {
     static class AntigravityMonitor
     {
-        private const int CacheTtlMs = 700;
+        private const int CacheTtlMs = 300;
         private const int ScanWindowMinutes = 5;
         private const int TailBytes = 16384;
         private const int MaxBees = 8;
@@ -21,14 +21,16 @@ namespace PCMonitor
         {
             public string Id = "";
             public string Name = "";
+            public string RawName = "";
             public string Role = "worker";
-            public string Action = "thinking";
+            public string Action = "planning";
             public string Label = "Pensando...";
             public string Model = "Gemini";
             public DateTime LastActivityUtc = DateTime.MinValue;
             public bool IsPrimary = false;
             public string GroupId = "";
             public string GroupTitle = "";
+            public string Project = "";
             public bool IsSwarm = false;
         }
 
@@ -48,9 +50,10 @@ namespace PCMonitor
             public bool Exists = false;
             public bool IsActive = false;
             public bool WaitingOnSwarm = false;
-            public string Action = "thinking";
+            public string Action = "planning";
             public string Label = "Pensando...";
             public string Model = "";
+            public string Project = "";
             public DateTime LastWriteUtc = DateTime.MinValue;
             public string LastLineType = "";
             public bool LastPlannerHasContentNoTools = false;
@@ -107,7 +110,7 @@ namespace PCMonitor
 
         private static string BuildIdleJson()
         {
-            return "{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"count\":0,\"updatedAtMs\":" +
+            return "{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0,\"updatedAtMs\":" +
                    UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) + ",\"agents\":[]}";
         }
 
@@ -117,10 +120,12 @@ namespace PCMonitor
             AgentInfo q = new AgentInfo();
             q.Id = "demo-queen";
             q.Name = "Abejita Reina";
+            q.RawName = "coordinator";
             q.Role = "queen";
-            q.Action = "coding";
-            q.Label = "Editando hive.js";
+            q.Action = "design";
+            q.Label = "Editando styles.css";
             q.Model = "Gemini";
+            q.Project = "PCMonitor";
             q.IsPrimary = true;
             list.Add(q);
             return SerializePayload("queen", "Colmena Antigravity", list);
@@ -133,39 +138,58 @@ namespace PCMonitor
             AgentInfo q = new AgentInfo();
             q.Id = "demo-coordinator";
             q.Name = "Abejita Reina";
+            q.RawName = "coordinator";
             q.Role = "queen";
             q.Action = "coordinating";
             q.Label = "Coordinando enjambre";
             q.Model = "Gemini";
+            q.Project = "PCMonitor";
             q.IsPrimary = true;
             list.Add(q);
 
             AgentInfo w1 = new AgentInfo();
-            w1.Id = "demo-worker-code";
-            w1.Name = "hive-logic";
+            w1.Id = "demo-worker-design";
+            w1.Name = "hive-dynamic-ui";
+            w1.RawName = "hive-dynamic-ui";
             w1.Role = "worker";
-            w1.Action = "coding";
-            w1.Label = "Editando hive.js";
+            w1.Action = "design";
+            w1.Label = "Editando styles.css";
             w1.Model = "Gemini";
+            w1.Project = "PCMonitor";
             list.Add(w1);
 
             AgentInfo w2 = new AgentInfo();
-            w2.Id = "demo-worker-read";
-            w2.Name = "ag-backend";
+            w2.Id = "demo-worker-backend";
+            w2.Name = "hive-roles-backend";
+            w2.RawName = "hive-roles-backend";
             w2.Role = "worker";
-            w2.Action = "reading";
-            w2.Label = "Leyendo Telemetry.cs";
+            w2.Action = "backend";
+            w2.Label = "Editando AntigravityMonitor.cs";
             w2.Model = "Gemini";
+            w2.Project = "PCMonitor";
             list.Add(w2);
 
             AgentInfo w3 = new AgentInfo();
-            w3.Id = "demo-worker-term";
-            w3.Name = "verifier";
+            w3.Id = "demo-worker-android";
+            w3.Name = "android-bridge";
+            w3.RawName = "android-bridge";
             w3.Role = "worker";
-            w3.Action = "terminal";
-            w3.Label = "Compilando PCMonitor.exe";
+            w3.Action = "android";
+            w3.Label = "Editando MainActivity.java";
             w3.Model = "Gemini";
+            w3.Project = "PCMonitor";
             list.Add(w3);
+
+            AgentInfo w4 = new AgentInfo();
+            w4.Id = "demo-worker-verify";
+            w4.Name = "verifier-round";
+            w4.RawName = "verifier-round";
+            w4.Role = "worker";
+            w4.Action = "verifying";
+            w4.Label = "Verificando endpoints";
+            w4.Model = "Gemini";
+            w4.Project = "PCMonitor";
+            list.Add(w4);
 
             return SerializePayload("swarm", "Colmena Antigravity", list);
         }
@@ -176,11 +200,34 @@ namespace PCMonitor
             {
                 return BuildIdleJson();
             }
+            string topProject = "";
+            for (int i = 0; i < agents.Count; i++)
+            {
+                if ((agents[i].IsPrimary || string.Equals(agents[i].Role, "queen", StringComparison.OrdinalIgnoreCase)) &&
+                    !string.IsNullOrEmpty(agents[i].Project))
+                {
+                    topProject = agents[i].Project;
+                    break;
+                }
+            }
+            if (string.IsNullOrEmpty(topProject))
+            {
+                for (int i = 0; i < agents.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(agents[i].Project))
+                    {
+                        topProject = agents[i].Project;
+                        break;
+                    }
+                }
+            }
+
             StringBuilder sb = new StringBuilder(512);
             sb.Append("{");
             sb.Append("\"active\":true,");
             sb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
             sb.Append("\"title\":\"").Append(Program.Esc(title ?? "Antigravity")).Append("\",");
+            sb.Append("\"project\":\"").Append(Program.Esc(topProject ?? "")).Append("\",");
             sb.Append("\"count\":").Append(agents.Count.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"updatedAtMs\":").Append(UnixTime.NowMs().ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"agents\":[");
@@ -188,9 +235,13 @@ namespace PCMonitor
             {
                 AgentInfo a = agents[i];
                 if (i > 0) sb.Append(",");
+                string rawNameOut = !string.IsNullOrEmpty(a.RawName)
+                    ? a.RawName
+                    : (string.Equals(a.Role, "queen", StringComparison.OrdinalIgnoreCase) ? "coordinator" : a.Name);
                 sb.Append("{");
                 sb.Append("\"id\":\"").Append(Program.Esc(a.Id)).Append("\",");
                 sb.Append("\"name\":\"").Append(Program.Esc(a.Name)).Append("\",");
+                sb.Append("\"rawName\":\"").Append(Program.Esc(rawNameOut)).Append("\",");
                 sb.Append("\"role\":\"").Append(Program.Esc(a.Role)).Append("\",");
                 sb.Append("\"action\":\"").Append(Program.Esc(a.Action)).Append("\",");
                 sb.Append("\"label\":\"").Append(Program.Esc(a.Label)).Append("\",");
@@ -264,6 +315,8 @@ namespace PCMonitor
                 string swarmTitle = JsonMini.ExtractString(json, "title");
                 if (string.IsNullOrEmpty(swarmTitle)) swarmTitle = "Colmena Antigravity";
                 groupTitles[convId] = swarmTitle;
+                string swarmProjectFromUris = DetectProjectFromSubagentsDir(brainDir, convId);
+                string swarmWorkerProjectFallback = "";
 
                 List<AgentInfo> swarmActiveWorkers = new List<AgentInfo>();
                 AgentInfo coordCandidate = null;
@@ -292,6 +345,7 @@ namespace PCMonitor
                         coordCandidate = new AgentInfo();
                         coordCandidate.Id = mem.ConversationId;
                         coordCandidate.Name = "Abejita Reina";
+                        coordCandidate.RawName = "coordinator";
                         coordCandidate.Role = "queen";
                         coordCandidate.Model = !string.IsNullOrEmpty(coordTs.Model) ? coordTs.Model : coordModel;
                         coordCandidate.Action = coordTs.Exists ? coordTs.Action : "coordinating";
@@ -300,6 +354,7 @@ namespace PCMonitor
                         coordCandidate.IsPrimary = true;
                         coordCandidate.GroupId = convId;
                         coordCandidate.GroupTitle = swarmTitle;
+                        coordCandidate.Project = !string.IsNullOrEmpty(swarmProjectFromUris) ? swarmProjectFromUris : coordTs.Project;
                         coordCandidate.IsSwarm = true;
                         continue;
                     }
@@ -321,16 +376,47 @@ namespace PCMonitor
                     AgentInfo wi = new AgentInfo();
                     wi.Id = mem.ConversationId;
                     wi.Name = CleanDisplayName(mem.Name);
+                    wi.RawName = mem.Name ?? "";
                     wi.Role = "worker";
                     wi.Model = !string.IsNullOrEmpty(wTs.Model) ? wTs.Model : FormatModelName(mem.Model);
-                    wi.Action = wTs.Exists ? wTs.Action : "thinking";
+                    wi.Action = wTs.Exists ? wTs.Action : "planning";
                     wi.Label = wTs.Exists ? wTs.Label : "Pensando...";
                     wi.LastActivityUtc = wTs.Exists ? wTs.LastWriteUtc : membersWriteUtc;
                     wi.IsPrimary = false;
                     wi.GroupId = convId;
                     wi.GroupTitle = swarmTitle;
+                    wi.Project = !string.IsNullOrEmpty(swarmProjectFromUris) ? swarmProjectFromUris : wTs.Project;
+                    if (string.IsNullOrEmpty(swarmWorkerProjectFallback) && !string.IsNullOrEmpty(wTs.Project))
+                    {
+                        swarmWorkerProjectFallback = wTs.Project;
+                    }
                     wi.IsSwarm = true;
                     swarmActiveWorkers.Add(wi);
+                }
+
+                string resolvedSwarmProject = swarmProjectFromUris;
+                if (string.IsNullOrEmpty(resolvedSwarmProject) && coordCandidate != null && !string.IsNullOrEmpty(coordCandidate.Project))
+                {
+                    resolvedSwarmProject = coordCandidate.Project;
+                }
+                if (string.IsNullOrEmpty(resolvedSwarmProject) && !string.IsNullOrEmpty(swarmWorkerProjectFallback))
+                {
+                    resolvedSwarmProject = swarmWorkerProjectFallback;
+                }
+                if (string.IsNullOrEmpty(resolvedSwarmProject))
+                {
+                    resolvedSwarmProject = FallbackProjectName(swarmTitle);
+                }
+                if (coordCandidate != null && string.IsNullOrEmpty(coordCandidate.Project))
+                {
+                    coordCandidate.Project = resolvedSwarmProject;
+                }
+                for (int wp = 0; wp < swarmActiveWorkers.Count; wp++)
+                {
+                    if (string.IsNullOrEmpty(swarmActiveWorkers[wp].Project))
+                    {
+                        swarmActiveWorkers[wp].Project = resolvedSwarmProject;
+                    }
                 }
 
                 if (swarmActiveWorkers.Count > 0)
@@ -400,16 +486,23 @@ namespace PCMonitor
                     TranscriptState sTs = AnalyzeTranscriptTail(sTransPath, nowUtc, false);
                     if (sTs.Exists && (!sTs.IsActive || sTs.WaitingOnSwarm)) continue;
 
+                    string subProject = ExtractProjectFromWorkspaceUris(json);
+                    if (string.IsNullOrEmpty(subProject)) subProject = DetectProjectFromSubagentsDir(brainDir, convId);
+                    if (string.IsNullOrEmpty(subProject)) subProject = sTs.Project;
+                    if (string.IsNullOrEmpty(subProject)) subProject = FallbackProjectName("Colmena Antigravity");
+
                     AgentInfo si = new AgentInfo();
                     si.Id = subId;
                     si.Name = CleanDisplayName(subName);
+                    si.RawName = subName.Trim();
                     si.Role = "worker";
                     si.Model = !string.IsNullOrEmpty(sTs.Model) ? sTs.Model : FormatModelName(subModel);
-                    si.Action = sTs.Exists ? sTs.Action : "thinking";
+                    si.Action = sTs.Exists ? sTs.Action : "planning";
                     si.Label = sTs.Exists ? sTs.Label : "Pensando...";
                     si.LastActivityUtc = sTs.Exists ? sTs.LastWriteUtc : sfWrite;
                     si.GroupId = convId;
                     si.GroupTitle = "Colmena Antigravity";
+                    si.Project = subProject;
                     si.IsSwarm = false;
                     allActive.Add(si);
                     knownSwarmMemberIds.Add(subId);
@@ -435,9 +528,14 @@ namespace PCMonitor
                 TranscriptState ts = AnalyzeTranscriptTail(transPath, nowUtc, false);
                 if (!ts.Exists || !ts.IsActive || ts.WaitingOnSwarm) continue;
 
+                string soloProject = DetectProjectFromSubagentsDir(brainDir, convId);
+                if (string.IsNullOrEmpty(soloProject)) soloProject = ts.Project;
+                if (string.IsNullOrEmpty(soloProject)) soloProject = FallbackProjectName("Antigravity");
+
                 AgentInfo ai = new AgentInfo();
                 ai.Id = convId;
                 ai.Name = "Abejita Reina";
+                ai.RawName = "coordinator";
                 ai.Role = "queen";
                 ai.Model = !string.IsNullOrEmpty(ts.Model) ? ts.Model : "Gemini";
                 ai.Action = ts.Action;
@@ -446,6 +544,7 @@ namespace PCMonitor
                 ai.IsPrimary = true;
                 ai.GroupId = convId;
                 ai.GroupTitle = "Antigravity";
+                ai.Project = soloProject;
                 ai.IsSwarm = false;
                 allActive.Add(ai);
             }
@@ -465,6 +564,7 @@ namespace PCMonitor
                 AgentInfo solo = selected[0];
                 solo.Role = "queen";
                 solo.Name = "Abejita Reina";
+                solo.RawName = "coordinator";
                 string title = !string.IsNullOrEmpty(solo.GroupTitle) ? solo.GroupTitle : "Antigravity";
                 return SerializePayload("queen", title, selected);
             }
@@ -488,6 +588,7 @@ namespace PCMonitor
                 {
                     selected[i].Role = "queen";
                     selected[i].Name = "Abejita Reina";
+                    selected[i].RawName = "coordinator";
                     hasQueen = true;
                 }
                 else
@@ -499,6 +600,7 @@ namespace PCMonitor
             {
                 selected[0].Role = "queen";
                 selected[0].Name = "Abejita Reina";
+                selected[0].RawName = "coordinator";
             }
 
             return SerializePayload("swarm", swarmOutTitle, selected);
@@ -745,7 +847,7 @@ namespace PCMonitor
             bool lastActionFound = false;
             bool lastToolWasSwarmWait = false;
             bool lastToolIsPendingRunCommand = false;
-            string bestAction = "thinking";
+            string bestAction = "planning";
             string bestLabel = "Pensando...";
             bool hasAnyToolCall = false;
 
@@ -822,8 +924,7 @@ namespace PCMonitor
                         }
                     }
                 }
-                else if (string.Equals(lineType, "USER_INPUT", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(lineType, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(lineType, "USER_INPUT", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!seenMostRecentPlanner)
                     {
@@ -831,9 +932,28 @@ namespace PCMonitor
                     }
                     if (!lastActionFound)
                     {
-                        bestAction = "thinking";
+                        bestAction = "planning";
                         bestLabel = "Pensando...";
                         lastActionFound = true;
+                    }
+                }
+                else if (string.Equals(lineType, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Ignore passive system notifications ([quota], [board], etc.) so they do not
+                    // wake/keep alive an agent after a text-only PLANNER_RESPONSE or swarm_wait.
+                    string sysContent = JsonMini.ExtractString(line, "content") ?? "";
+                    if (sysContent.IndexOf("[Message] timestamp=", StringComparison.Ordinal) >= 0)
+                    {
+                        if (!seenMostRecentPlanner)
+                        {
+                            seenNewInputAfterPlanner = true;
+                        }
+                        if (!lastActionFound)
+                        {
+                            bestAction = "planning";
+                            bestLabel = "Pensando...";
+                            lastActionFound = true;
+                        }
                     }
                 }
                 else if (string.Equals(lineType, "GENERIC", StringComparison.OrdinalIgnoreCase))
@@ -843,6 +963,7 @@ namespace PCMonitor
             }
 
             st.Model = !string.IsNullOrEmpty(latestModel) ? latestModel : "Gemini";
+            st.Project = DetectProjectFromTranscriptTail(tail);
             st.LastLineType = lastLineType;
             st.LastPlannerHasContentNoTools = lastPlannerHasContentNoTools;
             st.HasAnyToolCall = hasAnyToolCall;
@@ -858,7 +979,7 @@ namespace PCMonitor
             {
                 st.IsActive = false;
             }
-            else if (fileAgeSec > (lastToolIsPendingRunCommand ? 120.0 : 50.0))
+            else if (fileAgeSec > (lastToolIsPendingRunCommand ? 120.0 : 35.0))
             {
                 st.IsActive = false;
             }
@@ -872,7 +993,7 @@ namespace PCMonitor
 
         private static void ExtractActionFromToolCalls(List<string> toolCalls, out string action, out string label, out bool isWaitOnly, out bool lastToolIsSwarmWait, out bool hasRunCommand)
         {
-            action = "thinking";
+            action = "planning";
             label = "Pensando...";
             isWaitOnly = false;
             lastToolIsSwarmWait = false;
@@ -937,7 +1058,7 @@ namespace PCMonitor
             if (focusText.Length > 0)
             {
                 label = TrimLabel(focusText);
-                if (focusAction.Length > 0 && focusAction != "thinking")
+                if (focusAction.Length > 0)
                 {
                     action = focusAction;
                 }
@@ -947,7 +1068,7 @@ namespace PCMonitor
                 }
                 else
                 {
-                    action = "thinking";
+                    action = "planning";
                 }
                 return;
             }
@@ -962,64 +1083,195 @@ namespace PCMonitor
         private static string InferActionFromFocus(string focus)
         {
             string s = (focus ?? "").ToLowerInvariant();
-            if (s.Contains("edit") || s.Contains("write") || s.Contains("crea") || s.Contains("escrib") || s.Contains("implement") || s.Contains("agreg"))
-                return "coding";
-            if (s.Contains("read") || s.Contains("lee") || s.Contains("leyend") || s.Contains("busc") || s.Contains("inspec") || s.Contains("revis") || s.Contains("explor"))
-                return "reading";
-            if (s.Contains("compil") || s.Contains("build") || s.Contains("run") || s.Contains("verif") || s.Contains("test") || s.Contains("git") || s.Contains("ejecut") || s.Contains("adb"))
-                return "terminal";
-            if (s.Contains("web") || s.Contains("internet"))
-                return "searching";
-            if (s.Contains("swarm") || s.Contains("enjam") || s.Contains("coordin"))
+            if (s.Length == 0) return "";
+            if (s.Contains("swarm") || s.Contains("enjam") || s.Contains("coordin") || s.Contains("subagent") || s.Contains("tablero"))
                 return "coordinating";
-            return "thinking";
+            if (s.Contains("compil") || s.Contains("build") || s.Contains("csc.exe") || s.Contains("gradle") || s.Contains("assemble"))
+                return "building";
+            if (s.Contains("verif") || s.Contains("test") || s.Contains("comprob") || s.Contains("valid") || s.Contains("check") ||
+                s.Contains("logcat") || s.Contains("pidof") || s.Contains("probando") || s.Contains("pruebas"))
+                return "verifying";
+            if (s.Contains("readme") || s.Contains("document") || s.Contains("gemini.md") || s.Contains(".md") ||
+                s.Contains("commit") || s.Contains("push") || ContainsWord(s, "git") || ContainsWord(s, "docs"))
+                return "docs";
+            if (s.Contains("read") || s.Contains("lee") || s.Contains("leyend") || s.Contains("busc") || s.Contains("inspec") ||
+                s.Contains("revis") || s.Contains("explor") || s.Contains("investig") || s.Contains("grep") ||
+                s.Contains("search") || s.Contains("find") || s.Contains("web") || s.Contains("internet"))
+                return "research";
+            if (s.Contains("android") || s.Contains("apk") || ContainsWord(s, "adb") || s.Contains(".java") ||
+                s.Contains(".gradle") || s.Contains("xiaomi") || s.Contains("webview"))
+                return "android";
+            if (s.Contains("diseñ") || s.Contains("disen") || s.Contains("design") || s.Contains("estilo") || s.Contains("style") ||
+                s.Contains(".css") || ContainsWord(s, "css") || s.Contains(".html") || ContainsWord(s, "html") ||
+                s.Contains(".xml") || s.Contains(".svg") || s.Contains("layout") || s.Contains("theme") || s.Contains("tema") ||
+                s.Contains("icono") || s.Contains("icon") || s.Contains("color") || s.Contains("pixel") ||
+                s.Contains("statusform") || s.Contains("interfaz") || s.Contains("winforms"))
+                return "design";
+            if (s.Contains("frontend") || s.Contains("hive.js") || s.Contains("voice.js") || s.Contains("modals.js") ||
+                s.Contains("core.js") || s.Contains("futbol.js") || s.Contains(".js") || s.Contains("javascript") ||
+                s.Contains("animaci") || s.Contains("canvas") || s.Contains("lógica ui") || s.Contains("logica ui"))
+                return "frontend";
+            if (s.Contains("backend") || s.Contains("server") || s.Contains("servidor") || ContainsWord(s, "api") ||
+                s.Contains("endpoint") || s.Contains("manager") || s.Contains("telemetry") || s.Contains("antigravitymonitor") ||
+                s.Contains(".cs") || s.Contains("c#") || s.Contains("json") || s.Contains("serializ") || s.Contains("clasific"))
+                return "backend";
+            if (s.Contains("plan") || s.Contains("pens") || s.Contains("think") || s.Contains("arquitect") || s.Contains("estrateg"))
+                return "planning";
+            return "";
+        }
+
+        private static bool ContainsWord(string lower, string word)
+        {
+            if (string.IsNullOrEmpty(lower) || string.IsNullOrEmpty(word)) return false;
+            int idx = 0;
+            while (idx <= lower.Length - word.Length)
+            {
+                int found = lower.IndexOf(word, idx, StringComparison.Ordinal);
+                if (found < 0) return false;
+                bool startOk = (found == 0) || !IsAsciiWordChar(lower[found - 1]);
+                int endIdx = found + word.Length;
+                bool endOk = (endIdx >= lower.Length) || !IsAsciiWordChar(lower[endIdx]);
+                if (startOk && endOk) return true;
+                idx = found + 1;
+            }
+            return false;
+        }
+
+        private static bool IsAsciiWordChar(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        }
+
+        private static bool IsGitCommand(string lowerCmd)
+        {
+            if (string.IsNullOrEmpty(lowerCmd)) return false;
+            string t = lowerCmd.Trim();
+            return t == "git" ||
+                   t.StartsWith("git ", StringComparison.Ordinal) ||
+                   t.Contains("; git ") ||
+                   t.Contains("&& git ") ||
+                   t.Contains("| git ") ||
+                   t.Contains("git.exe");
+        }
+
+        private static string ClassifyPathRole(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "backend";
+            string p = path.Replace('/', '\\').Trim().ToLowerInvariant();
+            string baseName = GetSafeBaseName(p).ToLowerInvariant();
+
+            if (baseName == "readme.md" || baseName == "gemini.md" || p.EndsWith(".md"))
+                return "docs";
+
+            if (baseName == "styles.css" || baseName == "index.html" || baseName == "themeandcontrols.cs" ||
+                baseName.StartsWith("statusform") || p.Contains("\\src\\ui\\") && p.EndsWith(".cs") ||
+                p.EndsWith(".css") || p.EndsWith(".html") || p.EndsWith(".xml") || p.EndsWith(".svg"))
+                return "design";
+
+            if ((p.Contains("\\ui\\") || p.StartsWith("ui\\")) && p.EndsWith(".js"))
+                return "frontend";
+
+            if (p.EndsWith(".js") && !p.Contains("\\android\\"))
+                return "frontend";
+
+            if (p.Contains("\\android\\") || p.StartsWith("android\\") ||
+                p.EndsWith(".java") || p.EndsWith(".gradle") || p.EndsWith(".kt"))
+                return "android";
+
+            if (baseName == "build.ps1")
+                return "building";
+
+            if (p.EndsWith(".cs"))
+                return "backend";
+
+            return "backend";
+        }
+
+        private static string ClassifyCommandRole(string cmdLine, string summary)
+        {
+            string cmd = (cmdLine ?? "").Trim().ToLowerInvariant();
+            string sum = (summary ?? "").Trim().ToLowerInvariant();
+
+            if (IsGitCommand(cmd))
+                return "docs";
+
+            if (cmd.Contains("build.ps1") || cmd.Contains("csc.exe") || cmd.Contains("gradle") ||
+                cmd.Contains("assembledebug") || sum.Contains("compil"))
+                return "building";
+
+            if (cmd.Contains("select-string") || cmd.Contains("get-content") || cmd.Contains("get-childitem"))
+                return "research";
+
+            if (cmd.Contains("node --check") || cmd.Contains("invoke-restmethod") || cmd.Contains("invoke-webrequest") ||
+                cmd.Contains("pidof") || cmd.Contains("logcat") || cmd.Contains("test") ||
+                cmd.Contains("verif") || sum.Contains("test") || sum.Contains("verif"))
+                return "verifying";
+
+            if (cmd.Contains("adb ") || cmd.Contains("adb.exe") || cmd.Contains("android\\") ||
+                cmd.Contains("android/") || cmd.Contains(".java") || cmd.Contains(".gradle"))
+                return "android";
+
+            if (cmd.Contains("readme.md") || cmd.Contains("gemini.md") || cmd.Contains(".md"))
+                return "docs";
+
+            return "verifying";
+        }
+
+        private static string DefaultCommandLabel(string role)
+        {
+            if (role == "building") return "Compilando proyecto";
+            if (role == "android") return "Ejecutando ADB";
+            if (role == "research") return "Inspeccionando archivos";
+            if (role == "docs") return "Revisando Docs / Git";
+            return "Verificando comando";
         }
 
         private static void MapToolToAction(string toolName, string argsObj, out string action, out string label)
         {
-            action = "thinking";
+            action = "planning";
             label = "Pensando...";
 
             if (toolName == "edit_file")
             {
                 string p = CleanArgString(JsonMini.ExtractString(argsObj, "Path"));
                 string baseName = GetSafeBaseName(p);
-                action = "coding";
+                action = ClassifyPathRole(p);
                 label = baseName.Length > 0 ? ("Editando " + baseName) : "Editando archivo";
             }
             else if (toolName == "write_file")
             {
                 string p = CleanArgString(JsonMini.ExtractString(argsObj, "Path"));
                 string baseName = GetSafeBaseName(p);
-                action = "coding";
+                action = ClassifyPathRole(p);
                 label = baseName.Length > 0 ? ("Creando " + baseName) : "Creando archivo";
             }
             else if (toolName == "read_file")
             {
                 string p = CleanArgString(JsonMini.ExtractString(argsObj, "Path"));
                 string baseName = GetSafeBaseName(p);
-                action = "reading";
+                action = "research";
                 label = baseName.Length > 0 ? ("Leyendo " + baseName) : "Leyendo archivo";
             }
             else if (toolName == "find_by_name" || toolName == "grep_search")
             {
-                action = "reading";
+                action = "research";
                 label = "Buscando en código";
             }
             else if (toolName == "read_board")
             {
-                action = "reading";
+                action = "research";
                 label = "Leyendo tablero";
             }
             else if (toolName == "run_command")
             {
+                string cmdLine = CleanArgString(JsonMini.ExtractString(argsObj, "CommandLine"));
                 string summary = CleanArgString(JsonMini.ExtractString(argsObj, "toolSummary"));
-                action = "terminal";
-                label = summary.Length > 0 ? summary : "Ejecutando comando";
+                action = ClassifyCommandRole(cmdLine, summary);
+                label = summary.Length > 0 ? summary : DefaultCommandLabel(action);
             }
             else if (toolName == "search_web")
             {
-                action = "searching";
+                action = "research";
                 label = "Buscando en la web";
             }
             else if (toolName == "swarm" || toolName == "post_message" || toolName == "invoke_subagent")
@@ -1027,9 +1279,14 @@ namespace PCMonitor
                 action = "coordinating";
                 label = "Coordinando enjambre";
             }
+            else if (toolName == "exit_plan_mode")
+            {
+                action = "planning";
+                label = "Planificando";
+            }
             else
             {
-                action = "thinking";
+                action = "planning";
                 label = "Pensando...";
             }
         }
@@ -1078,6 +1335,274 @@ namespace PCMonitor
             if (l.Contains("gpt")) return "GPT";
             string s = raw.Trim();
             if (s.Length > 18) s = s.Substring(0, 18);
+            return s;
+        }
+
+        private static string DetectProjectFromSubagentsDir(string brainDir, string convId)
+        {
+            if (string.IsNullOrEmpty(brainDir) || string.IsNullOrEmpty(convId)) return "";
+            string subDir = Path.Combine(Path.Combine(Path.Combine(brainDir, convId), ".system_generated"), "subagents");
+            if (!Directory.Exists(subDir)) return "";
+
+            string[] files;
+            try { files = Directory.GetFiles(subDir, "*.json"); }
+            catch { return ""; }
+
+            string best = "";
+            DateTime bestTime = DateTime.MinValue;
+            for (int i = 0; i < files.Length; i++)
+            {
+                string f = files[i];
+                DateTime wt = DateTime.MinValue;
+                try { wt = File.GetLastWriteTimeUtc(f); }
+                catch { continue; }
+                if (best.Length > 0 && wt < bestTime) continue;
+
+                string json;
+                try { json = ReadFileShared(f, 32768); }
+                catch { continue; }
+                string p = ExtractProjectFromWorkspaceUris(json);
+                if (!string.IsNullOrEmpty(p))
+                {
+                    best = p;
+                    bestTime = wt;
+                }
+            }
+            return best;
+        }
+
+        private static string ExtractProjectFromWorkspaceUris(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return "";
+            string arr = JsonMini.ExtractArray(json, "workspaceUris");
+            if (string.IsNullOrEmpty(arr))
+            {
+                int keyIdx = json.IndexOf("\"workspaceUris\"", StringComparison.OrdinalIgnoreCase);
+                if (keyIdx < 0) return "";
+                int openBracket = json.IndexOf('[', keyIdx);
+                if (openBracket < 0) return "";
+                int closeBracket = JsonMini.FindBalancedEnd(json, openBracket, '[', ']');
+                if (closeBracket <= openBracket) return "";
+                arr = json.Substring(openBracket, closeBracket - openBracket + 1);
+            }
+
+            int p = 1;
+            while (p < arr.Length)
+            {
+                while (p < arr.Length && (char.IsWhiteSpace(arr[p]) || arr[p] == ',')) p++;
+                if (p >= arr.Length || arr[p] == ']') break;
+                if (arr[p] != '"') break;
+                int endQ;
+                string uri = DecodeJsonStringAt(arr, p, out endQ);
+                if (endQ < 0) break;
+                p = endQ + 1;
+                string folder = ExtractLastFolderFromUri(uri);
+                if (!string.IsNullOrEmpty(folder)) return folder;
+            }
+            return "";
+        }
+
+        private static string ExtractLastFolderFromUri(string rawUri)
+        {
+            if (string.IsNullOrEmpty(rawUri)) return "";
+            string s = rawUri;
+            try { s = Uri.UnescapeDataString(s); }
+            catch { }
+
+            int queryIdx = s.IndexOf('?');
+            if (queryIdx >= 0) s = s.Substring(0, queryIdx);
+            int hashIdx = s.IndexOf('#');
+            if (hashIdx >= 0) s = s.Substring(0, hashIdx);
+
+            if (s.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+            {
+                s = s.Substring(8);
+            }
+            else if (s.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                s = s.Substring(7);
+            }
+
+            s = s.Replace('/', '\\').TrimEnd('\\', ' ');
+            if (s.Length == 0) return "";
+
+            string[] parts = s.Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = parts.Length - 1; i >= 0; i--)
+            {
+                string seg = parts[i].Trim();
+                if (seg.Length == 0) continue;
+                if (seg.Length == 2 && seg[1] == ':') continue;
+                return CleanProjectName(seg);
+            }
+            return "";
+        }
+
+        private static string DetectProjectFromTranscriptTail(string tail)
+        {
+            if (string.IsNullOrEmpty(tail)) return "";
+            string normalized = tail.Replace("\\\\", "\\").Replace("\\/", "/");
+            int len = normalized.Length;
+            Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> lastPos = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            int i = 0;
+            while (i + 3 < len)
+            {
+                char ch = normalized[i];
+                bool isDrive = ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) &&
+                               normalized[i + 1] == ':' &&
+                               (normalized[i + 2] == '\\' || normalized[i + 2] == '/');
+                if (!isDrive)
+                {
+                    i++;
+                    continue;
+                }
+                if (i > 0)
+                {
+                    char prev = normalized[i - 1];
+                    if ((prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev == '_')
+                    {
+                        i++;
+                        continue;
+                    }
+                }
+
+                int end = i + 3;
+                while (end < len)
+                {
+                    char ec = normalized[end];
+                    if (ec == '"' || ec == '\'' || ec == '\r' || ec == '\n' || ec == '\t' ||
+                        ec == '<' || ec == '>' || ec == '|' || ec == ';' || ec == ',' ||
+                        ec == ')' || ec == ']' || ec == '}' || ec == '*')
+                    {
+                        break;
+                    }
+                    end++;
+                }
+
+                string candidatePath = normalized.Substring(i, end - i).TrimEnd(' ', '.', '/', '\\');
+                string proj = ExtractProjectFromLocalPath(candidatePath);
+                if (!string.IsNullOrEmpty(proj))
+                {
+                    int c = 0;
+                    counts.TryGetValue(proj, out c);
+                    counts[proj] = c + 1;
+                    lastPos[proj] = i;
+                }
+                i = end;
+            }
+
+            string best = "";
+            int bestCount = 0;
+            int bestPos = -1;
+            foreach (KeyValuePair<string, int> kv in counts)
+            {
+                int pos = lastPos[kv.Key];
+                if (kv.Value > bestCount || (kv.Value == bestCount && pos > bestPos))
+                {
+                    best = kv.Key;
+                    bestCount = kv.Value;
+                    bestPos = pos;
+                }
+            }
+            return best;
+        }
+
+        private static string ExtractProjectFromLocalPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Length < 4) return "";
+            string p = path.Replace('/', '\\');
+            string lower = p.ToLowerInvariant();
+            if (lower.Contains("\\.gemini\\") ||
+                lower.Contains("\\windows\\") ||
+                lower.Contains("\\program files") ||
+                lower.Contains("\\programdata\\") ||
+                lower.Contains("\\appdata\\") ||
+                lower.Contains("\\system32\\") ||
+                lower.Contains("\\$recycle.bin") ||
+                lower.Contains("\\node_modules\\") ||
+                lower.EndsWith("\\.gemini") ||
+                lower.EndsWith("\\windows") ||
+                lower.EndsWith("\\appdata"))
+            {
+                return "";
+            }
+
+            string afterDrive = p.Substring(3).Trim('\\');
+            if (afterDrive.Length == 0) return "";
+            string[] parts = afterDrive.Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return "";
+
+            string first = parts[0].Trim();
+            string firstLower = first.ToLowerInvariant();
+            if (firstLower == "windows" || firstLower == "program files" || firstLower == "program files (x86)" ||
+                firstLower == "programdata" || firstLower == "temp" || firstLower == "tmp" ||
+                firstLower == "perflogs" || firstLower == "$recycle.bin" || firstLower == "system volume information")
+            {
+                return "";
+            }
+
+            string seg = "";
+            if (firstLower == "users")
+            {
+                if (parts.Length < 3) return "";
+                string userSub = parts[2].Trim();
+                string userSubLower = userSub.ToLowerInvariant();
+                if (userSubLower.StartsWith(".") || userSubLower == "appdata" || userSubLower == "temp") return "";
+                if (userSubLower == "desktop" || userSubLower == "documents" || userSubLower == "downloads" ||
+                    userSubLower == "source" || userSubLower == "repos" || userSubLower == "projects" || userSubLower == "dev")
+                {
+                    if (parts.Length >= 4)
+                    {
+                        seg = parts[3].Trim();
+                    }
+                    else
+                    {
+                        return "";
+                    }
+                }
+                else
+                {
+                    seg = userSub;
+                }
+            }
+            else
+            {
+                // Require either a subpath under the folder or no file extension so root files aren't misread as projects
+                if (parts.Length == 1 && first.IndexOf('.') >= 0) return "";
+                seg = first;
+            }
+
+            if (string.IsNullOrEmpty(seg)) return "";
+            // Ignore obvious spaces/prose tails like "PCMonitor and then..."
+            int spaceIdx = seg.IndexOf(" --", StringComparison.Ordinal);
+            if (spaceIdx > 0) seg = seg.Substring(0, spaceIdx).Trim();
+            string segLower = seg.ToLowerInvariant();
+            if (segLower == "temp" || segLower == "tmp" || segLower == "repos" || segLower == "src" ||
+                segLower == "ui" || segLower == "android" || segLower == "build" || segLower.StartsWith("."))
+            {
+                return "";
+            }
+            if (parts.Length == 1 && seg.Contains(" ")) return "";
+            return CleanProjectName(seg);
+        }
+
+        private static string FallbackProjectName(string groupTitle)
+        {
+            if (string.IsNullOrEmpty(groupTitle)) return "Antigravity";
+            string t = groupTitle.Trim();
+            if (t.Length == 0) return "Antigravity";
+            if (string.Equals(t, "Colmena Antigravity", StringComparison.OrdinalIgnoreCase)) return "Antigravity";
+            return CleanProjectName(t);
+        }
+
+        private static string CleanProjectName(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Trim();
+            s = s.Trim('"', '\'', '\\', '/', '.', ',', ';', ':');
+            if (s.Length == 0) return "";
+            if (s.Length > 24) s = s.Substring(0, 24).TrimEnd();
             return s;
         }
 

@@ -753,6 +753,7 @@ namespace PCMonitor
             sb.Append("\"bluetooth\":true");
             sb.Append("},");
             sb.Append("\"runningGames\":[],");
+            sb.Append("\"btBatteries\":[],");
 
             sb.Append("\"discord\":").Append(BuildDiscordJson()).Append(",");
 

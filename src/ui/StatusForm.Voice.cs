@@ -285,7 +285,7 @@ namespace PCMonitor
                     "\"Abrí Stremio\"  ·  \"Abrí Discord\"  ·  \"Abrí YouTube Music\"  ·  \"Abrí WhatsApp\"  ·  \"Abrí [botón]\"",
                     "\"Cerrá Stremio\"  ·  \"Cerrá Discord\"  ·  \"Cerrá YouTube Music\"  ·  \"Cerrá [app o botón]\"",
                     "\"Abrí juegos\"  ·  \"Abrí [nombre del juego]\"",
-                    "\"Captura de pantalla\"  ·  \"Recorte\"  ·  \"Portapapeles\"  ·  \"Escritorio\""
+                    "\"Captura de pantalla\"  ·  \"Recorte\"  ·  \"Portapapeles\"  ·  \"Escritorio\"  ·  \"Prendé / apagá el Bluetooth\""
                 }
             );
 
@@ -353,7 +353,7 @@ namespace PCMonitor
                 new string[] {
                     "\"Prendé / apagá la linterna\"  ·  \"Apagá la pantalla del celular\"  ·  \"Modo noche\"  ·  \"Subí / bajá el brillo\"",
                     "\"Bloqueá la PC\"",
-                    "\"Suspendé la PC\"  ·  \"Reiniciá la PC\"  ·  \"Apagá la PC\""
+                    "\"Suspendé la PC\"  ·  \"Reiniciá la PC\"  ·  \"Apagá la PC\"  ·  \"Activá / desactivá USB Internet (5 s)\""
                 }
             );
 

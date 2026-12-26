@@ -2804,6 +2804,7 @@
 
     // ==================== HARDWARE ALERTS (CPU/GPU TEMP, LOW DISK) ====================
     const hwAlertLast = {};
+    const btBattAlertState = {};
     let hwAlertTimer = null;
 
     function dismissHwAlert() {
@@ -2824,7 +2825,39 @@
       hwAlertTimer = setTimeout(dismissHwAlert, 10000);
     }
 
+    function checkBluetoothBatteryAlerts(d) {
+      if (hwAlertCfg && hwAlertCfg.enabled === false) return;
+      if (!d || !Array.isArray(d.btBatteries)) return;
+      for (let i = 0; i < d.btBatteries.length; i++) {
+        const dev = d.btBatteries[i];
+        if (!dev) continue;
+        const key = dev.mac || dev.name;
+        if (!key) continue;
+        const pct = Math.round(Number(dev.battery));
+        if (isNaN(pct) || pct < 0 || pct > 100) continue;
+        let st = btBattAlertState[key];
+        if (!st) {
+          st = { low20: false, crit10: false };
+          btBattAlertState[key] = st;
+        }
+        const name = dev.name || 'Dispositivo Bluetooth';
+        if (pct <= 10 && !st.crit10) {
+          st.crit10 = true;
+          st.low20 = true;
+          showHwAlert('⚠️ ' + name + ': batería crítica (' + pct + '%)');
+        } else if (pct <= 20 && !st.low20) {
+          st.low20 = true;
+          showHwAlert('🔋 ' + name + ': batería baja (' + pct + '%)');
+        }
+        if (pct >= 26) {
+          st.low20 = false;
+          st.crit10 = false;
+        }
+      }
+    }
+
     function checkHardwareAlerts(d) {
+      checkBluetoothBatteryAlerts(d);
       const cfg = hwAlertCfg;
       if (!cfg || !cfg.enabled || !d) return;
       const now = Date.now();

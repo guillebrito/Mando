@@ -7321,6 +7321,12 @@ body.app-hidden .game-running-pill::before {
   image-rendering: crisp-edges;
   flex-shrink: 0;
 }
+#hiveEdgeLabel {
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .hive-popup {
   position: fixed;
@@ -7346,28 +7352,33 @@ body.app-hidden .game-running-pill::before {
 
 .hive-nest {
   position: absolute;
-  transform: translate(-50%, -50%) scale(0.94);
+  transform: translate(-50%, -50%) scale(0.72);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 3px;
   pointer-events: none;
-  opacity: 0.42;
-  transition: opacity 280ms var(--ease-out), transform 300ms var(--ease-out), filter 280ms var(--ease-out);
+  opacity: 0;
+  transition: opacity 380ms var(--ease-out), transform 420ms var(--ease-out), filter 300ms var(--ease-out);
 }
-#hiveNest-think { left: 11%; top: 24%; }
-#hiveNest-read  { left: 11%; top: 76%; }
-#hiveNest-code  { left: 89%; top: 24%; }
-#hiveNest-term  { left: 89%; top: 76%; }
+.hive-nest.is-visible {
+  opacity: 0.94;
+  transform: translate(-50%, -50%) scale(1);
+}
+.hive-nest.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.75);
+}
 
-.hive-nest.is-busy {
-  opacity: 0.96;
-  transform: translate(-50%, -50%) scale(1.08);
-}
-#hiveNest-think.is-busy { filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.55)); }
-#hiveNest-read.is-busy  { filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55)); }
-#hiveNest-code.is-busy  { filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.55)); }
-#hiveNest-term.is-busy  { filter: drop-shadow(0 0 10px rgba(167, 139, 250, 0.55)); }
+.hive-nest.is-visible[data-zone="design"]    { filter: drop-shadow(0 0 10px rgba(244, 114, 182, 0.55)); }
+.hive-nest.is-visible[data-zone="backend"]   { filter: drop-shadow(0 0 10px rgba(96, 165, 250, 0.55)); }
+.hive-nest.is-visible[data-zone="frontend"]  { filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.55)); }
+.hive-nest.is-visible[data-zone="android"]   { filter: drop-shadow(0 0 10px rgba(163, 230, 53, 0.55)); }
+.hive-nest.is-visible[data-zone="research"]  { filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55)); }
+.hive-nest.is-visible[data-zone="building"]  { filter: drop-shadow(0 0 10px rgba(251, 146, 60, 0.55)); }
+.hive-nest.is-visible[data-zone="verifying"] { filter: drop-shadow(0 0 10px rgba(167, 139, 250, 0.55)); }
+.hive-nest.is-visible[data-zone="docs"]      { filter: drop-shadow(0 0 10px rgba(45, 212, 191, 0.55)); }
+.hive-nest.is-visible[data-zone="planning"]  { filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.55)); }
 
 .hive-nest-canvas {
   display: block;
@@ -7390,10 +7401,15 @@ body.app-hidden .game-running-pill::before {
   white-space: nowrap;
   transition: color 220ms var(--ease-out), border-color 220ms var(--ease-out);
 }
-#hiveNest-think.is-busy .hive-nest-label { color: #fbbf24; border-color: rgba(251, 191, 36, 0.50); }
-#hiveNest-read.is-busy  .hive-nest-label { color: #38bdf8; border-color: rgba(56, 189, 248, 0.50); }
-#hiveNest-code.is-busy  .hive-nest-label { color: #34d399; border-color: rgba(52, 211, 153, 0.50); }
-#hiveNest-term.is-busy  .hive-nest-label { color: #a78bfa; border-color: rgba(167, 139, 250, 0.50); }
+.hive-nest[data-zone="design"]    .hive-nest-label { color: #f472b6; border-color: rgba(244, 114, 182, 0.50); }
+.hive-nest[data-zone="backend"]   .hive-nest-label { color: #60a5fa; border-color: rgba(96, 165, 250, 0.50); }
+.hive-nest[data-zone="frontend"]  .hive-nest-label { color: #34d399; border-color: rgba(52, 211, 153, 0.50); }
+.hive-nest[data-zone="android"]   .hive-nest-label { color: #a3e635; border-color: rgba(163, 230, 53, 0.50); }
+.hive-nest[data-zone="research"]  .hive-nest-label { color: #38bdf8; border-color: rgba(56, 189, 248, 0.50); }
+.hive-nest[data-zone="building"]  .hive-nest-label { color: #fb923c; border-color: rgba(251, 146, 60, 0.50); }
+.hive-nest[data-zone="verifying"] .hive-nest-label { color: #a78bfa; border-color: rgba(167, 139, 250, 0.50); }
+.hive-nest[data-zone="docs"]      .hive-nest-label { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.50); }
+.hive-nest[data-zone="planning"]  .hive-nest-label { color: #fbbf24; border-color: rgba(251, 191, 36, 0.50); }
 
 .hive-bees-layer {
   position: absolute;
@@ -7468,6 +7484,11 @@ body.app-hidden .game-running-pill::before {
   color: #f1f5f9;
   font-size: 9.5px;
   font-weight: 600;
+}
+.hive-bee.is-leaving .hive-bee-name,
+.hive-bee.is-leaving .hive-bee-task {
+  opacity: 0.45;
+  transition: opacity 260ms var(--ease-out);
 }
 
 body.app-hidden .hive-edge-dot,

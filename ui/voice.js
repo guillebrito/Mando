@@ -28,6 +28,8 @@
     let voiceDangerTimer = null;
     let voiceDangerAction = null;
     let voiceDangerLabel = '';
+    let voiceDangerRunner = null;
+    let voiceDangerTitle = '';
     let voiceDangerRemaining = 0;
     let voiceWebRec = null;
     let voiceLastSource = '';
@@ -81,6 +83,8 @@
       }
       voiceDangerAction = null;
       voiceDangerLabel = '';
+      voiceDangerRunner = null;
+      voiceDangerTitle = '';
       voiceDangerRemaining = 0;
     }
 
@@ -118,7 +122,7 @@
       }
     }
 
-    function startVoiceDangerCountdown(actionId, verbLabel) {
+    function startVoiceDangerCountdown(actionId, verbLabel, customRunner, customTitle) {
       clearVoiceDangerCountdown();
       clearVoiceTimers();
       if (typeof pcOfflineMode !== 'undefined' && pcOfflineMode) {
@@ -126,6 +130,8 @@
       }
       voiceDangerAction = actionId;
       voiceDangerLabel = verbLabel;
+      voiceDangerRunner = (typeof customRunner === 'function') ? customRunner : null;
+      voiceDangerTitle = customTitle || 'Confirmación de energía';
       voiceDangerRemaining = 5;
 
       const fill = document.getElementById('voiceDangerFill');
@@ -138,7 +144,7 @@
 
       const renderTick = function () {
         const msg = voiceDangerLabel + ' en ' + voiceDangerRemaining + 's · Tocá para cancelar';
-        setVoiceOverlayState('danger', 'Confirmación de energía', msg, 'Cancelar', 0);
+        setVoiceOverlayState('danger', voiceDangerTitle, msg, 'Cancelar', 0);
         if (fill) {
           const pct = Math.max(0, ((voiceDangerRemaining - 1) / 5) * 100);
           fill.style.width = pct + '%';
@@ -151,13 +157,16 @@
         if (voiceDangerRemaining <= 0) {
           const runAct = voiceDangerAction;
           const runLbl = voiceDangerLabel;
+          const runFn = voiceDangerRunner;
           clearVoiceDangerCountdown();
           if (isPcOfflineNow()) {
             setVoiceOverlayState('error', 'Cancelado', 'La PC se desconectó · acción cancelada', 'Cerrar', 2600);
             return;
           }
           setVoiceOverlayState('ok', 'Ejecutando', runLbl + '...', '', 2000);
-          if (runAct && typeof execPower === 'function') {
+          if (runFn) {
+            runFn();
+          } else if (runAct && typeof execPower === 'function') {
             execPower(runAct);
           }
           return;
@@ -170,8 +179,9 @@
 
     function cancelVoiceOverlay() {
       if (voiceDangerTimer) {
+        const wasCustom = !!voiceDangerRunner;
         clearVoiceDangerCountdown();
-        setVoiceOverlayState('ok', 'Cancelado', 'Acción de energía cancelada', '', 1500);
+        setVoiceOverlayState('ok', 'Cancelado', wasCustom ? 'Acción cancelada' : 'Acción de energía cancelada', '', 1500);
         nativeVibrate('voice_soft', [18]);
         return;
       }
@@ -1094,6 +1104,69 @@
       }
     }
 
+    function setVoiceBluetoothRadio(wantOn) {
+      if (isPcOfflineNow()) return offlineErrResult('Bluetooth PC no disponible');
+      const nextOn = !!wantOn;
+      apiFetch('/api/bluetooth/radio?on=' + (nextOn ? '1' : '0'), { method: 'POST' })
+        .then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (d) {
+            return { ok: r.ok, d: d };
+          });
+        })
+        .then(function (res) {
+          const d = res && res.d;
+          if (res && res.ok && d && d.ok) {
+            const finalOn = (typeof d.radioOn === 'boolean') ? d.radioOn : nextOn;
+            const btBtn = document.getElementById('btn-bluetooth');
+            if (btBtn) btBtn.classList.toggle('is-open', finalOn);
+            if (typeof _syncBtRadioBtn === 'function') _syncBtRadioBtn(finalOn);
+            if (!voiceIsListening && !voiceDangerTimer) {
+              setVoiceOverlayState('ok', 'Listo', d.message || (finalOn ? 'Bluetooth activado' : 'Bluetooth desactivado'), '', 2400);
+            }
+          } else {
+            if (!voiceIsListening && !voiceDangerTimer) {
+              setVoiceOverlayState('error', 'No disponible', (d && d.message) ? d.message : 'No se pudo cambiar Bluetooth', 'Cerrar', 2600);
+            }
+          }
+        })
+        .catch(function () {
+          if (!voiceIsListening && !voiceDangerTimer) {
+            setVoiceOverlayState('error', 'Sin conexión', 'No se pudo cambiar Bluetooth', 'Cerrar', 2600);
+          }
+        });
+      return { ok: true, message: nextOn ? 'Bluetooth activado' : 'Bluetooth desactivado' };
+    }
+
+    function runVoiceUsbInternetAction() {
+      apiFetch('/api/action?id=phone_usbtether', { method: 'POST' })
+        .then(function (r) {
+          return r.json().catch(function () { return null; });
+        })
+        .then(function (d) {
+          const btnEl = document.getElementById('btn-phone_usbtether');
+          if (d && d.ok) {
+            if (btnEl && typeof d.active === 'boolean') btnEl.classList.toggle('is-open', d.active);
+            if (d.message && typeof showToast === 'function') showToast(d.message);
+            if (!voiceIsListening && !voiceDangerTimer && d.message) {
+              setVoiceOverlayState('ok', 'Listo', d.message, '', 2400);
+            }
+          } else {
+            const errMsg = (d && d.message) ? d.message : 'Sin conexión con PC/ADB';
+            if (typeof showToast === 'function') showToast(errMsg, 'error');
+            if (!voiceIsListening && !voiceDangerTimer) {
+              setVoiceOverlayState('error', 'No disponible', errMsg, 'Cerrar', 2600);
+            }
+          }
+          setTimeout(function () { if (typeof schedulePoll === 'function') schedulePoll(true); }, 2500);
+          setTimeout(function () { if (typeof schedulePoll === 'function') schedulePoll(true); }, 4500);
+        })
+        .catch(function () {
+          if (typeof showToast === 'function') showToast('Cambiando USB Internet...');
+          setTimeout(function () { if (typeof schedulePoll === 'function') schedulePoll(true); }, 2500);
+          setTimeout(function () { if (typeof schedulePoll === 'function') schedulePoll(true); }, 4500);
+        });
+    }
+
     // ==================== COMPREHENSIVE COMMAND ROUTER ====================
     // Returns { matched: true, run: function() -> { ok, message, danger? } } or null
     function matchVoiceCommand(rawText) {
@@ -1695,6 +1768,32 @@
             return { matched: true, run: function () { return runVoiceWebSearch('google', gQuery); } };
           }
         }
+      }
+
+      // ---------- CATEGORY 3A: BLUETOOTH RADIO & USB INTERNET (BEFORE APPS) ----------
+      if (/\b(prend|activ|encend|enciend)\w*\b.*\b(bluetooth|blutu|blutut|blutuz|bt)\b/.test(s)) {
+        return { matched: true, resolved: true, run: function () { return setVoiceBluetoothRadio(true); } };
+      }
+      if (/\b(apag|desactiv)\w*\b.*\b(bluetooth|blutu|blutut|blutuz|bt)\b/.test(s)) {
+        return { matched: true, resolved: true, run: function () { return setVoiceBluetoothRadio(false); } };
+      }
+      if (/\b(prend|activ|encend|enciend|apag|desactiv|cambi|altern)\w*\b.*\b(usb internet|internet usb|internet por usb|anclaje usb|tethering usb|usb tethering)\b/.test(s)) {
+        const usbWantOn = /\b(prend|activ|encend|enciend)\w*\b/.test(s);
+        const usbWantOff = /\b(apag|desactiv)\w*\b/.test(s);
+        return {
+          matched: true,
+          resolved: true,
+          run: function () {
+            if (isPcOfflineNow()) return offlineErrResult('conectá la PC por USB para cambiar USB Internet');
+            const usbBtn = document.getElementById('btn-phone_usbtether');
+            const isActive = !!(usbBtn && usbBtn.classList && usbBtn.classList.contains('is-open'));
+            if (usbWantOn && isActive) return { ok: true, message: 'USB Internet ya está activo' };
+            if (usbWantOff && !isActive) return { ok: true, message: 'USB Internet ya está apagado' };
+            const verbLabel = usbWantOn ? 'Activando USB Internet'
+              : (usbWantOff ? 'Desactivando USB Internet' : 'Cambiando USB Internet');
+            return startVoiceDangerCountdown('phone_usbtether', verbLabel, runVoiceUsbInternetAction, 'Confirmación USB Internet');
+          }
+        };
       }
 
       // ---------- CATEGORY 3: APPS, JUEGOS & BOTONERA ----------

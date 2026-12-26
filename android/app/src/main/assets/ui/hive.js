@@ -3,31 +3,48 @@
 
   var BEE_W = 22;
   var BEE_H = 18;
-  var HIVE_QUEEN_HUE = 46;
+  var HUE_MAP = { coordinator: 46 };
   var HIVE_WORKER_HUES = [12, 150, 262, 330, 196, 228, 96, 28, 290, 175, 350, 60];
 
   var NEST_W = 20;
   var NEST_H = 22;
 
   var HIVE_NEST_SPECS = {
-    think: { id: 'hiveNest-think', x: 0.11, y: 0.24, approachX: 0.115, hue: 44 },
-    read:  { id: 'hiveNest-read',  x: 0.11, y: 0.76, approachX: 0.115, hue: 198 },
-    code:  { id: 'hiveNest-code',  x: 0.89, y: 0.24, approachX: -0.115, hue: 150 },
-    term:  { id: 'hiveNest-term',  x: 0.89, y: 0.76, approachX: -0.115, hue: 268 }
+    design:    { label: 'Diseño UI',    hue: 328 },
+    backend:   { label: 'Backend',      hue: 212 },
+    frontend:  { label: 'Lógica UI',    hue: 152 },
+    android:   { label: 'Android',      hue: 104 },
+    research:  { label: 'Investigando', hue: 196 },
+    building:  { label: 'Compilando',   hue: 28 },
+    verifying: { label: 'Verificando',  hue: 268 },
+    docs:      { label: 'Docs / Git',   hue: 175 },
+    planning:  { label: 'Planificando', hue: 44 }
   };
 
-  var HIVE_NEST_KEYS = ['think', 'read', 'code', 'term'];
-
-  var HIVE_STATIONS = {
-    thinking:     { x: 0.225, y: 0.24, zone: 'think' },
-    reading:      { x: 0.225, y: 0.76, zone: 'read' },
-    searching:    { x: 0.225, y: 0.76, zone: 'read' },
-    coding:       { x: 0.775, y: 0.24, zone: 'code' },
-    terminal:     { x: 0.775, y: 0.76, zone: 'term' },
-    coordinating: { x: 0.50,  y: 0.48, zone: 'center' }
+  var HIVE_ACTION_ZONE_MAP = {
+    design: 'design',
+    backend: 'backend',
+    coding: 'backend',
+    frontend: 'frontend',
+    android: 'android',
+    research: 'research',
+    reading: 'research',
+    searching: 'research',
+    building: 'building',
+    verifying: 'verifying',
+    terminal: 'verifying',
+    docs: 'docs',
+    planning: 'planning',
+    thinking: 'planning',
+    coordinating: 'center',
+    center: 'center'
   };
 
-  var HIVE_IDLE_GRACE_MS = 1200;
+  var HIVE_IDLE_GRACE_MS = 500;
+  var HIVE_EXIT_WING_MS = 95;
+  var HIVE_EXIT_SPEED_X = 125;
+  var HIVE_EXIT_SPEED_Y = -18;
+  var HIVE_NEST_REMOVE_MS = 440;
   var HIVE_WING_MS = 110;
   var HIVE_TAP_MAX_MS = 380;
   var HIVE_TAP_MAX_DIST = 36;
@@ -43,6 +60,7 @@
 
   var beeSpriteCache = {};
   var nestSpriteCache = {};
+  var activeNestsMap = {};
 
   var hiveActive = false;
   var hiveMinimized = false;
@@ -55,6 +73,7 @@
   var hiveMode = 'idle';
   var hiveDemoLock = false;
   var hiveCount = 0;
+  var hiveProject = '';
 
   var hiveHandlersBound = false;
   var hiveLastTapTs = 0;
@@ -66,11 +85,16 @@
     return document.getElementById(id);
   }
 
-  function getStation(action) {
-    if (action && HIVE_STATIONS[action]) {
-      return HIVE_STATIONS[action];
+  function getZoneForAction(action) {
+    if (action) {
+      if (Object.prototype.hasOwnProperty.call(HIVE_ACTION_ZONE_MAP, action)) {
+        return HIVE_ACTION_ZONE_MAP[action];
+      }
+      if (Object.prototype.hasOwnProperty.call(HIVE_NEST_SPECS, action)) {
+        return action;
+      }
     }
-    return HIVE_STATIONS.thinking;
+    return 'planning';
   }
 
   function isAppHiddenOrPaused() {
@@ -84,14 +108,30 @@
     return (typeof pcOfflineMode !== 'undefined' && pcOfflineMode === true);
   }
 
-  function hashString(str) {
-    var h = 0;
-    var s = String(str || '');
-    for (var i = 0; i < s.length; i++) {
-      h = ((h << 5) - h) + s.charCodeAt(i);
-      h |= 0;
+  function hashAntigravity(s) {
+    var str = String(s || '');
+    var a = 7;
+    for (var i = 0; i < str.length; i++) {
+      a = (Math.imul ? (Math.imul(a, 31) + str.charCodeAt(i)) : ((a * 31) + str.charCodeAt(i))) >>> 0;
     }
-    return Math.abs(h);
+    return a;
+  }
+
+  function shiftHue(h, target, amt) {
+    var d = ((target - h + 540) % 360) - 180;
+    return h + d * amt;
+  }
+
+  function getBeeColorKey(rawName, name, isQueen) {
+    return isQueen ? 'coordinator' : String(rawName || name || '');
+  }
+
+  function getAntigravityHue(colorKey) {
+    var key = String(colorKey || '');
+    if (Object.prototype.hasOwnProperty.call(HUE_MAP, key)) {
+      return HUE_MAP[key];
+    }
+    return HIVE_WORKER_HUES[hashAntigravity(key) % HIVE_WORKER_HUES.length];
   }
 
   function clamp(val, minVal, maxVal) {
@@ -133,29 +173,18 @@
     return '#' + rHex + gHex + bHex;
   }
 
-  function buildBeePalette(seedName, isQueen) {
-    if (isQueen) {
-      return {
-        spec: hslToHex(HIVE_QUEEN_HUE + 4, 0.98, 0.86),
-        hi: hslToHex(HIVE_QUEEN_HUE, 0.96, 0.68),
-        mid: hslToHex(HIVE_QUEEN_HUE - 4, 0.92, 0.54),
-        sh: hslToHex(HIVE_QUEEN_HUE - 12, 0.88, 0.37),
-        ol: hslToHex(HIVE_QUEEN_HUE - 18, 0.56, 0.16),
-        skh: hslToHex(32, 0.28, 0.29),
-        sk: hslToHex(30, 0.32, 0.18),
-        skd: hslToHex(28, 0.38, 0.10)
-      };
-    }
-    var hue = HIVE_WORKER_HUES[hashString(seedName) % HIVE_WORKER_HUES.length];
+  function buildBeePalette(colorKey, isQueen) {
+    var key = isQueen ? 'coordinator' : String(colorKey || '');
+    var h = getAntigravityHue(key);
     return {
-      spec: hslToHex(hue, 0.92, 0.84),
-      hi: hslToHex(hue, 0.84, 0.68),
-      mid: hslToHex(hue, 0.76, 0.54),
-      sh: hslToHex(hue, 0.68, 0.36),
-      ol: hslToHex(hue, 0.44, 0.15),
-      skh: hslToHex(hue, 0.20, 0.28),
-      sk: hslToHex(hue, 0.24, 0.18),
-      skd: hslToHex(hue, 0.30, 0.10)
+      spec: hslToHex(shiftHue(h, 55, 0.28), 0.96, 0.90),
+      hi:   hslToHex(shiftHue(h, 55, 0.18), 0.90, 0.74),
+      mid:  hslToHex(h, 0.78, 0.60),
+      sh:   hslToHex(shiftHue(h, 265, 0.22), 0.58, 0.44),
+      ol:   hslToHex(shiftHue(h, 265, 0.35), 0.42, 0.19),
+      skh:  hslToHex(shiftHue(h, 265, 0.15), 0.20, 0.30),
+      sk:   hslToHex(shiftHue(h, 265, 0.30), 0.24, 0.18),
+      skd:  hslToHex(shiftHue(h, 265, 0.45), 0.32, 0.10)
     };
   }
 
@@ -351,13 +380,14 @@
     return cv;
   }
 
-  function drawPixelBee(cv, seedName, isQueen, frame) {
+  function drawPixelBee(cv, colorKey, isQueen, frame) {
     if (!cv) return;
     var f = frame ? 1 : 0;
-    var key = String(seedName || '') + '|' + (isQueen ? 'Q' : 'W') + '|' + f;
+    var resolvedKey = isQueen ? 'coordinator' : String(colorKey || '');
+    var key = resolvedKey + '|' + (isQueen ? 'Q' : 'W') + '|' + f;
     var sprite = beeSpriteCache[key];
     if (!sprite) {
-      sprite = renderBeeOffscreen(seedName, isQueen, f);
+      sprite = renderBeeOffscreen(resolvedKey, isQueen, f);
       beeSpriteCache[key] = sprite;
     }
     if (cv.width !== BEE_W) cv.width = BEE_W;
@@ -370,7 +400,7 @@
   }
 
   function renderNestOffscreen(zoneKey, isBusy) {
-    var spec = HIVE_NEST_SPECS[zoneKey] || HIVE_NEST_SPECS.think;
+    var spec = HIVE_NEST_SPECS[zoneKey] || HIVE_NEST_SPECS.planning;
     var cv = document.createElement('canvas');
     cv.width = NEST_W;
     cv.height = NEST_H;
@@ -475,17 +505,192 @@
     ctx.drawImage(sprite, 0, 0);
   }
 
-  function paintAllNests(busyZones) {
-    for (var i = 0; i < HIVE_NEST_KEYS.length; i++) {
-      var zKey = HIVE_NEST_KEYS[i];
-      var spec = HIVE_NEST_SPECS[zKey];
-      var el = getEl(spec.id);
-      if (!el) continue;
-      var busy = !!(busyZones && busyZones[zKey]);
-      el.classList.toggle('is-busy', busy);
-      var cv = el.querySelector('canvas');
-      if (cv) {
-        drawPixelNest(cv, zKey, busy);
+  function pickScatteredNestPosition() {
+    var existingKeys = Object.keys(activeNestsMap);
+    var visiblePoints = [];
+    var i;
+    for (i = 0; i < existingKeys.length; i++) {
+      var n = activeNestsMap[existingKeys[i]];
+      if (n && !n.leaving) {
+        visiblePoints.push({ x: n.nx, y: n.ny });
+      }
+    }
+
+    var bestX = 0.24 + Math.random() * 0.52;
+    var bestY = 0.26 + Math.random() * 0.48;
+    var bestScore = -1;
+    var tries = 0;
+
+    while (tries < 32) {
+      tries++;
+      var cx = 0.13 + Math.random() * 0.74;
+      var cy = 0.20 + Math.random() * 0.62;
+
+      // Skip top-center edge tab dock & bottom pagination dots
+      if (cx > 0.32 && cx < 0.68 && cy < 0.22) continue;
+      if (cx > 0.34 && cx < 0.66 && cy > 0.84) continue;
+
+      var score;
+      if (visiblePoints.length === 0) {
+        // Avoid spawning the very first nest directly on center patrol or extreme corners
+        var dxCenter = cx - 0.50;
+        var dyCenter = cy - 0.48;
+        var dCenter = Math.sqrt(dxCenter * dxCenter + dyCenter * dyCenter);
+        var ringFit = 1.0 - Math.abs(dCenter - 0.28) * 2.2;
+        score = ringFit + (Math.random() - 0.5) * 0.25;
+      } else {
+        var minDist = 999;
+        for (i = 0; i < visiblePoints.length; i++) {
+          var dx = cx - visiblePoints[i].x;
+          var dy = cy - visiblePoints[i].y;
+          var dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < minDist) minDist = dist;
+        }
+        // Small jitter so placement feels organic and non-symmetrical
+        score = minDist + (Math.random() - 0.5) * 0.12;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = cx;
+        bestY = cy;
+      }
+    }
+
+    var rawApproachX = bestX < 0.5 ? 0.105 : -0.105;
+    var approachNx = clamp(bestX + rawApproachX, 0.11, 0.89);
+    return {
+      nx: bestX,
+      ny: bestY,
+      approachX: approachNx - bestX
+    };
+  }
+
+  function scheduleNestRemoval(zoneKey, nest) {
+    if (!nest || nest.leaving) return;
+    nest.leaving = true;
+    if (nest.el) {
+      nest.el.classList.add('is-leaving');
+      nest.el.classList.remove('is-visible');
+    }
+    if (nest.removeTimer !== null) {
+      clearTimeout(nest.removeTimer);
+    }
+    nest.removeTimer = setTimeout(function () {
+      var cur = activeNestsMap[zoneKey];
+      if (cur === nest && nest.leaving) {
+        if (nest.el && nest.el.parentNode) {
+          nest.el.parentNode.removeChild(nest.el);
+        }
+        delete activeNestsMap[zoneKey];
+      }
+    }, HIVE_NEST_REMOVE_MS);
+  }
+
+  function ensureNestVisible(zoneKey) {
+    if (!zoneKey || zoneKey === 'center' || !HIVE_NEST_SPECS[zoneKey]) return null;
+    var layer = getEl('hiveNestsLayer');
+    if (!layer) return null;
+
+    var existing = activeNestsMap[zoneKey];
+    if (existing) {
+      if (existing.removeTimer !== null) {
+        clearTimeout(existing.removeTimer);
+        existing.removeTimer = null;
+      }
+      if (existing.leaving) {
+        existing.leaving = false;
+        if (existing.el) {
+          existing.el.classList.remove('is-leaving');
+          existing.el.classList.add('is-visible');
+        }
+      }
+      return existing;
+    }
+
+    var spec = HIVE_NEST_SPECS[zoneKey];
+    var pos = pickScatteredNestPosition();
+
+    var el = document.createElement('div');
+    el.className = 'hive-nest';
+    el.setAttribute('data-zone', zoneKey);
+    el.style.left = (pos.nx * 100).toFixed(1) + '%';
+    el.style.top = (pos.ny * 100).toFixed(1) + '%';
+
+    var cv = document.createElement('canvas');
+    cv.className = 'hive-nest-canvas';
+    cv.width = NEST_W;
+    cv.height = NEST_H;
+    cv.setAttribute('aria-hidden', 'true');
+    drawPixelNest(cv, zoneKey, true);
+
+    var lbl = document.createElement('span');
+    lbl.className = 'hive-nest-label';
+    lbl.textContent = spec.label;
+
+    el.appendChild(cv);
+    el.appendChild(lbl);
+    layer.appendChild(el);
+
+    var nest = {
+      el: el,
+      nx: pos.nx,
+      ny: pos.ny,
+      approachX: pos.approachX,
+      removeTimer: null,
+      leaving: false
+    };
+    activeNestsMap[zoneKey] = nest;
+
+    void el.offsetWidth;
+    requestAnimationFrame(function () {
+      if (activeNestsMap[zoneKey] === nest && !nest.leaving && nest.el) {
+        nest.el.classList.add('is-visible');
+      }
+    });
+
+    return nest;
+  }
+
+  function syncActiveNests(busyZones) {
+    var zoneKey;
+    if (busyZones) {
+      var busyKeys = Object.keys(busyZones);
+      for (var i = 0; i < busyKeys.length; i++) {
+        zoneKey = busyKeys[i];
+        if (busyZones[zoneKey]) {
+          ensureNestVisible(zoneKey);
+        }
+      }
+    }
+
+    var activeKeys = Object.keys(activeNestsMap);
+    for (var k = 0; k < activeKeys.length; k++) {
+      zoneKey = activeKeys[k];
+      if (!busyZones || !busyZones[zoneKey]) {
+        scheduleNestRemoval(zoneKey, activeNestsMap[zoneKey]);
+      }
+    }
+  }
+
+  function clearAllNestsNow() {
+    var activeKeys = Object.keys(activeNestsMap);
+    for (var i = 0; i < activeKeys.length; i++) {
+      var nest = activeNestsMap[activeKeys[i]];
+      if (!nest) continue;
+      if (nest.removeTimer !== null) {
+        clearTimeout(nest.removeTimer);
+        nest.removeTimer = null;
+      }
+      if (nest.el && nest.el.parentNode) {
+        nest.el.parentNode.removeChild(nest.el);
+      }
+    }
+    activeNestsMap = {};
+    var layer = getEl('hiveNestsLayer');
+    if (layer) {
+      while (layer.firstChild) {
+        layer.removeChild(layer.firstChild);
       }
     }
   }
@@ -493,7 +698,7 @@
   function paintEdgeTabBee() {
     var edgeCv = getEl('hiveEdgeCanvas');
     if (edgeCv) {
-      drawPixelBee(edgeCv, 'Abejita Reina', true, 0);
+      drawPixelBee(edgeCv, 'coordinator', true, 0);
     }
   }
 
@@ -555,9 +760,11 @@
   function createBeeEntry(agent, bounds) {
     var id = agent.id || ('bee-' + Math.random().toString(36).slice(2, 8));
     var isQueen = (agent.role === 'queen');
-    var action = agent.action || 'thinking';
+    var action = agent.action || 'planning';
     var name = agent.name || (isQueen ? 'Abejita Reina' : 'Obrera');
+    var rawName = agent.rawName || '';
     var label = agent.label || '';
+    var colorKey = getBeeColorKey(rawName, name, isQueen);
 
     var el = document.createElement('div');
     el.className = 'hive-bee' + (isQueen ? ' is-queen' : '');
@@ -588,16 +795,21 @@
 
     attachBeeTapHandlers(el);
 
-    var st = getStation(action);
-    var seed = hashString(id + '|' + name);
+    var zone = getZoneForAction(action);
+    var nest = (zone !== 'center') ? activeNestsMap[zone] : null;
+    var seed = hashAntigravity(id + '|' + colorKey);
     var phase = (seed % 628) / 100;
-    var startNx = isQueen ? 0.50 : st.x;
-    var startNy = isQueen ? (hiveMode === 'swarm' ? 0.36 : 0.48) : st.y;
+    var startNx = isQueen
+      ? 0.50
+      : (nest ? clamp(nest.nx + nest.approachX, 0.11, 0.89) : 0.50);
+    var startNy = isQueen
+      ? (hiveMode === 'swarm' ? 0.38 : 0.48)
+      : (nest ? nest.ny : 0.48);
     var startX = clamp(startNx * bounds.w, bounds.minX, bounds.maxX);
     var startY = clamp(startNy * bounds.h, bounds.minY, bounds.maxY);
     var initFrame = seed % 2;
 
-    drawPixelBee(canvasEl, name, isQueen, initFrame);
+    drawPixelBee(canvasEl, colorKey, isQueen, initFrame);
 
     var bee = {
       id: id,
@@ -610,6 +822,7 @@
       isQueen: isQueen,
       action: action,
       name: name,
+      rawName: rawName,
       label: label,
       x: startX,
       y: startY,
@@ -617,11 +830,15 @@
       vy: 0,
       tx: startX,
       ty: startY,
+      exitVx: 0,
+      exitVy: 0,
+      exitDir: 0,
       phase: phase,
       facing: isQueen ? -1 : ((seed % 2 === 0) ? 1 : -1),
       tilt: 0,
       frame: initFrame,
-      wingAccMs: (seed % HIVE_WING_MS)
+      wingAccMs: (seed % HIVE_WING_MS),
+      leaving: false
     };
 
     applyBeeTransform(bee, startX, startY, bee.facing, 0);
@@ -630,8 +847,9 @@
 
   function updateBeeEntry(bee, agent) {
     var isQueen = (agent.role === 'queen');
-    var action = agent.action || 'thinking';
+    var action = agent.action || 'planning';
     var name = agent.name || (isQueen ? 'Abejita Reina' : 'Obrera');
+    var rawName = agent.rawName || '';
     var label = agent.label || '';
     var needsRedraw = false;
 
@@ -644,10 +862,15 @@
 
     bee.action = action;
 
+    if (bee.rawName !== rawName) {
+      bee.rawName = rawName;
+      needsRedraw = true;
+    }
+
     if (bee.name !== name) {
       bee.name = name;
       bee.nameEl.textContent = name;
-      needsRedraw = true;
+      if (!bee.rawName) needsRedraw = true;
     }
     if (bee.label !== label) {
       bee.label = label;
@@ -655,8 +878,41 @@
       bee.taskEl.style.display = label ? '' : 'none';
     }
     if (needsRedraw) {
-      drawPixelBee(bee.canvasEl, bee.name, bee.isQueen, bee.frame);
+      var colorKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
+      drawPixelBee(bee.canvasEl, colorKey, bee.isQueen, bee.frame);
     }
+  }
+
+  function hasLeavingBees() {
+    for (var i = 0; i < hiveBeeOrder.length; i++) {
+      var b = hiveBeesMap[hiveBeeOrder[i]];
+      if (b && b.leaving) return true;
+    }
+    return false;
+  }
+
+  function updateEdgeLabel() {
+    var edgeLabelEl = getEl('hiveEdgeLabel');
+    if (!edgeLabelEl) return;
+    var p = (hiveProject || '').trim();
+    var hasCustomProject = p.length > 0 && p.toLowerCase() !== 'antigravity';
+    if (hasCustomProject) {
+      edgeLabelEl.textContent = hiveCount === 1 ? (p + ' · Reina') : (p + ' · ' + hiveCount + ' IA');
+    } else {
+      edgeLabelEl.textContent = hiveCount === 1 ? 'REINA' : (hiveCount + ' IA');
+    }
+  }
+
+  function startBeeExit(bee, bounds) {
+    if (!bee || bee.leaving) return;
+    bee.leaving = true;
+    bee.exitDir = (bee.x < bounds.w * 0.5) ? -1 : 1;
+    bee.exitVx = bee.exitDir * HIVE_EXIT_SPEED_X;
+    bee.exitVy = HIVE_EXIT_SPEED_Y;
+    bee.facing = bee.exitDir;
+    bee.tx = bee.exitDir < 0 ? -120 : (bounds.w + 120);
+    bee.ty = clamp(bee.y - 45, -50, bounds.h * 0.65);
+    if (bee.el) bee.el.classList.add('is-leaving');
   }
 
   function syncBeesInPlace(agents) {
@@ -666,20 +922,42 @@
     var bounds = getViewportBounds();
     var seen = {};
     var nextOrder = [];
+    var busyZones = {};
+    var i, a;
 
-    for (var i = 0; i < agents.length; i++) {
-      var a = agents[i];
+    // First pass: ensure active nests exist before spawning new bees
+    for (i = 0; i < agents.length; i++) {
+      a = agents[i];
+      if (!a || typeof a !== 'object') continue;
+      var bzPre = getZoneForAction(a.action);
+      if (bzPre && bzPre !== 'center') {
+        busyZones[bzPre] = true;
+      }
+    }
+    syncActiveNests(busyZones);
+
+    for (i = 0; i < agents.length; i++) {
+      a = agents[i];
       if (!a || typeof a !== 'object') continue;
       var id = (a.id !== undefined && a.id !== null && String(a.id)) ? String(a.id) : ('bee-' + i);
       seen[id] = true;
       nextOrder.push(id);
 
       if (hiveBeesMap[id]) {
-        updateBeeEntry(hiveBeesMap[id], a);
+        var existingBee = hiveBeesMap[id];
+        if (existingBee.leaving) {
+          existingBee.leaving = false;
+          existingBee.exitVx = 0;
+          existingBee.exitVy = 0;
+          existingBee.exitDir = 0;
+          if (existingBee.el) existingBee.el.classList.remove('is-leaving');
+        }
+        updateBeeEntry(existingBee, a);
       } else {
         var agentCopy = {
           id: id,
           name: a.name,
+          rawName: a.rawName,
           role: a.role,
           action: a.action,
           label: a.label,
@@ -696,25 +974,19 @@
       var key = existingKeys[k];
       if (!seen[key]) {
         var oldBee = hiveBeesMap[key];
-        if (oldBee && oldBee.el && oldBee.el.parentNode) {
-          oldBee.el.parentNode.removeChild(oldBee.el);
+        if (!hiveMinimized && oldBee) {
+          startBeeExit(oldBee, bounds);
+          nextOrder.push(key);
+        } else {
+          if (oldBee && oldBee.el && oldBee.el.parentNode) {
+            oldBee.el.parentNode.removeChild(oldBee.el);
+          }
+          delete hiveBeesMap[key];
         }
-        delete hiveBeesMap[key];
       }
     }
 
     hiveBeeOrder = nextOrder;
-
-    var busyZones = {};
-    for (var bi = 0; bi < hiveBeeOrder.length; bi++) {
-      var bItem = hiveBeesMap[hiveBeeOrder[bi]];
-      if (!bItem) continue;
-      var bz = getStation(bItem.action).zone;
-      if (bz && bz !== 'center') {
-        busyZones[bz] = true;
-      }
-    }
-    paintAllNests(busyZones);
   }
 
   function clearAllBees() {
@@ -726,7 +998,7 @@
     }
     hiveBeesMap = {};
     hiveBeeOrder = [];
-    paintAllNests({});
+    clearAllNestsNow();
   }
 
   function updateTargetsAndStep(dt, dtMs) {
@@ -736,12 +1008,15 @@
     var viewW = bounds.w;
     var viewH = bounds.h;
     var zoneBuckets = {};
+    var activeCount = 0;
     var i, j, b, bee;
 
     for (i = 0; i < hiveBeeOrder.length; i++) {
       b = hiveBeesMap[hiveBeeOrder[i]];
-      if (!b || b.isQueen) continue;
-      var zKey = getStation(b.action).zone;
+      if (!b || b.leaving) continue;
+      activeCount++;
+      if (b.isQueen) continue;
+      var zKey = getZoneForAction(b.action);
       if (!zoneBuckets[zKey]) zoneBuckets[zKey] = [];
       zoneBuckets[zKey].push(b.id);
     }
@@ -749,40 +1024,39 @@
     // Compute desired flight targets
     for (j = 0; j < hiveBeeOrder.length; j++) {
       bee = hiveBeesMap[hiveBeeOrder[j]];
-      if (!bee) continue;
+      if (!bee || bee.leaving) continue;
 
       var nx = 0.50;
       var ny = 0.48;
-      var st = getStation(bee.action);
+      var zone = getZoneForAction(bee.action);
+      var activeNest = (zone !== 'center') ? activeNestsMap[zone] : null;
 
-      if (hiveMode === 'queen' || (bee.isQueen && hiveBeeOrder.length === 1)) {
-        if (st.zone !== 'center' && HIVE_NEST_SPECS[st.zone]) {
-          // Solo Queen flies directly up to her active task hive and hovers near its entrance
-          var qNest = HIVE_NEST_SPECS[st.zone];
-          var qtSolo = hiveClock * 0.85 + bee.phase;
-          nx = qNest.x + qNest.approachX + Math.sin(qtSolo) * 0.038;
-          ny = qNest.y + Math.sin(qtSolo * 1.6) * 0.05;
+      if (hiveMode === 'queen' || (bee.isQueen && activeCount === 1)) {
+        if (activeNest && !activeNest.leaving) {
+          // Solo Queen flies calmly up to her active task hive and hovers near its entrance
+          var qtSolo = hiveClock * 0.44 + bee.phase;
+          nx = clamp(activeNest.nx + activeNest.approachX, 0.11, 0.89) + Math.sin(qtSolo) * 0.032;
+          ny = activeNest.ny + Math.sin(qtSolo * 1.4) * 0.042;
         } else {
-          // Coordinating: regal patrol between the 4 hives
-          var t = hiveClock * 0.56 + bee.phase;
-          nx = 0.50 + Math.sin(t) * 0.24;
-          ny = 0.48 + Math.sin(t * 2.0) * 0.16;
+          // Coordinating: gentle regal patrol across the screen
+          var t = hiveClock * 0.42 + bee.phase;
+          nx = 0.50 + Math.sin(t) * 0.22;
+          ny = 0.48 + Math.sin(t * 2.0) * 0.14;
         }
       } else if (bee.isQueen) {
-        if (st.zone !== 'center' && HIVE_NEST_SPECS[st.zone]) {
-          var qSwNest = HIVE_NEST_SPECS[st.zone];
-          var qst = hiveClock * 0.78 + bee.phase;
-          nx = qSwNest.x + qSwNest.approachX + Math.sin(qst) * 0.04;
-          ny = qSwNest.y + Math.cos(qst * 1.45) * 0.05;
+        if (activeNest && !activeNest.leaving) {
+          var qst = hiveClock * 0.46 + bee.phase;
+          nx = clamp(activeNest.nx + activeNest.approachX, 0.11, 0.89) + Math.sin(qst) * 0.034;
+          ny = activeNest.ny + Math.cos(qst * 1.35) * 0.042;
         } else {
-          // Swarm mode: Queen glides gently near center / upper-center coordinating hives
-          var qt = hiveClock * 0.58 + bee.phase;
-          nx = 0.50 + Math.sin(qt) * 0.12;
-          ny = 0.44 + Math.cos(qt * 1.55) * 0.08;
+          // Swarm mode: Queen glides gently near center coordinating hives
+          var qt = hiveClock * 0.42 + bee.phase;
+          nx = 0.50 + Math.sin(qt) * 0.11;
+          ny = 0.44 + Math.cos(qt * 1.45) * 0.07;
         }
       } else {
-        // Swarm mode: workers fly directly to their task's hive entrance
-        var bucket = zoneBuckets[st.zone] || [bee.id];
+        // Swarm mode: workers fly calmly to their task's scattered hive entrance
+        var bucket = zoneBuckets[zone] || [bee.id];
         var slotIdx = bucket.indexOf(bee.id);
         if (slotIdx < 0) slotIdx = 0;
         var total = bucket.length;
@@ -791,20 +1065,19 @@
         var offsetY = 0;
         if (total > 1) {
           var angle = (slotIdx / total) * Math.PI * 2 + 0.45;
-          var spreadX = total === 2 ? 0.045 : 0.07;
-          var spreadY = total === 2 ? 0.075 : 0.095;
+          var spreadX = total === 2 ? 0.045 : 0.068;
+          var spreadY = total === 2 ? 0.072 : 0.09;
           offsetX = Math.cos(angle) * spreadX;
           offsetY = Math.sin(angle) * spreadY;
         }
 
-        var driftT = hiveClock * (0.85 + (slotIdx % 3) * 0.12) + bee.phase;
-        if (st.zone !== 'center' && HIVE_NEST_SPECS[st.zone]) {
-          var wNest = HIVE_NEST_SPECS[st.zone];
-          nx = wNest.x + wNest.approachX + offsetX + Math.sin(driftT) * 0.032;
-          ny = wNest.y + offsetY + Math.cos(driftT * 1.35) * 0.04;
+        var driftT = hiveClock * (0.45 + (slotIdx % 3) * 0.025) + bee.phase;
+        if (activeNest && !activeNest.leaving) {
+          nx = clamp(activeNest.nx + activeNest.approachX, 0.11, 0.89) + offsetX + Math.sin(driftT) * 0.028;
+          ny = activeNest.ny + offsetY + Math.cos(driftT * 1.25) * 0.036;
         } else {
-          nx = st.x + offsetX + Math.sin(driftT) * 0.05;
-          ny = st.y + offsetY + Math.cos(driftT * 1.28) * 0.045;
+          nx = 0.50 + offsetX + Math.sin(driftT) * 0.045;
+          ny = 0.48 + offsetY + Math.cos(driftT * 1.2) * 0.04;
         }
       }
 
@@ -814,15 +1087,15 @@
 
     // Subtle separation pass so bee labels don't overlap in swarm mode
     var count = hiveBeeOrder.length;
-    if (count > 1) {
+    if (activeCount > 1) {
       var minSepX = 128;
       var minSepY = 78;
       for (i = 0; i < count; i++) {
         var bA = hiveBeesMap[hiveBeeOrder[i]];
-        if (!bA) continue;
+        if (!bA || bA.leaving) continue;
         for (j = i + 1; j < count; j++) {
           var bB = hiveBeesMap[hiveBeeOrder[j]];
-          if (!bB) continue;
+          if (!bB || bB.leaving) continue;
           var dx = bA.tx - bB.tx;
           var dy = bA.ty - bB.ty;
           if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
@@ -844,17 +1117,25 @@
     }
 
     // Step position, facing, tilt, and wing-flap frame
+    var remainingOrder = [];
     for (i = 0; i < count; i++) {
       bee = hiveBeesMap[hiveBeeOrder[i]];
       if (!bee) continue;
 
       var prevX = bee.x;
       var prevY = bee.y;
-      var speed = (hiveMode === 'queen' || count === 1) ? 1.8 : (bee.isQueen ? 2.0 : 2.5);
-      var lerpK = 1 - Math.exp(-dt * speed);
 
-      bee.x = prevX + (bee.tx - prevX) * lerpK;
-      bee.y = prevY + (bee.ty - prevY) * lerpK;
+      if (bee.leaving) {
+        bee.x = prevX + bee.exitVx * dt;
+        bee.y = prevY + bee.exitVy * dt;
+      } else {
+        var speed = (hiveMode === 'queen' || activeCount === 1)
+          ? 0.90
+          : (bee.isQueen ? 1.00 : 1.20);
+        var lerpK = 1 - Math.exp(-dt * speed);
+        bee.x = prevX + (bee.tx - prevX) * lerpK;
+        bee.y = prevY + (bee.ty - prevY) * lerpK;
+      }
 
       var stepX = bee.x - prevX;
       var stepY = bee.y - prevY;
@@ -866,35 +1147,62 @@
 
       var velY = stepY / dt;
       var targetTilt = clamp(-velY * 0.08, -9, 9);
-      bee.tilt = bee.tilt + (targetTilt - bee.tilt) * Math.min(1, dt * 7);
+      bee.tilt = bee.tilt + (targetTilt - bee.tilt) * Math.min(1, dt * 6);
 
-      var bobY = Math.sin(hiveClock * 3.8 + bee.phase) * 3.4;
-      var rx = clamp(bee.x, bounds.minX, bounds.maxX);
-      var ry = clamp(bee.y + bobY, bounds.minY, bounds.maxY);
+      var bobY = bee.leaving
+        ? Math.sin(hiveClock * 2.8 + bee.phase) * 4.0
+        : Math.sin(hiveClock * 2.6 + bee.phase) * 2.8;
+      var rx = bee.leaving ? bee.x : clamp(bee.x, bounds.minX, bounds.maxX);
+      var ry = bee.leaving ? (bee.y + bobY) : clamp(bee.y + bobY, bounds.minY, bounds.maxY);
 
+      var wingMs = bee.leaving ? HIVE_EXIT_WING_MS : HIVE_WING_MS;
       bee.wingAccMs += dtMs;
-      if (bee.wingAccMs >= HIVE_WING_MS) {
-        bee.wingAccMs = bee.wingAccMs % HIVE_WING_MS;
+      if (bee.wingAccMs >= wingMs) {
+        bee.wingAccMs = bee.wingAccMs % wingMs;
         bee.frame = bee.frame ? 0 : 1;
-        drawPixelBee(bee.canvasEl, bee.name, bee.isQueen, bee.frame);
+        var drawKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
+        drawPixelBee(bee.canvasEl, drawKey, bee.isQueen, bee.frame);
+      }
+
+      if (bee.leaving && (bee.x < -80 || bee.x > viewW + 80 || bee.y < -80)) {
+        if (bee.el && bee.el.parentNode) {
+          bee.el.parentNode.removeChild(bee.el);
+        }
+        delete hiveBeesMap[bee.id];
+        continue;
       }
 
       applyBeeTransform(bee, rx, ry, bee.facing, bee.tilt);
+      remainingOrder.push(bee.id);
+    }
+
+    hiveBeeOrder = remainingOrder;
+
+    if (!hiveActive && hiveBeeOrder.length === 0) {
+      syncActiveNests({});
+      syncHiveVisibility();
+      stopHiveLoop();
     }
   }
 
   function hiveFrame(ts) {
     hiveRafId = null;
-    if (!hiveActive || hiveMinimized || isAppHiddenOrPaused()) {
+    var exiting = hasLeavingBees();
+    if ((!hiveActive && !exiting) || hiveMinimized || isAppHiddenOrPaused()) {
+      if (!hiveActive && exiting && isAppHiddenOrPaused()) {
+        finalizeHiveIdle();
+      }
       hiveLastFrameTs = 0;
       return;
     }
     if (!hiveDemoLock && isPcOffline()) {
-      if (hiveIdleGraceTimer === null) {
-        hiveIdleGraceTimer = setTimeout(clearHiveToIdle, HIVE_IDLE_GRACE_MS);
+      if (hiveActive) {
+        if (hiveIdleGraceTimer === null) {
+          hiveIdleGraceTimer = setTimeout(clearHiveToIdle, HIVE_IDLE_GRACE_MS);
+        }
+        hiveLastFrameTs = 0;
+        return;
       }
-      hiveLastFrameTs = 0;
-      return;
     }
 
     if (!hiveLastFrameTs) hiveLastFrameTs = ts;
@@ -907,7 +1215,11 @@
     hiveClock += dt;
     updateTargetsAndStep(dt, rawMs);
 
-    hiveRafId = requestAnimationFrame(hiveFrame);
+    if (hiveActive || hasLeavingBees()) {
+      hiveRafId = requestAnimationFrame(hiveFrame);
+    } else {
+      hiveLastFrameTs = 0;
+    }
   }
 
   function stopHiveLoop() {
@@ -919,7 +1231,7 @@
   }
 
   function syncHiveLoopState() {
-    if (hiveActive && !hiveMinimized && !isAppHiddenOrPaused()) {
+    if ((hiveActive || hasLeavingBees()) && !hiveMinimized && !isAppHiddenOrPaused()) {
       if (hiveRafId === null) {
         hiveLastFrameTs = 0;
         hiveRafId = requestAnimationFrame(hiveFrame);
@@ -932,28 +1244,60 @@
   function syncHiveVisibility() {
     var popup = getEl('hivePopup');
     var edgeTab = getEl('hiveEdgeTab');
-    if (popup) popup.classList.toggle('show', hiveActive && !hiveMinimized);
+    var exiting = !hiveMinimized && hiveBeeOrder.length > 0 && hasLeavingBees();
+    if (popup) popup.classList.toggle('show', (hiveActive || exiting) && !hiveMinimized);
     if (edgeTab) edgeTab.classList.toggle('show', hiveActive && hiveMinimized);
   }
 
-  function clearHiveToIdle() {
+  function finalizeHiveIdle() {
     clearIdleGraceTimer();
     hiveActive = false;
     hiveMinimized = false;
     hiveMode = 'idle';
     hiveCount = 0;
+    hiveProject = '';
 
     syncHiveVisibility();
     clearAllBees();
     stopHiveLoop();
   }
 
+  function clearHiveToIdle() {
+    clearIdleGraceTimer();
+    if (hiveMinimized || hiveBeeOrder.length === 0) {
+      finalizeHiveIdle();
+      return;
+    }
+
+    var bounds = getViewportBounds();
+    var anyLeaving = false;
+    for (var i = 0; i < hiveBeeOrder.length; i++) {
+      var b = hiveBeesMap[hiveBeeOrder[i]];
+      if (!b) continue;
+      startBeeExit(b, bounds);
+      anyLeaving = true;
+    }
+
+    if (!anyLeaving) {
+      finalizeHiveIdle();
+      return;
+    }
+
+    hiveActive = false;
+    hiveMode = 'idle';
+    hiveCount = 0;
+    hiveProject = '';
+    syncActiveNests({});
+    syncHiveVisibility();
+    syncHiveLoopState();
+  }
+
   function onHiveResize() {
-    if (!hiveActive || hiveMinimized) return;
+    if ((!hiveActive && !hasLeavingBees()) || hiveMinimized) return;
     var bounds = getViewportBounds();
     for (var i = 0; i < hiveBeeOrder.length; i++) {
       var bee = hiveBeesMap[hiveBeeOrder[i]];
-      if (!bee) continue;
+      if (!bee || bee.leaving) continue;
       bee.x = clamp(bee.x, bounds.minX, bounds.maxX);
       bee.y = clamp(bee.y, bounds.minY, bounds.maxY);
       bee.tx = clamp(bee.tx, bounds.minX, bounds.maxX);
@@ -967,7 +1311,6 @@
     hiveHandlersBound = true;
 
     paintEdgeTabBee();
-    paintAllNests({});
     document.addEventListener('visibilitychange', syncHiveLoopState);
     window.addEventListener('resize', onHiveResize);
   }
@@ -990,12 +1333,12 @@
 
       var agents = data.agents;
       hiveCount = agents.length;
+      hiveProject = (data && typeof data.project === 'string') ? data.project.trim() : '';
       hiveMode = (data.mode === 'queen' || data.mode === 'swarm')
         ? data.mode
         : (hiveCount === 1 ? 'queen' : 'swarm');
 
-      var edgeLabelEl = getEl('hiveEdgeLabel');
-      if (edgeLabelEl) edgeLabelEl.textContent = hiveCount === 1 ? 'REINA' : (hiveCount + ' IA');
+      updateEdgeLabel();
 
       syncBeesInPlace(agents);
       syncHiveVisibility();
