@@ -56,6 +56,17 @@ namespace PCMonitor
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceDoubleTapEnabled = true;
 
+        // Mobile Stream Deck icon & text size preset: "small" | "medium" | "large"
+        public static string DeckIconSize = "medium";
+
+        public static string SanitizeDeckIconSize(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "medium";
+            string s = raw.Trim().ToLowerInvariant();
+            if (s == "small" || s == "large") return s;
+            return "medium";
+        }
+
         public class CustomButtonConfig
         {
             public string Id;
@@ -333,6 +344,8 @@ namespace PCMonitor
 
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
+                s = ExtractJsonString(json, "deckIconSize");
+                if (!string.IsNullOrEmpty(s)) DeckIconSize = SanitizeDeckIconSize(s);
 
                 List<CustomButtonConfig> parsedButtons = ExtractCustomButtons(json);
                 if (parsedButtons != null && parsedButtons.Count > 0)
@@ -401,6 +414,7 @@ namespace PCMonitor
                     sb.AppendLine("  \"diskLowAlertGB\": " + DiskLowAlertGB + ",");
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"deckIconSize\": \"" + Program.Esc(SanitizeDeckIconSize(DeckIconSize)) + "\",");
                     sb.AppendLine("  \"specialRules\": {");
                     sb.AppendLine("    \"stremioAutoAudio\": " + (StremioAutoAudio ? "true" : "false") + ",");
                     sb.AppendLine("    \"stremioMonitor2Fullscreen\": " + (StremioMonitor2Fullscreen ? "true" : "false") + ",");
@@ -494,6 +508,7 @@ namespace PCMonitor
             sb.Append("\"weatherAuto\":").Append(WeatherAuto ? "true" : "false").Append(",");
             sb.Append("\"disconnectSleepSeconds\":").Append(DisconnectSleepSeconds).Append(",");
             sb.Append("\"autoStadiumFavorites\":").Append(AutoStadiumFavorites ? "true" : "false").Append(",");
+            sb.Append("\"deckIconSize\":\"").Append(Program.Esc(SanitizeDeckIconSize(DeckIconSize))).Append("\",");
             sb.Append("\"favFootballRules\":{");
             sb.Append("\"autoAlerts\":").Append(FavAutoAlerts ? "true" : "false").Append(",");
             sb.Append("\"goals\":").Append(FavAlertGoals ? "true" : "false").Append(",");

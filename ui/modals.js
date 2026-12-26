@@ -683,17 +683,18 @@
       twitch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2H3v16h5v4l4-4h5l4-4V2z"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="16" y1="7" x2="16" y2="11"/></svg>',
       whatsapp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>',
       gemini: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10z"/></svg>',
+      steam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><circle cx="15.2" cy="9.2" r="2.6"/><circle cx="15.2" cy="9.2" r="1.0" fill="currentColor" stroke="none"/><circle cx="10.5" cy="15.2" r="1.9"/><circle cx="10.5" cy="15.2" r="0.75" fill="currentColor" stroke="none"/><line x1="13.5" y1="11.2" x2="11.8" y2="13.6"/><line x1="3.1" y1="12.4" x2="8.7" y2="14.7"/></svg>',
       xbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M6.8 6.8c2.2 1.2 4.1 3.1 5.2 5.2 1.1-2.1 3-4 5.2-5.2"/><path d="M6.2 17.5c1.3-2.6 3.3-4.6 5.8-5.5 2.5.9 4.5 2.9 5.8 5.5"/></svg>',
       epic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v11l-8 5-8-5V4z"/><path d="M9 8h6M9 12h4M9 8v8"/></svg>',
       ea: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M6.5 15h4M7.5 12h3.5M8.5 9h3.5"/><path d="M13 15l2.5-6 2.5 6"/><path d="M14 13h3"/></svg>',
-      games: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>',
+      games: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6.4 6C4.5 6 3.2 7.5 2.7 9.7L1.7 15.2C1.3 17.3 2.5 19 4.4 19C5.6 19 6.5 18.1 7.2 16.9L8.4 14.9C9.4 14.6 10.6 14.5 12 14.5C13.4 14.5 14.6 14.6 15.6 14.9L16.8 16.9C17.5 18.1 18.4 19 19.6 19C21.5 19 22.7 17.3 22.3 15.2L21.3 9.7C20.8 7.5 19.5 6 17.6 6C16.1 6 15.2 6.6 14.6 6.8H9.4C8.8 6.6 7.9 6 6.4 6Z"/><rect x="9.6" y="7.1" width="4.8" height="2.4" rx="0.6" stroke-width="1.25"/><line x1="4.8" y1="10.2" x2="7.4" y2="10.2" stroke-width="1.5"/><line x1="6.1" y1="8.9" x2="6.1" y2="11.5" stroke-width="1.5"/><circle cx="17.9" cy="8.9" r="0.62" fill="currentColor" stroke="none"/><circle cx="17.9" cy="11.5" r="0.62" fill="currentColor" stroke="none"/><circle cx="16.6" cy="10.2" r="0.62" fill="currentColor" stroke="none"/><circle cx="19.2" cy="10.2" r="0.62" fill="currentColor" stroke="none"/><circle cx="9.2" cy="12.6" r="1.35" stroke-width="1.4"/><circle cx="14.8" cy="12.6" r="1.35" stroke-width="1.4"/></svg>',
       swgoh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="12 7 13.6 10.6 17.5 11 14.5 13.6 15.4 17.4 12 15.3 8.6 17.4 9.5 13.6 6.5 11 10.4 10.6 12 7" fill="currentColor" stroke="none"/></svg>',
       free: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
       discordmute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/></svg>',
       discorddeafen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M3 18v-6a9 9 0 0 1 13.5-7.8M21 12v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
       ubisoft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M7.5 13.5c.6-3.2 3.3-5 6-4.2 2 .6 2.8 2.7 1.6 4.4-1.1 1.6-3.6 1.6-4.2.1"/><circle cx="12.3" cy="12.4" r="1.1" fill="currentColor" stroke="none"/></svg>',
       macro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7.5" y1="14.5" x2="16.5" y2="14.5"/></svg>',
-      phone_usbtether: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="2"/><path d="M12 16V4"/><polyline points="9 7 12 4 15 7"/><path d="M12 13L7 10V8"/><rect x="5" y="6" width="4" height="3" rx="0.5"/><path d="M12 12l5-2V8"/><circle cx="17" cy="7" r="1.5"/></svg>',
+      phone_usbtether: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="19.5" r="1.8"/><line x1="12" y1="17.7" x2="12" y2="3.2"/><polyline points="9.4 5.8 12 3.2 14.6 5.8"/><path d="M12 15.2L5.5 12V9.5"/><rect x="4" y="6.6" width="3" height="3" rx="0.6"/><path d="M12 13.6L18.5 10.6V9"/><circle cx="18.5" cy="7.5" r="1.5"/></svg>',
       phone_wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>',
       phone_data: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 8 21 12 17 16"/><line x1="3" y1="12" x2="21" y2="12"/><polyline points="7 16 3 12 7 8"/></svg>',
       phone_bt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>',
@@ -704,11 +705,100 @@
       phone_screenoff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
       phone_screenshot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
       phone_notifs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-      phone_tv_power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5.2a5.5 5.5 0 0 1 7 0"/><path d="M6.2 2.8a9 9 0 0 1 11.6 0"/><rect x="7" y="7.5" width="10" height="14.5" rx="2.5"/><circle cx="12" cy="11.2" r="1.25"/><line x1="10" y1="15" x2="14" y2="15"/><line x1="10" y1="18.2" x2="14" y2="18.2"/></svg>',
+      phone_tv_power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.4 4.2a5.8 5.8 0 0 1 7.2 0"/><rect x="6.5" y="7" width="11" height="15" rx="3"/><circle cx="12" cy="11.2" r="1.35"/><circle cx="10" cy="15.8" r="0.85" fill="currentColor" stroke="none"/><circle cx="14" cy="15.8" r="0.85" fill="currentColor" stroke="none"/><circle cx="10" cy="18.8" r="0.85" fill="currentColor" stroke="none"/><circle cx="14" cy="18.8" r="0.85" fill="currentColor" stroke="none"/></svg>',
       bluetooth: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>'
     };
 
     const APP_FALLBACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>';
+
+    let lastGamesBtnIconKey = 'games';
+
+    function syncGamesButtonIcon(runningPlat) {
+      const gamesBtn = document.getElementById('btn-games');
+      if (!gamesBtn) return;
+      const plat = String(runningPlat || '').toLowerCase();
+      const allowed = (plat === 'steam' || plat === 'xbox' || plat === 'epic' || plat === 'ea' || plat === 'ubisoft');
+      const nextKey = (allowed && PRESET_ICON_SVGS[plat]) ? plat : 'games';
+      let curSvg = gamesBtn.querySelector('svg');
+      let img = gamesBtn.querySelector('img.sd-games-launcher-icon');
+
+      // Update fallback SVG when key changes or SVG is missing
+      if (gamesBtn.getAttribute('data-icon-key') !== nextKey || !curSvg) {
+        const svgHtml = PRESET_ICON_SVGS[nextKey] || PRESET_ICON_SVGS.games;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = svgHtml;
+        const newSvg = tmp.firstElementChild;
+        if (newSvg) {
+          if (curSvg && curSvg.parentNode) {
+            curSvg.parentNode.replaceChild(newSvg, curSvg);
+          } else {
+            const labelSpan = gamesBtn.querySelector('span');
+            gamesBtn.insertBefore(newSvg, labelSpan || gamesBtn.firstChild);
+          }
+          curSvg = newSvg;
+        }
+        gamesBtn.setAttribute('data-icon-key', nextKey);
+        lastGamesBtnIconKey = nextKey;
+      }
+
+      if (nextKey === 'games') {
+        if (img) img.style.display = 'none';
+        if (curSvg) curSvg.style.display = '';
+        return;
+      }
+
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'sd-app-icon sd-games-launcher-icon';
+        img.alt = '';
+        img.style.display = 'none';
+        gamesBtn.insertBefore(img, curSvg || gamesBtn.firstChild);
+      }
+
+      const cached = (typeof getCachedIconDataUrl === 'function') ? getCachedIconDataUrl(nextKey) : '';
+      const desiredUrl = (typeof apiUrl === 'function') ? apiUrl('/api/icon/custom?id=' + encodeURIComponent(nextKey)) : ('/api/icon/custom?id=' + encodeURIComponent(nextKey));
+      const desiredSrc = cached || desiredUrl;
+      const samePlat = (img.getAttribute('data-icon-id') === nextKey);
+
+      img.setAttribute('data-icon-id', nextKey);
+      img.onload = function () {
+        if (img.getAttribute('data-icon-id') !== lastGamesBtnIconKey) return;
+        img.style.display = '';
+        const s = gamesBtn.querySelector('svg');
+        if (s) s.style.display = 'none';
+      };
+      img.onerror = function () {
+        if (img.dataset.iconMode === 'cache') {
+          img.dataset.iconMode = 'direct';
+          img.src = desiredUrl;
+          return;
+        }
+        img.style.display = 'none';
+        const s = gamesBtn.querySelector('svg');
+        if (s) s.style.display = '';
+      };
+
+      if (!samePlat || img.getAttribute('src') !== desiredSrc) {
+        if (cached) {
+          img.dataset.iconMode = 'cache';
+          if (typeof applyButtonIconImgState === 'function') {
+            applyButtonIconImgState(img, cached);
+          } else {
+            img.src = cached;
+            img.style.display = '';
+            if (curSvg) curSvg.style.display = 'none';
+          }
+        } else {
+          img.dataset.iconMode = 'direct';
+          img.style.display = 'none';
+          if (curSvg) curSvg.style.display = '';
+          img.src = desiredUrl;
+        }
+      } else if (img.complete && img.naturalWidth > 0) {
+        img.style.display = '';
+        if (curSvg) curSvg.style.display = 'none';
+      }
+    }
 
     function clearButtonColor(el) {
       el.classList.remove('has-color');
@@ -1329,6 +1419,7 @@
       const vmBtn = document.getElementById('btn-volmute');
       if (vmBtn) vmBtn.classList.toggle('active-mute', !!(typeof lastStatsData !== 'undefined' && lastStatsData && lastStatsData.audio && lastStatsData.audio.muted));
       syncBrightDeckLabel();
+      if (lastGamesBtnIconKey) syncGamesButtonIcon(lastGamesBtnIconKey === 'games' ? '' : lastGamesBtnIconKey);
       // Adjust grid cleanly for expanded (4 cols) vs collapsed rail (6 cols)
       container.style.gridTemplateColumns = '';
       const cols = isCollapsed ? 6 : 4;

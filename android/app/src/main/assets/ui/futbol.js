@@ -2799,6 +2799,9 @@
       if (Array.isArray(prefs.customButtons) && typeof applyCustomButtons === 'function') {
         applyCustomButtons(prefs.customButtons);
       }
+      if (typeof prefs.deckIconSize === 'string' && typeof applyDeckIconSize === 'function') {
+        applyDeckIconSize(prefs.deckIconSize);
+      }
       if (prefs.favFootballRules && typeof prefs.favFootballRules === 'object') {
         const prevAutoAlerts = favFootballRules.autoAlerts;
         let rulesChanged = false;

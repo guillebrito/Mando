@@ -887,6 +887,29 @@
       try { saved = localStorage.getItem(THEME_STORAGE_KEY) || 'slate'; } catch (e) {}
       applyTheme(saved);
     })();
+
+    const DECK_SIZE_STORAGE_KEY = 'pcmon_deck_size_v1';
+    let appliedDeckSize = '';
+
+    function normalizeDeckIconSize(sizeId) {
+      const s = String(sizeId || '').trim().toLowerCase();
+      if (s === 'small' || s === 'large') return s;
+      return 'medium';
+    }
+
+    function applyDeckIconSize(sizeId) {
+      const s = normalizeDeckIconSize(sizeId);
+      if (s === appliedDeckSize) return;
+      appliedDeckSize = s;
+      document.body.setAttribute('data-deck-size', s);
+      try { localStorage.setItem(DECK_SIZE_STORAGE_KEY, s); } catch (e) {}
+    }
+
+    (function bootSavedDeckSize() {
+      let saved = 'medium';
+      try { saved = localStorage.getItem(DECK_SIZE_STORAGE_KEY) || 'medium'; } catch (e) {}
+      applyDeckIconSize(saved);
+    })();
     let isPlayingState = false;
     let volDragging = false;
     let volDebounce = null;
@@ -1988,6 +2011,8 @@
       }
     }
 
+    let runningGamesOrder = [];
+
     function renderPage1Stats(d) {
       if (!d) return;
       if (d.apps) {
@@ -1995,12 +2020,36 @@
         if (gamesBtn) {
           const rGames = Array.isArray(d.runningGames) ? d.runningGames : [];
           const hasRunningGame = rGames.length > 0;
-          gamesBtn.classList.toggle('is-open', !!(hasRunningGame || d.apps.steam || d.apps.xbox || d.apps.epic || d.apps.ea || d.apps.ubisoft || d.apps.swgoh || d.activeApp));
-          if (hasRunningGame && rGames[0] && rGames[0].platform) {
-            gamesBtn.setAttribute('data-running-plat', String(rGames[0].platform).toLowerCase());
-          } else {
-            gamesBtn.removeAttribute('data-running-plat');
+          const activeIds = {};
+          for (let i = 0; i < rGames.length; i++) {
+            const g = rGames[i];
+            if (g && g.id) activeIds[String(g.id)] = true;
           }
+          runningGamesOrder = runningGamesOrder.filter(function (entry) {
+            return entry && activeIds[entry.id];
+          });
+          for (let i = 0; i < rGames.length; i++) {
+            const g = rGames[i];
+            if (!g || !g.id) continue;
+            const gid = String(g.id);
+            const gplat = String(g.platform || '').toLowerCase();
+            let exists = false;
+            for (let j = 0; j < runningGamesOrder.length; j++) {
+              if (runningGamesOrder[j].id === gid) {
+                runningGamesOrder[j].platform = gplat;
+                exists = true;
+                break;
+              }
+            }
+            if (!exists) {
+              runningGamesOrder.push({ id: gid, platform: gplat });
+            }
+          }
+          const latestGame = runningGamesOrder.length > 0 ? runningGamesOrder[runningGamesOrder.length - 1] : null;
+          gamesBtn.classList.toggle('is-open', !!(hasRunningGame || d.apps.steam || d.apps.xbox || d.apps.epic || d.apps.ea || d.apps.ubisoft || d.apps.swgoh || d.activeApp));
+          gamesBtn.removeAttribute('data-running-plat');
+          const runningPlat = (latestGame && latestGame.platform) ? latestGame.platform : '';
+          if (typeof syncGamesButtonIcon === 'function') syncGamesButtonIcon(runningPlat);
         }
         Object.keys(d.apps).forEach(k => {
           if (k === 'discord' || k === 'custom') return;

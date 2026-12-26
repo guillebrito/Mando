@@ -54,10 +54,13 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long PROX_MIN_WAVE_MS = 40L;
     private static final long PROX_MAX_WAVE_MS = 950L;
     private static final long PROX_COOLDOWN_MS = 1800L;
-    private static final long LIGHT_BRIGHTEN_DELAY_MS = 350L;
-    private static final long LIGHT_DIM_DELAY_MS = 1100L;
-    private static final long LIGHT_RAMP_DURATION_MS = 380L;
-    private static final long LIGHT_RAMP_STEP_MS = 32L;
+    private static final long LIGHT_BRIGHTEN_DELAY_MS = 5000L;
+    private static final long LIGHT_DIM_DELAY_MS = 15000L;
+    private static final long LIGHT_TOUCH_DIM_HOLDOFF_MS = 10000L;
+    private static final long LIGHT_RAMP_MIN_DURATION_MS = 4000L;
+    private static final long LIGHT_RAMP_MAX_DURATION_MS = 12000L;
+    private static final float LIGHT_RAMP_MS_PER_UNIT = 32000f;
+    private static final long LIGHT_RAMP_STEP_MS = 40L;
 
     private WebView webView;
     private PCMonitorBridge bridge;
@@ -79,6 +82,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private float lightRampStart = -1f;
     private float lightRampEnd = -1f;
     private long lightRampStartMs = 0L;
+    private long lightRampDurationMs = LIGHT_RAMP_MIN_DURATION_MS;
+    private long lastUserTouchMs = 0L;
     private String pendingVoiceSource = "manual";
     private boolean pendingWidgetVoiceStart = false;
     private boolean batteryReceiverRegistered = false;
@@ -125,11 +130,21 @@ public class MainActivity extends Activity implements SensorEventListener {
                 lightPendingDir = 0;
                 return;
             }
+            long now = SystemClock.elapsedRealtime();
+            if (lightPendingDir < 0 && lastUserTouchMs > 0L
+                    && (now - lastUserTouchMs) < LIGHT_TOUCH_DIM_HOLDOFF_MS) {
+                long remain = LIGHT_TOUCH_DIM_HOLDOFF_MS - (now - lastUserTouchMs) + 250L;
+                mainHandler.postDelayed(this, remain);
+                return;
+            }
             lightPendingDir = 0;
             if (lightLastRawLux >= 0f) {
                 float scale = bridge.getAutoBrightnessScale();
                 float target = luxToBrightness(lightLastRawLux, scale);
-                animateWindowBrightness(target, false);
+                float hyst = Math.max(0.012f, 0.02f * scale);
+                if (lightCurrentApplied < 0f || Math.abs(target - lightCurrentApplied) >= hyst) {
+                    animateWindowBrightness(target, false);
+                }
             }
         }
     };
@@ -142,12 +157,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 return;
             }
             long elapsed = SystemClock.elapsedRealtime() - lightRampStartMs;
-            if (elapsed >= LIGHT_RAMP_DURATION_MS) {
+            if (elapsed >= lightRampDurationMs) {
                 setWindowBrightnessImmediate(lightRampEnd);
                 lightCurrentApplied = lightRampEnd;
                 return;
             }
-            float u = Math.max(0f, Math.min(1f, (float) elapsed / (float) LIGHT_RAMP_DURATION_MS));
+            float u = Math.max(0f, Math.min(1f, (float) elapsed / (float) lightRampDurationMs));
             float eased = u * u * (3f - 2f * u);
             float val = lightRampStart + (lightRampEnd - lightRampStart) * eased;
             setWindowBrightnessImmediate(val);
@@ -539,12 +554,18 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev != null && ev.getAction() == MotionEvent.ACTION_DOWN) {
-            boolean wasBlackout = inStandbyBlackout;
-            if (wasBlackout || sleepScheduled) {
-                cancelDisconnectSleep();
-                if (wasBlackout) {
-                    return true;
+        if (ev != null) {
+            int act = ev.getAction();
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_UP) {
+                lastUserTouchMs = SystemClock.elapsedRealtime();
+            }
+            if (act == MotionEvent.ACTION_DOWN) {
+                boolean wasBlackout = inStandbyBlackout;
+                if (wasBlackout || sleepScheduled) {
+                    cancelDisconnectSleep();
+                    if (wasBlackout) {
+                        return true;
+                    }
                 }
             }
         }
@@ -835,6 +856,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         lightRampStart = lightCurrentApplied;
         lightRampEnd = clamped;
+        float delta = Math.abs(clamped - lightCurrentApplied);
+        lightRampDurationMs = Math.max(
+                LIGHT_RAMP_MIN_DURATION_MS,
+                Math.min(LIGHT_RAMP_MAX_DURATION_MS, (long) (delta * LIGHT_RAMP_MS_PER_UNIT)));
         lightRampStartMs = SystemClock.elapsedRealtime();
         mainHandler.post(lightRampRunnable);
     }
@@ -867,15 +892,23 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         int dir = (target > lightCurrentApplied) ? 1 : -1;
         long delay = (dir > 0) ? LIGHT_BRIGHTEN_DELAY_MS : LIGHT_DIM_DELAY_MS;
+        long touchRemain = 0L;
+        if (dir < 0 && lastUserTouchMs > 0L) {
+            long sinceTouch = now - lastUserTouchMs;
+            if (sinceTouch < LIGHT_TOUCH_DIM_HOLDOFF_MS) {
+                touchRemain = LIGHT_TOUCH_DIM_HOLDOFF_MS - sinceTouch + 250L;
+            }
+        }
+        long effectiveDelay = Math.max(delay, touchRemain);
         if (dir != lightPendingDir) {
             lightPendingDir = dir;
             lightPendingSinceMs = now;
             lightPendingTarget = target;
             mainHandler.removeCallbacks(lightConfirmRunnable);
-            mainHandler.postDelayed(lightConfirmRunnable, delay);
+            mainHandler.postDelayed(lightConfirmRunnable, effectiveDelay);
         } else {
             lightPendingTarget = target;
-            if ((now - lightPendingSinceMs) >= delay) {
+            if ((now - lightPendingSinceMs) >= delay && touchRemain == 0L) {
                 mainHandler.removeCallbacks(lightConfirmRunnable);
                 lightPendingDir = 0;
                 animateWindowBrightness(lightPendingTarget, false);

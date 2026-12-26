@@ -983,6 +983,105 @@ namespace PCMonitor
                 catch { }
                 return "";
             }
+            if (key == "steam")
+            {
+                if (!string.IsNullOrEmpty(AppConfig.SteamPath) && File.Exists(AppConfig.SteamPath))
+                    return AppConfig.SteamPath;
+                string[] cands = new string[]
+                {
+                    @"C:\Program Files (x86)\Steam\steam.exe",
+                    @"C:\Program Files\Steam\steam.exe"
+                };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    if (File.Exists(cands[i])) return cands[i];
+                }
+                return "";
+            }
+            if (key == "epic")
+            {
+                string[] cands = new string[]
+                {
+                    @"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+                    @"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe",
+                    @"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"
+                };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    if (File.Exists(cands[i])) return cands[i];
+                }
+                return "";
+            }
+            if (key == "ea")
+            {
+                string[] cands = new string[]
+                {
+                    @"C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe",
+                    @"C:\Program Files (x86)\Origin\Origin.exe"
+                };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    if (File.Exists(cands[i])) return cands[i];
+                }
+                return "";
+            }
+            if (key == "ubisoft")
+            {
+                string[] cands = new string[]
+                {
+                    @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe",
+                    @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\upc.exe"
+                };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    if (File.Exists(cands[i])) return cands[i];
+                }
+                return "";
+            }
+            if (key == "xbox")
+            {
+                try
+                {
+                    using (Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                        @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                    {
+                        if (rk != null)
+                        {
+                            string[] subNames = rk.GetSubKeyNames();
+                            string best = "";
+                            for (int i = 0; i < subNames.Length; i++)
+                            {
+                                string sn = subNames[i];
+                                if (!sn.StartsWith("Microsoft.GamingApp_", StringComparison.OrdinalIgnoreCase)) continue;
+                                using (Microsoft.Win32.RegistryKey pk = rk.OpenSubKey(sn))
+                                {
+                                    if (pk == null) continue;
+                                    string root = Convert.ToString(pk.GetValue("PackageRootFolder") ?? "");
+                                    if (string.IsNullOrEmpty(root)) continue;
+                                    string[] logoRel = new string[]
+                                    {
+                                        @"Assets\Xbox_StoreLogo.scale-200.png",
+                                        @"Assets\Xbox_StoreLogo.png",
+                                        @"Assets\Square44x44Logo.scale-200.png"
+                                    };
+                                    for (int j = 0; j < logoRel.Length; j++)
+                                    {
+                                        string candidate = Path.Combine(root, logoRel[j]);
+                                        if (File.Exists(candidate))
+                                        {
+                                            if (j == 0) return candidate;
+                                            if (string.IsNullOrEmpty(best)) best = candidate;
+                                        }
+                                    }
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(best)) return best;
+                        }
+                    }
+                }
+                catch { }
+                return "";
+            }
             return "";
         }
 

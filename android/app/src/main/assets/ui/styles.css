@@ -2412,23 +2412,25 @@
     }
 
     .deck-grid.player-collapsed .sd-btn {
-      padding: 4px 2px;
-      gap: 3px;
+      padding: 5px 3px;
+      gap: 5px;
       border-radius: var(--radius-control);
     }
 
     .deck-grid.player-collapsed .sd-btn svg {
-      width: clamp(18px, 5vh, 22px) !important;
-      height: clamp(18px, 5vh, 22px) !important;
+      width: clamp(24px, 7.2vh, 31px) !important;
+      height: clamp(24px, 7.2vh, 31px) !important;
     }
 
     .deck-grid.player-collapsed .sd-btn img.sd-app-icon {
-      width: clamp(20px, 5.5vh, 26px);
-      height: clamp(20px, 5.5vh, 26px);
+      width: clamp(28px, 8.2vh, 35px);
+      height: clamp(28px, 8.2vh, 35px);
+      border-radius: 28%;
     }
 
     .deck-grid.player-collapsed .sd-btn span {
-      font-size: 11px;
+      font-size: 12.5px;
+      font-weight: 500;
       letter-spacing: -0.01em;
     }
 
@@ -2442,13 +2444,14 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 6px;
       color: var(--text-primary);
       cursor: pointer;
-      padding: 4px 4px;
+      padding: 6px 4px;
       transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
       min-width: 0;
       min-height: 0;
+      overflow: hidden;
     }
 
     .sd-btn:active,
@@ -2459,15 +2462,15 @@
     }
 
     .sd-btn svg {
-      width: clamp(19px, 5.4vh, 24px);
-      height: clamp(19px, 5.4vh, 24px);
+      width: clamp(26px, 7.8vh, 34px);
+      height: clamp(26px, 7.8vh, 34px);
       flex-shrink: 0;
     }
 
     .sd-btn img.sd-app-icon {
-      width: clamp(22px, 6.2vh, 28px);
-      height: clamp(22px, 6.2vh, 28px);
-      border-radius: 6px;
+      width: clamp(30px, 8.8vh, 38px);
+      height: clamp(30px, 8.8vh, 38px);
+      border-radius: 28%;
       object-fit: contain;
       filter: none;
       opacity: 0.95;
@@ -2480,16 +2483,104 @@
     }
 
     .sd-btn span {
-      font-size: 12px;
-      font-weight: 400;
+      font-size: 14px;
+      font-weight: 500;
       text-align: center;
-      line-height: 1.1;
+      line-height: 1.15;
       color: var(--text-secondary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       max-width: 100%;
       transition: color 150ms var(--ease-out);
+    }
+
+    /* Deck icon size presets synced from PC (small | medium default | large) */
+    body[data-deck-size="small"] .sd-btn {
+      gap: 4px;
+      padding: 5px 4px;
+    }
+    body[data-deck-size="small"] .sd-btn svg {
+      width: clamp(20px, 5.6vh, 25px);
+      height: clamp(20px, 5.6vh, 25px);
+    }
+    body[data-deck-size="small"] .sd-btn img.sd-app-icon {
+      width: clamp(22px, 6.4vh, 28px);
+      height: clamp(22px, 6.4vh, 28px);
+      border-radius: 28%;
+    }
+    body[data-deck-size="small"] .sd-btn span {
+      font-size: 11px;
+      font-weight: 400;
+    }
+    body[data-deck-size="small"] .deck-grid.player-collapsed .sd-btn {
+      gap: 3px;
+      padding: 4px 2px;
+    }
+    body[data-deck-size="small"] .deck-grid.player-collapsed .sd-btn svg {
+      width: clamp(18px, 5.2vh, 23px) !important;
+      height: clamp(18px, 5.2vh, 23px) !important;
+    }
+    body[data-deck-size="small"] .deck-grid.player-collapsed .sd-btn img.sd-app-icon {
+      width: clamp(20px, 5.8vh, 26px);
+      height: clamp(20px, 5.8vh, 26px);
+      border-radius: 28%;
+    }
+    body[data-deck-size="small"] .deck-grid.player-collapsed .sd-btn span {
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    body[data-deck-size="large"] .sd-btn {
+      gap: 5px;
+      padding: 4px 3px;
+    }
+    body[data-deck-size="large"] .sd-btn svg {
+      width: clamp(32px, 10.2vh, 44px);
+      height: clamp(32px, 10.2vh, 44px);
+      max-width: 72%;
+      max-height: 60%;
+    }
+    body[data-deck-size="large"] .sd-btn img.sd-app-icon {
+      width: clamp(36px, 11.2vh, 48px);
+      height: clamp(36px, 11.2vh, 48px);
+      max-width: 74%;
+      max-height: 62%;
+      border-radius: 28%;
+    }
+    body[data-deck-size="large"] .sd-btn span {
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.08;
+    }
+    body[data-deck-size="large"] .deck-grid.player-collapsed .sd-btn {
+      gap: 4px;
+      padding: 3px 2px;
+    }
+    body[data-deck-size="large"] .deck-grid.player-collapsed .sd-btn svg {
+      width: clamp(30px, 9.4vh, 40px) !important;
+      height: clamp(30px, 9.4vh, 40px) !important;
+      max-width: 72%;
+      max-height: 58%;
+    }
+    body[data-deck-size="large"] .deck-grid.player-collapsed .sd-btn img.sd-app-icon {
+      width: clamp(33px, 10.4vh, 44px);
+      height: clamp(33px, 10.4vh, 44px);
+      max-width: 74%;
+      max-height: 60%;
+      border-radius: 28%;
+    }
+    body[data-deck-size="large"] .deck-grid.player-collapsed .sd-btn span {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.06;
+    }
+
+    #btn-preset_whatsapp img.sd-app-icon,
+    .sd-btn img.sd-app-icon[data-icon-id="preset_whatsapp"],
+    .sd-btn img.sd-app-icon[data-icon-id="whatsapp"] {
+      border-radius: 50% !important;
+      object-fit: cover;
     }
 
     .sd-btn.flash span {
@@ -6045,11 +6136,6 @@
 body.app-hidden .game-running-pill::before {
   animation-play-state: paused !important;
 }
-#btn-games.is-open[data-running-plat="steam"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 -3px 0 #66c0f4; }
-#btn-games.is-open[data-running-plat="xbox"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 -3px 0 #4ade80; }
-#btn-games.is-open[data-running-plat="epic"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 -3px 0 #E6E8ED; }
-#btn-games.is-open[data-running-plat="ea"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 -3px 0 #E57B84; }
-#btn-games.is-open[data-running-plat="ubisoft"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-dim); box-shadow: inset 0 -3px 0 #5A9BF6; }
 
 /* Unified IR Remote Modal (TV Philips + Aire Philco/Gree) */
 .power-modal-box.ir-remote-box {

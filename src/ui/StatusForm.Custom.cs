@@ -61,6 +61,13 @@ namespace PCMonitor
         private FlatButton BtnDelete;
         private Label DeckStatusLbl;
 
+        private CardPanel DeckSizeCard;
+        private Label DeckSizeTitleLbl;
+        private Label DeckSizeSubLbl;
+        private FlatButton DeckSizeSmallBtn;
+        private FlatButton DeckSizeMediumBtn;
+        private FlatButton DeckSizeLargeBtn;
+
         private CardPanel RulesCard;
         private FlatToggle RuleStremioAudioToggle;
         private FlatToggle RuleStremioMon2Toggle;
@@ -287,6 +294,7 @@ namespace PCMonitor
                 HwDirtyBar.Invalidate();
             }
             UpdateKindBadgeStyle();
+            UpdateDeckSizeButtons();
         }
 
         private void SetDeckDirty(bool dirty)
@@ -503,6 +511,30 @@ namespace PCMonitor
 
             DeckStatusLbl = MakeMutedLabel(panel, "", 28, 482, 460, 20);
 
+            // Deck icon size selector card (syncs live to mobile)
+            DeckSizeCard = MakeCard(panel, 28, 512, 760, 58, "", false);
+            DeckSizeTitleLbl = new Label();
+            DeckSizeTitleLbl.Text = "Tamaño de íconos (celular)";
+            DeckSizeTitleLbl.Font = BodyBoldFont;
+            DeckSizeTitleLbl.Location = new Point(20, 10);
+            DeckSizeTitleLbl.AutoSize = true;
+            DeckSizeCard.Controls.Add(DeckSizeTitleLbl);
+            BodyLabels.Add(DeckSizeTitleLbl);
+
+            DeckSizeSubLbl = MakeMutedLabel(
+                DeckSizeCard,
+                "Chico, medio o grande · se aplica en vivo sin salirse del cuadro.",
+                20, 31, 410, 16
+            );
+
+            DeckSizeSmallBtn = MakeFlatButton(DeckSizeCard, "Chico", 470, 14, 86, 30, "segmented");
+            DeckSizeSmallBtn.Click += delegate { SetDeckIconSize("small"); };
+            DeckSizeMediumBtn = MakeFlatButton(DeckSizeCard, "Medio", 564, 14, 86, 30, "segmented-active");
+            DeckSizeMediumBtn.Click += delegate { SetDeckIconSize("medium"); };
+            DeckSizeLargeBtn = MakeFlatButton(DeckSizeCard, "Grande", 658, 14, 86, 30, "segmented");
+            DeckSizeLargeBtn.Click += delegate { SetDeckIconSize("large"); };
+            UpdateDeckSizeButtons();
+
             // Automatic rules card below split (single FlatToggle per rule)
             RulesCard = MakeCard(panel, 28, 524, 760, 124, "Reglas automáticas", false);
             RulesFeedbackLbl = MakeMutedLabel(RulesCard, "", 420, 17, 320, 18);
@@ -566,23 +598,68 @@ namespace PCMonitor
             int gap = 14;
             int inspectorW = 286;
             int canvasW = Math.Max(340, totalW - inspectorW - gap);
+            int sizeH = 58;
             int rulesH = 128;
-            int splitH = Math.Max(410, totalH - 126 - rulesH - 34);
-            int canvasH = Math.Max(340, splitH - 28);
+            int splitH = Math.Max(360, totalH - 126 - sizeH - rulesH - 46);
+            int canvasH = Math.Max(332, splitH - 28);
 
             DeckCanvas.SetBounds(pad, 126, canvasW, canvasH);
             DeckStatusLbl.SetBounds(pad, 126 + canvasH + 6, canvasW, 20);
 
-            int inspectorH = Math.Max(410, splitH);
+            int inspectorH = Math.Max(360, splitH);
             InspectorCard.SetBounds(pad + canvasW + gap, 126, inspectorW, inspectorH);
 
-            int rulesY = 126 + inspectorH + 14;
+            if (DeckSizeCard != null)
+            {
+                int sizeY = 126 + inspectorH + 12;
+                DeckSizeCard.SetBounds(pad, sizeY, totalW, sizeH);
+                int btnW = 86;
+                int btnGap = 8;
+                int rightX = totalW - 18;
+                DeckSizeLargeBtn.SetBounds(rightX - btnW, 14, btnW, 30);
+                DeckSizeMediumBtn.SetBounds(rightX - btnW * 2 - btnGap, 14, btnW, 30);
+                DeckSizeSmallBtn.SetBounds(rightX - btnW * 3 - btnGap * 2, 14, btnW, 30);
+                int subW = Math.Max(180, DeckSizeSmallBtn.Left - 32);
+                DeckSizeSubLbl.SetBounds(20, 31, subW, 16);
+            }
+
+            int rulesY = 126 + inspectorH + 12 + sizeH + 12;
             RulesCard.SetBounds(pad, rulesY, totalW, rulesH);
             int rw = totalW - 40;
             RulesFeedbackLbl.SetBounds(Math.Max(240, totalW - 340), 17, 320, 18);
             RuleStremioAudioToggle.SetBounds(20, 46, rw, 24);
             RuleStremioMon2Toggle.SetBounds(20, 72, rw, 24);
             RuleSwgohEaToggle.SetBounds(20, 98, rw, 24);
+        }
+
+        private void SetDeckIconSize(string size)
+        {
+            AppConfig.DeckIconSize = AppConfig.SanitizeDeckIconSize(size);
+            AppConfig.Save(Program.BaseDir);
+            UpdateDeckSizeButtons();
+            if (DeckStatusLbl != null)
+            {
+                string label = (AppConfig.DeckIconSize == "small") ? "Chico"
+                    : ((AppConfig.DeckIconSize == "large") ? "Grande" : "Medio");
+                DeckStatusLbl.Text = "Tamaño de íconos: " + label + " (sincronizado)";
+            }
+        }
+
+        private void UpdateDeckSizeButtons()
+        {
+            if (DeckSizeSmallBtn == null || DeckSizeMediumBtn == null || DeckSizeLargeBtn == null) return;
+            string cur = AppConfig.SanitizeDeckIconSize(AppConfig.DeckIconSize);
+            ApplyDeckSizeBtnState(DeckSizeSmallBtn, cur == "small");
+            ApplyDeckSizeBtnState(DeckSizeMediumBtn, cur == "medium");
+            ApplyDeckSizeBtnState(DeckSizeLargeBtn, cur == "large");
+        }
+
+        private void ApplyDeckSizeBtnState(FlatButton btn, bool active)
+        {
+            btn.Variant = active ? "segmented-active" : "segmented";
+            btn.Font = active ? BodyBoldFont : BodyFont;
+            btn.ApplyPalette(Palette);
+            btn.Invalidate();
         }
 
         private void UpdateSegmentedDeckButtons(bool collapsed)
