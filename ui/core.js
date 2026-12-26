@@ -1347,26 +1347,76 @@
       return '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><line x1="12" y1="6" x2="12.01" y2="6"/></svg>';
     }
 
+    function getAudioInputIcon(name) {
+      const n = (name || '').toLowerCase();
+      if (/cam|webcam|cámara|camera/.test(n)) {
+        return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>';
+      }
+      if (/auricular|headset|buds|airpod|bluetooth/.test(n)) {
+        return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>';
+      }
+      return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+    }
+
     let audioHubTimer = null;
     let lastAudioDevsSig = '';
+    let lastAudioInputsSig = '';
     let lastMixerSessSig = '';
+    let audioInputsOpen = false;
+    let audioInputsUserPinned = false;
     let mixerDraggingProc = null;
     let mixerDragClearTimer = null;
     const appVolTimers = {};
+
+    function setAudioInputsDrawerOpen(open, fromUser) {
+      audioInputsOpen = !!open;
+      if (fromUser) {
+        audioInputsUserPinned = !!open;
+      } else {
+        audioInputsUserPinned = false;
+      }
+      const drawer = document.getElementById('audioInputsDrawer');
+      if (drawer) {
+        drawer.classList.toggle('open', audioInputsOpen);
+      }
+    }
+
+    function toggleAudioInputsDrawer() {
+      const nextOpen = !audioInputsOpen;
+      setAudioInputsDrawerOpen(nextOpen, true);
+      if (nextOpen) {
+        loadAudioHubInputs(false);
+      }
+    }
+
+    function enforceOutputsPriorityLayout() {
+      requestAnimationFrame(function () {
+        if (!audioInputsOpen || audioInputsUserPinned) return;
+        const list = document.getElementById('audioList');
+        if (!list) return;
+        if (list.scrollHeight > list.clientHeight + 2) {
+          setAudioInputsDrawerOpen(false, false);
+        }
+      });
+    }
 
     function openAudioHubModal() {
       const modal = document.getElementById('audioHubModal');
       if (!modal) return;
       modal.classList.add('open');
       lastAudioDevsSig = '';
+      lastAudioInputsSig = '';
       lastMixerSessSig = '';
+      setAudioInputsDrawerOpen(false, false);
       loadAudioHubDevices(false);
+      loadAudioHubInputs(true);
       loadAudioHubSessions(false);
       clearInterval(audioHubTimer);
       audioHubTimer = setInterval(() => {
         if (appHidden || document.hidden || pcOfflineMode) return;
         if (modal.classList.contains('open')) {
           loadAudioHubDevices(true);
+          loadAudioHubInputs(true);
           loadAudioHubSessions(true);
         }
       }, 2200);
@@ -1374,8 +1424,10 @@
 
     function refreshAudioHubNow() {
       lastAudioDevsSig = '';
+      lastAudioInputsSig = '';
       lastMixerSessSig = '';
       loadAudioHubDevices(false);
+      loadAudioHubInputs(!audioInputsOpen);
       loadAudioHubSessions(false);
     }
 
@@ -1401,11 +1453,15 @@
             lastAudioDevsSig = 'empty';
             list.innerHTML = '<div style="font-size:13px; color:var(--muted); text-align:center; padding:14px;">No se encontraron salidas de audio</div>';
           }
+          enforceOutputsPriorityLayout();
           return;
         }
         devs.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
         const sig = devs.map(d => (d.id || '') + ':' + (d.name || '') + ':' + (d.isDefault ? '1' : '0')).join('|');
-        if (silent && sig === lastAudioDevsSig) return;
+        if (silent && sig === lastAudioDevsSig) {
+          enforceOutputsPriorityLayout();
+          return;
+        }
         lastAudioDevsSig = sig;
         list.innerHTML = '';
         devs.forEach(dev => {
@@ -1435,6 +1491,7 @@
           btn.onclick = () => selectAudioDevice(dev.id);
           list.appendChild(btn);
         });
+        enforceOutputsPriorityLayout();
       } catch (e) {
         if (!silent) {
           list.innerHTML = '<div style="font-size:13px; color:var(--red); text-align:center; padding:14px;">Error al leer dispositivos</div>';
@@ -1451,6 +1508,84 @@
         loadAudioHubDevices(true);
       } catch (e) {
         showToast('Error al cambiar audio');
+      }
+    }
+
+    async function loadAudioHubInputs(silent) {
+      const list = document.getElementById('audioInputList');
+      const activePill = document.getElementById('audioInputsActiveName');
+      if (!list) return;
+      if (!silent) {
+        list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div></div>';
+      }
+      try {
+        const res = await apiFetch('/api/audio/inputs', { cache: 'no-store' });
+        const devs = await res.json();
+        if (!devs || !devs.length) {
+          if (activePill) activePill.textContent = 'Sin micrófonos';
+          if (lastAudioInputsSig !== 'empty') {
+            lastAudioInputsSig = 'empty';
+            list.innerHTML = '<div style="font-size:12.5px; color:var(--muted); text-align:center; padding:10px;">No se encontraron entradas de audio</div>';
+          }
+          return;
+        }
+        devs.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
+        const defDev = devs.find(function (x) { return !!x.isDefault; }) || null;
+        if (activePill) {
+          if (defDev && defDev.name) {
+            const pIdx = defDev.name.indexOf('(');
+            activePill.textContent = pIdx > 2 ? defDev.name.substring(0, pIdx).trim() : defDev.name;
+          } else {
+            activePill.textContent = devs.length + ' disp.';
+          }
+        }
+        const sig = devs.map(d => (d.id || '') + ':' + (d.name || '') + ':' + (d.isDefault ? '1' : '0')).join('|');
+        if (silent && sig === lastAudioInputsSig) return;
+        lastAudioInputsSig = sig;
+        list.innerHTML = '';
+        devs.forEach(dev => {
+          const btn = document.createElement('button');
+          btn.className = 'audio-item' + (dev.isDefault ? ' active' : '');
+
+          const left = document.createElement('div');
+          left.className = 'audio-item-left';
+
+          const iconSpan = document.createElement('span');
+          iconSpan.className = 'audio-item-icon';
+          iconSpan.innerHTML = getAudioInputIcon(dev.name);
+          left.appendChild(iconSpan);
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'audio-item-name';
+          nameSpan.textContent = dev.name;
+          left.appendChild(nameSpan);
+
+          btn.appendChild(left);
+          if (dev.isDefault) {
+            const b = document.createElement('span');
+            b.className = 'badge';
+            b.textContent = 'ACTIVO';
+            btn.appendChild(b);
+          }
+          btn.onclick = () => selectAudioInputDevice(dev.id);
+          list.appendChild(btn);
+        });
+      } catch (e) {
+        if (!silent) {
+          list.innerHTML = '<div style="font-size:12.5px; color:var(--red); text-align:center; padding:10px;">Error al leer micrófonos</div>';
+        }
+      }
+    }
+
+    async function selectAudioInputDevice(id) {
+      try {
+        const res = await apiFetch('/api/audio/select-input?id=' + encodeURIComponent(id), { method: 'POST' });
+        const d = await res.json();
+        if (d.message) showToast(d.message);
+        lastAudioInputsSig = '';
+        loadAudioHubInputs(true);
+      } catch (e) {
+        showToast('Error al cambiar micrófono');
       }
     }
 

@@ -2479,6 +2479,7 @@ namespace PCMonitor
                    path == "/api/media/playpause" || path == "/api/media/seek" ||
                    path == "/api/volume" || path == "/api/volume/step" ||
                    path == "/api/volume/mute" || path == "/api/audio/select" ||
+                   path == "/api/audio/select-input" ||
                    path == "/api/audio/appvol" || path == "/api/audio/appmute" ||
                    path == "/api/action" || path == "/api/search" || path == "/api/games/launch" ||
                    path == "/api/discord/action" || path == "/api/demo/toggle" ||
@@ -2704,6 +2705,11 @@ namespace PCMonitor
                             string json = AudioManager.GetPlaybackDevicesJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
+                        else if (path == "/api/audio/inputs")
+                        {
+                            string json = AudioManager.GetCaptureDevicesJson();
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
                         else if (path == "/api/audio/sessions")
                         {
                             bool ytMusicOpen;
@@ -2860,6 +2866,13 @@ namespace PCMonitor
                                 string devId = GetQueryParam(query, "id");
                                 string devName = AudioManager.SelectPlaybackDevice(devId);
                                 string resp = "{\"ok\":true,\"message\":\"Audio: " + Esc(devName) + "\"}";
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/audio/select-input")
+                            {
+                                string devId = GetQueryParam(query, "id");
+                                string devName = AudioManager.SelectCaptureDevice(devId);
+                                string resp = "{\"ok\":true,\"message\":\"Micrófono: " + Esc(devName) + "\"}";
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/audio/appvol")

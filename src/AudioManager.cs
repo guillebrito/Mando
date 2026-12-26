@@ -393,6 +393,16 @@ namespace PCMonitor
 
         public static string GetPlaybackDevicesJson()
         {
+            return GetDevicesJsonByFlow(eRender);
+        }
+
+        public static string GetCaptureDevicesJson()
+        {
+            return GetDevicesJsonByFlow(eCapture);
+        }
+
+        private static string GetDevicesJsonByFlow(int dataFlow)
+        {
             StringBuilder sb = new StringBuilder();
             sb.Append("[");
             IMMDeviceEnumerator enumerator = null;
@@ -404,7 +414,7 @@ namespace PCMonitor
                 string currentId = "";
                 try
                 {
-                    if (enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out currentDev) >= 0 && currentDev != null)
+                    if (enumerator.GetDefaultAudioEndpoint(dataFlow, eMultimedia, out currentDev) >= 0 && currentDev != null)
                     {
                         string tmpId;
                         if (currentDev.GetId(out tmpId) >= 0 && tmpId != null) currentId = tmpId;
@@ -417,7 +427,25 @@ namespace PCMonitor
                     currentDev = null;
                 }
 
-                if (enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out col) >= 0 && col != null)
+                if (string.IsNullOrEmpty(currentId))
+                {
+                    try
+                    {
+                        if (enumerator.GetDefaultAudioEndpoint(dataFlow, eCommunications, out currentDev) >= 0 && currentDev != null)
+                        {
+                            string tmpId;
+                            if (currentDev.GetId(out tmpId) >= 0 && tmpId != null) currentId = tmpId;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        ReleaseCom(currentDev);
+                        currentDev = null;
+                    }
+                }
+
+                if (enumerator.EnumAudioEndpoints(dataFlow, DEVICE_STATE_ACTIVE, out col) >= 0 && col != null)
                 {
                     uint count;
                     if (col.GetCount(out count) >= 0)
@@ -529,6 +557,16 @@ namespace PCMonitor
 
         public static string SelectPlaybackDevice(string targetId)
         {
+            return SelectDeviceByFlow(targetId, eRender);
+        }
+
+        public static string SelectCaptureDevice(string targetId)
+        {
+            return SelectDeviceByFlow(targetId, eCapture);
+        }
+
+        private static string SelectDeviceByFlow(string targetId, int dataFlow)
+        {
             IMMDeviceEnumerator enumerator = null;
             IMMDeviceCollection col = null;
             IPolicyConfig policy = null;
@@ -537,7 +575,7 @@ namespace PCMonitor
                 if (string.IsNullOrEmpty(targetId)) return "Inválido";
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
                 string matchedName = "Dispositivo cambiado";
-                if (enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out col) >= 0 && col != null)
+                if (enumerator.EnumAudioEndpoints(dataFlow, DEVICE_STATE_ACTIVE, out col) >= 0 && col != null)
                 {
                     uint count;
                     if (col.GetCount(out count) >= 0)

@@ -4110,7 +4110,7 @@
     .audio-hub-cols {
       flex: 1;
       display: grid;
-      grid-template-columns: 0.9fr 1.25fr;
+      grid-template-columns: 1fr 1fr;
       gap: 12px;
       min-height: 0;
       overflow: hidden;
@@ -4133,8 +4133,99 @@
       touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
       padding-right: 4px;
-      padding-bottom: 8px;
+      padding-bottom: 6px;
+      gap: 6px;
+    }
+    #audioHubModal .audio-item {
+      min-height: 38px;
+      padding: 7px 11px;
       gap: 8px;
+    }
+    .audio-hub-left-col .audio-outputs-list {
+      flex: 0 1 auto;
+      min-height: 0;
+      padding-bottom: 2px;
+    }
+    .audio-inputs-drawer {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .audio-inputs-drawer.open {
+      flex: 0 1 46%;
+      min-height: 0;
+    }
+    .audio-inputs-toggle {
+      width: 100%;
+      min-height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: var(--radius-control);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+    }
+    .audio-inputs-toggle:active {
+      background: var(--bg-hover);
+    }
+    .audio-inputs-drawer.open .audio-inputs-toggle {
+      border-color: var(--accent);
+      color: var(--text-primary);
+    }
+    .audio-inputs-toggle-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .audio-inputs-toggle-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .audio-inputs-active-pill {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--accent-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 140px;
+    }
+    .audio-inputs-chev {
+      font-size: 11px;
+      line-height: 1;
+      color: var(--text-secondary);
+      transition: transform 160ms var(--ease-out);
+      flex-shrink: 0;
+    }
+    .audio-inputs-drawer.open .audio-inputs-chev {
+      transform: rotate(90deg);
+      color: var(--accent-text);
+    }
+    .audio-hub-left-col .audio-inputs-list {
+      display: none;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding-bottom: 4px;
+    }
+    .audio-inputs-drawer.open .audio-inputs-list {
+      display: flex;
     }
     .audio-hub-sub {
       font-size: 11px;
