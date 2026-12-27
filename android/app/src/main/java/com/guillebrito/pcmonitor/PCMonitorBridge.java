@@ -269,6 +269,159 @@ public class PCMonitorBridge {
         }
     }
 
+    @JavascriptInterface
+    public String getBatteryDetailsJson() {
+        try {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            Intent statusIntent = appContext.registerReceiver(null, filter);
+            return buildBatteryDetailsJson(statusIntent);
+        } catch (Exception e) {
+            return emptyBatteryDetailsJson();
+        }
+    }
+
+    private static String emptyBatteryDetailsJson() {
+        return "{\"pct\":-1,\"charging\":false,\"status\":\"unknown\",\"source\":\"none\","
+                + "\"health\":\"unknown\",\"tempC\":null,\"voltageMv\":-1,\"currentMa\":null,"
+                + "\"chargeCounterMah\":-1,\"chargeTimeMin\":-1,\"tech\":\"\"}";
+    }
+
+    private String buildBatteryDetailsJson(Intent batteryIntent) {
+        if (batteryIntent == null) {
+            return emptyBatteryDetailsJson();
+        }
+        int pct = extractBatteryPct(batteryIntent);
+        boolean charging = isBatteryCharging(batteryIntent);
+
+        int rawStatus = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        String statusStr;
+        switch (rawStatus) {
+            case BatteryManager.BATTERY_STATUS_CHARGING:
+                statusStr = "charging";
+                break;
+            case BatteryManager.BATTERY_STATUS_FULL:
+                statusStr = "full";
+                break;
+            case BatteryManager.BATTERY_STATUS_DISCHARGING:
+                statusStr = "discharging";
+                break;
+            case BatteryManager.BATTERY_STATUS_NOT_CHARGING:
+                statusStr = "not_charging";
+                break;
+            default:
+                statusStr = "unknown";
+                break;
+        }
+
+        int rawPlugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        String sourceStr;
+        switch (rawPlugged) {
+            case BatteryManager.BATTERY_PLUGGED_AC:
+                sourceStr = "ac";
+                break;
+            case BatteryManager.BATTERY_PLUGGED_USB:
+                sourceStr = "usb";
+                break;
+            case BatteryManager.BATTERY_PLUGGED_WIRELESS:
+                sourceStr = "wireless";
+                break;
+            default:
+                sourceStr = "none";
+                break;
+        }
+
+        int rawHealth = batteryIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN);
+        String healthStr;
+        switch (rawHealth) {
+            case BatteryManager.BATTERY_HEALTH_GOOD:
+                healthStr = "good";
+                break;
+            case BatteryManager.BATTERY_HEALTH_OVERHEAT:
+                healthStr = "overheat";
+                break;
+            case BatteryManager.BATTERY_HEALTH_DEAD:
+                healthStr = "dead";
+                break;
+            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE:
+                healthStr = "over_voltage";
+                break;
+            case BatteryManager.BATTERY_HEALTH_COLD:
+                healthStr = "cold";
+                break;
+            case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE:
+                healthStr = "failure";
+                break;
+            default:
+                healthStr = "unknown";
+                break;
+        }
+
+        int rawTemp = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+        String tempJson = "null";
+        if (rawTemp != Integer.MIN_VALUE && rawTemp > -500 && rawTemp < 1500) {
+            tempJson = String.format(Locale.US, "%.1f", rawTemp / 10.0);
+        }
+
+        int rawVolt = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+        int voltageMv = -1;
+        if (rawVolt > 0 && rawVolt < 100) {
+            voltageMv = rawVolt * 1000;
+        } else if (rawVolt > 0) {
+            voltageMv = rawVolt;
+        }
+
+        String tech = batteryIntent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY);
+        if (tech == null) tech = "";
+
+        String currentMaJson = "null";
+        int chargeCounterMah = -1;
+        int chargeTimeMin = -1;
+        try {
+            BatteryManager bm = (BatteryManager) appContext.getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) {
+                int rawUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                if (rawUa == Integer.MIN_VALUE) {
+                    rawUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
+                }
+                if (rawUa != Integer.MIN_VALUE) {
+                    int ma = (int) Math.round(rawUa / 1000.0);
+                    if ("charging".equals(statusStr) && ma < 0) {
+                        ma = -ma;
+                    } else if ("discharging".equals(statusStr) && ma > 0) {
+                        ma = -ma;
+                    }
+                    currentMaJson = String.valueOf(ma);
+                }
+
+                int cc = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+                if (cc > 0 && cc != Integer.MIN_VALUE) {
+                    chargeCounterMah = (int) Math.round(cc / 1000.0);
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && "charging".equals(statusStr)) {
+                    long remMs = bm.computeChargeTimeRemaining();
+                    if (remMs > 0L) {
+                        chargeTimeMin = (int) Math.max(1L, Math.round(remMs / 60000.0));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return "{\"pct\":" + pct
+                + ",\"charging\":" + charging
+                + ",\"status\":" + jsonEscape(statusStr)
+                + ",\"source\":" + jsonEscape(sourceStr)
+                + ",\"health\":" + jsonEscape(healthStr)
+                + ",\"tempC\":" + tempJson
+                + ",\"voltageMv\":" + voltageMv
+                + ",\"currentMa\":" + currentMaJson
+                + ",\"chargeCounterMah\":" + chargeCounterMah
+                + ",\"chargeTimeMin\":" + chargeTimeMin
+                + ",\"tech\":" + jsonEscape(tech)
+                + "}";
+    }
+
     public static String buildBatteryJson(Intent batteryIntent) {
         if (batteryIntent == null) {
             return "{\"pct\":-1,\"charging\":false}";
@@ -965,6 +1118,8 @@ public class PCMonitorBridge {
         if (pct < 0) return;
         boolean charging = isBatteryCharging(batteryIntent);
         postJs("if(window.__onNativeBattery){window.__onNativeBattery(" + pct + "," + charging + ");}");
+        String details = buildBatteryDetailsJson(batteryIntent);
+        postJs("if(window.__onNativeBatteryDetails){window.__onNativeBatteryDetails(" + details + ");}");
     }
 
     private void postJs(final String script) {

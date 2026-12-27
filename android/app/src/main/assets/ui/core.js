@@ -1304,6 +1304,414 @@
       battAlertState.prevCharging = chg;
     }
 
+    const BATT_TEMP_CFG_KEY = 'pcmon_batt_temp_alerts_v1';
+
+    function sanitizePhoneBattTempAlertCfg(raw) {
+      var src = (raw && typeof raw === 'object') ? raw : {};
+      var enabled = (typeof src.enabled === 'boolean') ? src.enabled : true;
+      var warn = Number(src.warnC);
+      if (isNaN(warn) || !isFinite(warn)) warn = 40;
+      warn = Math.max(35, Math.min(55, Math.round(warn)));
+      var crit = Number(src.critC);
+      if (isNaN(crit) || !isFinite(crit)) crit = 45;
+      crit = Math.max(Math.max(40, warn + 2), Math.min(60, Math.round(crit)));
+      return { enabled: enabled, warnC: warn, critC: crit };
+    }
+
+    function loadPhoneBattTempAlertCfg() {
+      try {
+        var raw = localStorage.getItem(BATT_TEMP_CFG_KEY);
+        if (raw) {
+          return sanitizePhoneBattTempAlertCfg(JSON.parse(raw));
+        }
+      } catch (e) {}
+      return { enabled: true, warnC: 40, critC: 45 };
+    }
+
+    function savePhoneBattTempAlertCfg(cfg) {
+      try {
+        localStorage.setItem(BATT_TEMP_CFG_KEY, JSON.stringify(cfg));
+      } catch (e) {}
+    }
+
+    let phoneBattTempAlertCfg = loadPhoneBattTempAlertCfg();
+    const battTempAlertState = {
+      activeTier: '',
+      firedWarn: false,
+      firedCrit: false
+    };
+    let battTempWatchTimer = null;
+
+    function updateBatteryTempBannerText(tier, tempC, isOverheatHealth) {
+      var badgeEl = document.getElementById('battTempAlertBadge');
+      var msgEl = document.getElementById('battTempAlertMsg');
+      var subEl = document.getElementById('battTempAlertSub');
+      var hasTemp = (typeof tempC === 'number' && !isNaN(tempC));
+      var tempStr = hasTemp ? (tempC.toFixed(1) + ' °C') : 'alta';
+      if (tier === 'crit') {
+        if (badgeEl) badgeEl.textContent = '!!';
+        if (msgEl) {
+          msgEl.textContent = isOverheatHealth
+            ? ('¡Batería sobrecalentada (' + tempStr + ')!')
+            : ('¡Temperatura peligrosa de batería (' + tempStr + ')!');
+        }
+        if (subEl) {
+          subEl.textContent = 'Alerta crítica (≥ ' + phoneBattTempAlertCfg.critC + ' °C) · Desconectá el cable para proteger la batería';
+        }
+      } else {
+        if (badgeEl) badgeEl.textContent = '!';
+        if (msgEl) msgEl.textContent = 'Temperatura de batería elevada (' + tempStr + ')';
+        if (subEl) {
+          subEl.textContent = 'Alerta leve (≥ ' + phoneBattTempAlertCfg.warnC + ' °C) · Ventilá el celular o bajá el brillo';
+        }
+      }
+    }
+
+    function showBatteryTempAlert(tier, tempC, isOverheatHealth) {
+      var banner = document.getElementById('battTempAlertBanner');
+      if (!banner) return;
+      updateBatteryTempBannerText(tier, tempC, isOverheatHealth);
+      banner.className = 'batt-temp-alert-banner show ' + tier;
+    }
+
+    window.dismissBatteryTempAlert = function (ev) {
+      if (ev && typeof ev.stopPropagation === 'function') {
+        ev.stopPropagation();
+      }
+      battTempAlertState.activeTier = '';
+      var banner = document.getElementById('battTempAlertBanner');
+      if (banner) banner.classList.remove('show', 'warn', 'crit');
+    };
+
+    function evaluateBatteryTempAlerts(details) {
+      if (!phoneBattTempAlertCfg.enabled) {
+        if (battTempAlertState.activeTier) window.dismissBatteryTempAlert();
+        battTempAlertState.firedWarn = false;
+        battTempAlertState.firedCrit = false;
+        return;
+      }
+      if (!details || typeof details !== 'object') return;
+      var temp = (typeof details.tempC === 'number' && !isNaN(details.tempC)) ? details.tempC : null;
+      var health = (details.health || 'unknown').toLowerCase();
+      var isOverheat = (health === 'overheat');
+      if (temp === null && !isOverheat) return;
+
+      var warnC = phoneBattTempAlertCfg.warnC;
+      var critC = phoneBattTempAlertCfg.critC;
+
+      // Hysteresis resets (2 °C) — does NOT auto-close an already visible banner
+      if (temp !== null && temp <= warnC - 2) {
+        battTempAlertState.firedWarn = false;
+      }
+      if (temp !== null && temp <= critC - 2 && !isOverheat) {
+        battTempAlertState.firedCrit = false;
+      }
+
+      if (isOverheat || (temp !== null && temp >= critC)) {
+        if (battTempAlertState.activeTier === 'crit') {
+          updateBatteryTempBannerText('crit', temp, isOverheat);
+        } else if (!battTempAlertState.firedCrit) {
+          battTempAlertState.firedCrit = true;
+          battTempAlertState.firedWarn = true;
+          battTempAlertState.activeTier = 'crit';
+          showBatteryTempAlert('crit', temp, isOverheat);
+          nativeVibrate('critical10', [400, 100, 400, 100, 500, 120, 500]);
+        }
+      } else if (temp !== null && temp >= warnC) {
+        if (battTempAlertState.activeTier === 'warn') {
+          updateBatteryTempBannerText('warn', temp, false);
+        } else if (battTempAlertState.activeTier !== 'crit' && !battTempAlertState.firedWarn) {
+          battTempAlertState.firedWarn = true;
+          battTempAlertState.activeTier = 'warn';
+          showBatteryTempAlert('warn', temp, false);
+          nativeVibrate('low20', [240, 120, 240]);
+        }
+      }
+    }
+
+    window.applyPhoneBattTempAlertConfig = function (cfg) {
+      phoneBattTempAlertCfg = sanitizePhoneBattTempAlertCfg(cfg);
+      savePhoneBattTempAlertCfg(phoneBattTempAlertCfg);
+      if (!phoneBattTempAlertCfg.enabled) {
+        window.dismissBatteryTempAlert();
+        battTempAlertState.firedWarn = false;
+        battTempAlertState.firedCrit = false;
+      } else {
+        evaluateBatteryTempAlerts(battDetailsState);
+      }
+      if (isBatteryHealthModalOpen()) {
+        renderBatteryHealthModal(battDetailsState);
+      }
+    };
+
+    let battDetailsState = {
+      pct: -1,
+      charging: false,
+      status: 'unknown',
+      source: 'none',
+      health: 'unknown',
+      tempC: null,
+      voltageMv: -1,
+      currentMa: null,
+      chargeCounterMah: -1,
+      chargeTimeMin: -1,
+      tech: '',
+      isNative: false
+    };
+    let battHealthPollTimer = null;
+
+    function isBatteryHealthModalOpen() {
+      var modal = document.getElementById('batteryHealthModal');
+      return !!(modal && modal.classList && modal.classList.contains('open'));
+    }
+
+    function readBatteryDetailsNow() {
+      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
+        try {
+          var raw = window.PCMonitorNative.getBatteryDetailsJson();
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              parsed.isNative = true;
+              battDetailsState = parsed;
+              return parsed;
+            }
+          }
+        } catch (e) {}
+      }
+      if (battDetailsState.pct < 0 && battAlertState.prevPct !== null) {
+        battDetailsState.pct = battAlertState.prevPct;
+        battDetailsState.charging = !!battAlertState.prevCharging;
+        battDetailsState.status = battAlertState.prevCharging ? 'charging' : 'discharging';
+      }
+      return battDetailsState;
+    }
+
+    function formatChargeEta(min) {
+      var m = Math.round(Number(min) || 0);
+      if (m <= 0) return '';
+      if (m < 60) return '~' + m + ' min';
+      var h = Math.floor(m / 60);
+      var r = m % 60;
+      return r > 0 ? ('~' + h + 'h ' + r + 'm') : ('~' + h + 'h');
+    }
+
+    function formatBatterySubtitle(d) {
+      var status = d && d.status ? d.status : (d && d.charging ? 'charging' : 'unknown');
+      var src = d && d.source ? d.source : 'none';
+      var srcLbl = '';
+      if (src === 'ac') srcLbl = 'cargador';
+      else if (src === 'usb') srcLbl = 'USB';
+      else if (src === 'wireless') srcLbl = 'inalámbrica';
+
+      var main = 'Estado desconocido';
+      if (status === 'full') {
+        main = srcLbl ? ('Carga completa · ' + srcLbl) : 'Carga completa';
+      } else if (status === 'charging' || (d && d.charging)) {
+        if (src === 'wireless') main = 'Carga inalámbrica';
+        else if (srcLbl) main = 'Cargando por ' + srcLbl;
+        else main = 'Cargando';
+      } else if (status === 'not_charging') {
+        main = srcLbl ? ('Conectado sin cargar · ' + srcLbl) : 'Sin cargar';
+      } else if (status === 'discharging') {
+        main = 'Descargando';
+      }
+
+      var eta = (d && d.chargeTimeMin > 0 && status === 'charging') ? formatChargeEta(d.chargeTimeMin) : '';
+      return eta ? (main + ' · ' + eta) : main;
+    }
+
+    function renderBatteryHealthModal(d) {
+      var data = d || battDetailsState;
+      var pct = (typeof data.pct === 'number' && data.pct >= 0) ? Math.max(0, Math.min(100, Math.round(data.pct))) : -1;
+      var charging = !!data.charging;
+      var temp = (typeof data.tempC === 'number' && !isNaN(data.tempC)) ? data.tempC : null;
+      var health = (data.health || 'unknown').toLowerCase();
+      var voltMv = (typeof data.voltageMv === 'number' && data.voltageMv > 0) ? data.voltageMv : -1;
+      var currMa = (typeof data.currentMa === 'number' && !isNaN(data.currentMa)) ? Math.round(data.currentMa) : null;
+      var capMah = (typeof data.chargeCounterMah === 'number' && data.chargeCounterMah > 0) ? Math.round(data.chargeCounterMah) : -1;
+      var tech = data.tech ? String(data.tech).trim() : '';
+
+      var subEl = document.getElementById('battHealthSub');
+      var pctEl = document.getElementById('battHealthPctVal');
+      var barEl = document.getElementById('battHealthBarFill');
+      var capEl = document.getElementById('battHealthCapSub');
+      var tempEl = document.getElementById('battHealthTempVal');
+      var tempBadgeEl = document.getElementById('battHealthTempBadge');
+      var stateEl = document.getElementById('battHealthStateVal');
+      var voltEl = document.getElementById('battHealthVoltVal');
+      var currEl = document.getElementById('battHealthCurrVal');
+      var bannerEl = document.getElementById('battHealthBanner');
+      var iconEl = document.getElementById('battHealthIcon');
+
+      if (subEl) subEl.textContent = formatBatterySubtitle(data);
+      if (pctEl) pctEl.textContent = pct >= 0 ? (pct + '%') : '--%';
+
+      var levelTone = 'is-ok';
+      if (!charging && pct >= 0 && pct <= 15) levelTone = 'is-crit';
+      else if (!charging && pct >= 0 && pct <= 25) levelTone = 'is-warn';
+      if (barEl) {
+        barEl.style.width = (pct >= 0 ? pct : 0) + '%';
+        barEl.className = 'batt-health-bar-fill ' + levelTone;
+      }
+
+      if (capEl) {
+        var capParts = [];
+        if (capMah > 0) capParts.push('~' + capMah + ' mAh');
+        if (tech) capParts.push(tech);
+        capEl.textContent = capParts.length > 0 ? capParts.join(' · ') : (data.isNative ? 'Sin dato de capacidad' : 'Modo navegador');
+      }
+
+      var tempTone = '';
+      var tempText = 'Sin sensor';
+      var warnTempC = phoneBattTempAlertCfg.warnC;
+      var critTempC = phoneBattTempAlertCfg.critC;
+      if (temp !== null) {
+        if (tempEl) tempEl.textContent = temp.toFixed(1) + ' °C';
+        if (temp < 15) { tempTone = 'is-cold'; tempText = 'Fría'; }
+        else if (temp < warnTempC) { tempTone = 'is-ok'; tempText = 'Normal'; }
+        else if (temp < critTempC) { tempTone = 'is-warn'; tempText = 'Tibia'; }
+        else { tempTone = 'is-crit'; tempText = 'Peligrosa'; }
+      } else {
+        if (tempEl) tempEl.textContent = '-- °C';
+      }
+      if (tempBadgeEl) {
+        tempBadgeEl.textContent = tempText;
+        tempBadgeEl.className = 'batt-health-temp-badge' + (tempTone ? (' ' + tempTone) : '');
+      }
+
+      var healthMap = {
+        good: { label: 'Buena', tone: 'is-ok' },
+        overheat: { label: 'Sobrecalentada', tone: 'is-crit' },
+        dead: { label: 'Agotada', tone: 'is-crit' },
+        over_voltage: { label: 'Sobrevoltaje', tone: 'is-crit' },
+        cold: { label: 'Fría', tone: 'is-cold' },
+        failure: { label: 'Falla', tone: 'is-crit' }
+      };
+      var hInfo = healthMap[health] || { label: '--', tone: '' };
+      if (stateEl) {
+        stateEl.textContent = hInfo.label;
+        stateEl.className = 'batt-health-pill-v' + (hInfo.tone ? (' ' + hInfo.tone) : '');
+      }
+
+      if (voltEl) {
+        voltEl.textContent = voltMv > 0 ? ((voltMv / 1000).toFixed(2) + ' V') : '--';
+        voltEl.className = 'batt-health-pill-v';
+      }
+
+      if (currEl) {
+        if (currMa !== null) {
+          var sign = currMa > 0 ? '+' : '';
+          var currTxt = sign + currMa + ' mA';
+          if (voltMv > 0 && Math.abs(currMa) >= 20) {
+            var watts = (voltMv / 1000) * (Math.abs(currMa) / 1000);
+            currTxt += ' · ' + watts.toFixed(1) + ' W';
+          }
+          currEl.textContent = currTxt;
+          currEl.className = 'batt-health-pill-v' + (currMa > 0 ? ' is-ok' : '');
+        } else {
+          currEl.textContent = '--';
+          currEl.className = 'batt-health-pill-v';
+        }
+      }
+
+      var bannerMsg = 'Batería en buen estado · Actualización en vivo.';
+      var bannerTone = '';
+      var overallTone = '';
+      if (health === 'overheat') {
+        bannerMsg = 'Alerta: batería sobrecalentada. Desconectá el cable y dejala enfriar.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (health === 'dead') {
+        bannerMsg = 'Alerta: Android reporta batería agotada o muy degradada.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (health === 'over_voltage') {
+        bannerMsg = 'Alerta: sobrevoltaje detectado. Revisá el cable o cargador.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (health === 'failure') {
+        bannerMsg = 'Alerta: falla reportada en el sensor o batería.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (temp !== null && temp >= critTempC) {
+        bannerMsg = 'Temperatura peligrosa (≥ ' + critTempC + ' °C): desconectá el cable y dejala enfriar.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (temp !== null && temp >= warnTempC) {
+        bannerMsg = 'Temperatura elevada (≥ ' + warnTempC + ' °C): ventilá el celular o bajá el brillo.';
+        bannerTone = 'is-warn';
+        overallTone = 'is-warn';
+      } else if (!data.isNative) {
+        bannerMsg = 'Sensores avanzados disponibles en la app Android.';
+      } else if (charging && pct >= 98) {
+        bannerMsg = 'Carga completa conectada · Temperatura estable.';
+      } else if (!charging && pct >= 0 && pct <= 15) {
+        bannerMsg = 'Nivel bajo: conectá el cargador pronto.';
+        bannerTone = 'is-crit';
+        overallTone = 'is-crit';
+      } else if (!charging && pct >= 0 && pct <= 25) {
+        overallTone = 'is-warn';
+      }
+
+      if (bannerEl) {
+        bannerEl.textContent = bannerMsg;
+        bannerEl.className = 'batt-health-banner' + (bannerTone ? (' ' + bannerTone) : '');
+      }
+      if (iconEl) {
+        iconEl.className = 'batt-health-icon' + (overallTone ? (' ' + overallTone) : '');
+        var fillW = pct >= 0 ? Math.max(1.5, (14.4 * pct / 100)).toFixed(1) : '8';
+        var boltPath = charging ? '<polygon points="11 2 6 10 10 10 9 16 14 8 10 8 11 2" fill="currentColor" opacity="0.95"/>' : '';
+        iconEl.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none">' +
+          '<rect x="2" y="6" width="18" height="12" rx="3" stroke="currentColor" stroke-width="1.8"/>' +
+          '<rect x="21" y="9.5" width="2" height="5" rx="1" fill="currentColor"/>' +
+          '<rect x="4" y="8" width="' + fillW + '" height="8" rx="1.5" fill="currentColor" opacity="0.35"/>' +
+          (charging ? '<g transform="translate(1,3)">' + boltPath + '</g>' : '') +
+          '</svg>';
+      }
+    }
+
+    window.__onNativeBatteryDetails = function (details) {
+      if (!details || typeof details !== 'object') return;
+      details.isNative = true;
+      battDetailsState = details;
+      evaluateBatteryTempAlerts(details);
+      if (isBatteryHealthModalOpen()) {
+        renderBatteryHealthModal(details);
+      }
+    };
+
+    window.openBatteryHealthModal = function (ev) {
+      if (ev && typeof ev.stopPropagation === 'function') {
+        ev.stopPropagation();
+      }
+      var modal = document.getElementById('batteryHealthModal');
+      if (!modal) return;
+      if (battHealthPollTimer) {
+        clearInterval(battHealthPollTimer);
+        battHealthPollTimer = null;
+      }
+      renderBatteryHealthModal(readBatteryDetailsNow());
+      modal.classList.add('open');
+      battHealthPollTimer = setInterval(function () {
+        if (!isBatteryHealthModalOpen()) {
+          clearInterval(battHealthPollTimer);
+          battHealthPollTimer = null;
+          return;
+        }
+        renderBatteryHealthModal(readBatteryDetailsNow());
+      }, 2000);
+    };
+
+    window.closeBatteryHealthModal = function () {
+      var modal = document.getElementById('batteryHealthModal');
+      if (modal) modal.classList.remove('open');
+      if (battHealthPollTimer) {
+        clearInterval(battHealthPollTimer);
+        battHealthPollTimer = null;
+      }
+    };
+
     window.__onNativeBattery = function (pct, charging) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       const chg = !!charging;
@@ -1314,6 +1722,23 @@
     function initBatteryIndicator() {
       if (IS_NATIVE_APK && typeof window.PCMonitorNative.getBatteryJson === 'function') {
         try {
+          if (typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
+            const rawD = window.PCMonitorNative.getBatteryDetailsJson();
+            if (rawD) {
+              const parsedD = JSON.parse(rawD);
+              if (parsedD && typeof parsedD === 'object') {
+                parsedD.isNative = true;
+                battDetailsState = parsedD;
+                evaluateBatteryTempAlerts(parsedD);
+              }
+            }
+          }
+          if (!battTempWatchTimer && typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
+            battTempWatchTimer = setInterval(function () {
+              var d = readBatteryDetailsNow();
+              evaluateBatteryTempAlerts(d);
+            }, 30000);
+          }
           const raw = window.PCMonitorNative.getBatteryJson();
           if (raw) {
             const b = JSON.parse(raw);
@@ -1327,7 +1752,24 @@
       if (!navigator.getBattery) return;
       navigator.getBattery().then(batt => {
         function updateFromBrowser() {
-          window.__onNativeBattery(Math.round(batt.level * 100), !!batt.charging);
+          var pct = Math.round(batt.level * 100);
+          var chg = !!batt.charging;
+          battDetailsState = {
+            pct: pct,
+            charging: chg,
+            status: chg ? (pct >= 100 ? 'full' : 'charging') : 'discharging',
+            source: 'none',
+            health: 'unknown',
+            tempC: null,
+            voltageMv: -1,
+            currentMa: null,
+            chargeCounterMah: -1,
+            chargeTimeMin: (chg && isFinite(batt.chargingTime) && batt.chargingTime > 0) ? Math.max(1, Math.round(batt.chargingTime / 60)) : -1,
+            tech: '',
+            isNative: false
+          };
+          window.__onNativeBattery(pct, chg);
+          if (isBatteryHealthModalOpen()) renderBatteryHealthModal(battDetailsState);
         }
         updateFromBrowser();
         batt.addEventListener('levelchange', updateFromBrowser);
@@ -1961,6 +2403,7 @@
       }
 
       var modalCloseMap = [
+        ['batteryHealthModal', function () { return typeof closeBatteryHealthModal === 'function' ? closeBatteryHealthModal : null; }],
         ['matchDeleteModal', function () { return typeof closeMatchDeleteModal === 'function' ? closeMatchDeleteModal : null; }],
         ['matchDetailModal', function () { return typeof closeMatchDetailModal === 'function' ? closeMatchDetailModal : null; }],
         ['audioHubModal', function () { return typeof closeAudioHubModal === 'function' ? closeAudioHubModal : null; }],

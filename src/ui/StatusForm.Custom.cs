@@ -149,6 +149,17 @@ namespace PCMonitor
         private NumericUpDown DiskLowInput;
         private Label HwHelperLbl;
         private Label HwAlertsFeedbackLbl;
+        private CardPanel BattTempCard;
+        private FlatToggle BattTempAlertsEnabledToggle;
+        private Label BattTempWarnLbl;
+        private FlatInputHost BattTempWarnHost;
+        private NumericUpDown BattTempWarnInput;
+        private Label BattTempCritLbl;
+        private FlatInputHost BattTempCritHost;
+        private NumericUpDown BattTempCritInput;
+        private Label BattTempHelperLbl;
+        private Label BattTempFeedbackLbl;
+        private Panel HwBottomSpacer;
         private bool SuppressHwEvents = false;
 
         private static readonly string[] PresetTeams = new string[]
@@ -1894,6 +1905,7 @@ namespace PCMonitor
         // ==================== VIEW 3: ALERTAS HW ====================
         private void BuildViewHwAlerts(Panel panel)
         {
+            panel.AutoScroll = true;
             HwPageTitleLbl = new Label();
             HwPageTitleLbl.Text = "Alertas HW";
             HwPageTitleLbl.Font = DisplayFont;
@@ -1982,6 +1994,56 @@ namespace PCMonitor
 
             HwAlertsFeedbackLbl = MakeMutedLabel(HwCard, "", 20, 236, 700, 18);
 
+            BattTempCard = MakeCard(panel, 28, 374, 740, 226, "Temperatura de batería del celular", false);
+
+            BattTempAlertsEnabledToggle = MakeFlatToggle(BattTempCard, "Activar alarmas de temperatura de batería", 20, 48, 520, 28);
+            BattTempAlertsEnabledToggle.CheckedChanged += delegate
+            {
+                if (SuppressHwEvents) return;
+                SyncHwAlertsEnabledState();
+                SetHwAlertsDirty(true);
+            };
+
+            BattTempWarnLbl = MakeBodyLabel(BattTempCard, "Alerta leve (°C):", 20, 96);
+            BattTempWarnInput = new NumericUpDown();
+            BattTempWarnInput.Minimum = 35;
+            BattTempWarnInput.Maximum = 55;
+            BattTempWarnInput.BorderStyle = BorderStyle.None;
+            BattTempWarnInput.Font = BodyFont;
+            BattTempWarnInput.ValueChanged += delegate
+            {
+                if (SuppressHwEvents) return;
+                SetHwAlertsDirty(true);
+            };
+            BattTempWarnHost = MakeInputHost(BattTempCard, BattTempWarnInput, 264, 92, 96, 30);
+
+            BattTempCritLbl = MakeBodyLabel(BattTempCard, "Alerta peligrosa (°C):", 20, 136);
+            BattTempCritInput = new NumericUpDown();
+            BattTempCritInput.Minimum = 40;
+            BattTempCritInput.Maximum = 60;
+            BattTempCritInput.BorderStyle = BorderStyle.None;
+            BattTempCritInput.Font = BodyFont;
+            BattTempCritInput.ValueChanged += delegate
+            {
+                if (SuppressHwEvents) return;
+                SetHwAlertsDirty(true);
+            };
+            BattTempCritHost = MakeInputHost(BattTempCard, BattTempCritInput, 264, 132, 96, 30);
+
+            BattTempHelperLbl = MakeMutedLabel(
+                BattTempCard,
+                "Recomendado Li-poly (Mi A1): leve 40 °C · peligrosa 45 °C. Quedan fijas hasta cerrarlas.",
+                20, 174, 700, 18
+            );
+
+            BattTempFeedbackLbl = MakeMutedLabel(BattTempCard, "", 20, 196, 700, 18);
+
+            HwBottomSpacer = new Panel();
+            HwBottomSpacer.Size = new Size(10, 20);
+            HwBottomSpacer.Location = new Point(28, 608);
+            HwBottomSpacer.BackColor = Color.Transparent;
+            panel.Controls.Add(HwBottomSpacer);
+
             panel.Resize += delegate { LayoutHwAlertsView(panel); };
             LayoutHwAlertsView(panel);
         }
@@ -2000,6 +2062,18 @@ namespace PCMonitor
             HwAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
             HwHelperLbl.SetBounds(20, 214, innerW, 18);
             HwAlertsFeedbackLbl.SetBounds(20, 236, innerW, 18);
+
+            if (BattTempCard != null)
+            {
+                BattTempCard.SetBounds(pad, 374, contentW, 226);
+                BattTempAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
+                BattTempHelperLbl.SetBounds(20, 174, innerW, 18);
+                BattTempFeedbackLbl.SetBounds(20, 196, innerW, 18);
+            }
+            if (HwBottomSpacer != null)
+            {
+                HwBottomSpacer.SetBounds(pad, 608, 10, 20);
+            }
         }
 
         private void SyncHwAlertsEnabledState()
@@ -2011,6 +2085,12 @@ namespace PCMonitor
             if (CpuTempHost != null) CpuTempHost.Invalidate();
             if (GpuTempHost != null) GpuTempHost.Invalidate();
             if (DiskLowHost != null) DiskLowHost.Invalidate();
+
+            bool battEnabled = (BattTempAlertsEnabledToggle != null && BattTempAlertsEnabledToggle.Checked);
+            if (BattTempWarnInput != null) BattTempWarnInput.Enabled = battEnabled;
+            if (BattTempCritInput != null) BattTempCritInput.Enabled = battEnabled;
+            if (BattTempWarnHost != null) BattTempWarnHost.Invalidate();
+            if (BattTempCritHost != null) BattTempCritHost.Invalidate();
         }
 
         private void LoadHwAlertsUi()
@@ -2023,6 +2103,19 @@ namespace PCMonitor
                 CpuTempInput.Value = Math.Max(50, Math.Min(110, AppConfig.CpuTempAlertC));
                 GpuTempInput.Value = Math.Max(50, Math.Min(110, AppConfig.GpuTempAlertC));
                 DiskLowInput.Value = Math.Max(1, Math.Min(500, AppConfig.DiskLowAlertGB));
+
+                if (BattTempAlertsEnabledToggle != null)
+                {
+                    int safeWarn = AppConfig.ClampPhoneBattWarnC(AppConfig.PhoneBattTempWarnC);
+                    int safeCrit = AppConfig.ClampPhoneBattCritC(AppConfig.PhoneBattTempCritC, safeWarn);
+                    BattTempAlertsEnabledToggle.SetCheckedSilent(AppConfig.PhoneBattTempAlertsEnabled);
+                    BattTempWarnInput.Value = safeWarn;
+                    BattTempCritInput.Value = safeCrit;
+                    BattTempFeedbackLbl.Text = AppConfig.PhoneBattTempAlertsEnabled
+                        ? ("Activas: leve " + safeWarn + " °C · peligrosa " + safeCrit + " °C (cierre manual)")
+                        : "Alarmas de temperatura de batería desactivadas.";
+                }
+
                 SyncHwAlertsEnabledState();
                 HwAlertsFeedbackLbl.Text = AppConfig.HwAlertsEnabled
                     ? ("Activas: CPU " + AppConfig.CpuTempAlertC + "°C · GPU " + AppConfig.GpuTempAlertC + "°C · Disco " + AppConfig.DiskLowAlertGB + " GB")
@@ -2043,6 +2136,14 @@ namespace PCMonitor
             AppConfig.CpuTempAlertC = (int)CpuTempInput.Value;
             AppConfig.GpuTempAlertC = (int)GpuTempInput.Value;
             AppConfig.DiskLowAlertGB = (int)DiskLowInput.Value;
+            if (BattTempAlertsEnabledToggle != null)
+            {
+                AppConfig.PhoneBattTempAlertsEnabled = BattTempAlertsEnabledToggle.Checked;
+                int w = AppConfig.ClampPhoneBattWarnC((int)BattTempWarnInput.Value);
+                int c = AppConfig.ClampPhoneBattCritC((int)BattTempCritInput.Value, w);
+                AppConfig.PhoneBattTempWarnC = w;
+                AppConfig.PhoneBattTempCritC = c;
+            }
             AppConfig.Save(Program.BaseDir);
             Program.InvalidateStatsCache();
             LoadHwAlertsUi();

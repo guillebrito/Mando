@@ -91,6 +91,24 @@ namespace PCMonitor
         public static int CpuTempAlertC = 85;
         public static int GpuTempAlertC = 85;
         public static int DiskLowAlertGB = 15;
+        public static bool PhoneBattTempAlertsEnabled = true;
+        public static int PhoneBattTempWarnC = 40;
+        public static int PhoneBattTempCritC = 45;
+
+        public static int ClampPhoneBattWarnC(int v)
+        {
+            if (v < 35) return 35;
+            if (v > 55) return 55;
+            return v;
+        }
+
+        public static int ClampPhoneBattCritC(int v, int warnC)
+        {
+            int minC = Math.Max(40, warnC + 2);
+            if (v < minC) return minC;
+            if (v > 60) return 60;
+            return v;
+        }
 
         // Voice commands triggers (Phase 1A)
         public static bool VoiceProximityEnabled = true;
@@ -551,6 +569,9 @@ namespace PCMonitor
                 if (gAlert >= 50 && gAlert <= 110) GpuTempAlertC = gAlert;
                 int dAlert = ExtractJsonInt(json, "diskLowAlertGB", DiskLowAlertGB);
                 if (dAlert >= 1 && dAlert <= 500) DiskLowAlertGB = dAlert;
+                PhoneBattTempAlertsEnabled = ExtractJsonBool(json, "phoneBattTempAlertsEnabled", PhoneBattTempAlertsEnabled);
+                PhoneBattTempWarnC = ClampPhoneBattWarnC(ExtractJsonInt(json, "phoneBattTempWarnC", PhoneBattTempWarnC));
+                PhoneBattTempCritC = ClampPhoneBattCritC(ExtractJsonInt(json, "phoneBattTempCritC", PhoneBattTempCritC), PhoneBattTempWarnC);
 
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
@@ -636,6 +657,11 @@ namespace PCMonitor
                     sb.AppendLine("  \"cpuTempAlertC\": " + CpuTempAlertC + ",");
                     sb.AppendLine("  \"gpuTempAlertC\": " + GpuTempAlertC + ",");
                     sb.AppendLine("  \"diskLowAlertGB\": " + DiskLowAlertGB + ",");
+                    int safeBattWarn = ClampPhoneBattWarnC(PhoneBattTempWarnC);
+                    int safeBattCrit = ClampPhoneBattCritC(PhoneBattTempCritC, safeBattWarn);
+                    sb.AppendLine("  \"phoneBattTempAlertsEnabled\": " + (PhoneBattTempAlertsEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"phoneBattTempWarnC\": " + safeBattWarn + ",");
+                    sb.AppendLine("  \"phoneBattTempCritC\": " + safeBattCrit + ",");
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
@@ -783,6 +809,13 @@ namespace PCMonitor
             sb.Append("\"cpuTempC\":").Append(CpuTempAlertC).Append(",");
             sb.Append("\"gpuTempC\":").Append(GpuTempAlertC).Append(",");
             sb.Append("\"diskLowGB\":").Append(DiskLowAlertGB);
+            sb.Append("},");
+            int cBattWarn = ClampPhoneBattWarnC(PhoneBattTempWarnC);
+            int cBattCrit = ClampPhoneBattCritC(PhoneBattTempCritC, cBattWarn);
+            sb.Append("\"phoneBattTempAlerts\":{");
+            sb.Append("\"enabled\":").Append(PhoneBattTempAlertsEnabled ? "true" : "false").Append(",");
+            sb.Append("\"warnC\":").Append(cBattWarn).Append(",");
+            sb.Append("\"critC\":").Append(cBattCrit);
             sb.Append("},");
             sb.Append("\"voice\":{");
             sb.Append("\"proximity\":").Append(VoiceProximityEnabled ? "true" : "false").Append(",");

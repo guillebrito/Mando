@@ -29,6 +29,7 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, resultados en vi
 - **Comandos de voz** para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
 - **Widget de inicio Android** con estado rápido del sistema y accesos directos de un toque.
 - **Brillo automático adaptativo** en el celular y sincronizado con tus pantallas de la PC, con ajuste individual por monitor y velocidad de transición configurable.
+- **Salud y alertas de batería del celular** accesibles desde cualquier pantalla, con temperatura, estado de carga y avisos térmicos configurables.
 - **Monitor de agentes de IA en vivo** con actividad en tiempo real, consumo de tokens y alertas de cuota.
 
 ### Panel de control para Windows

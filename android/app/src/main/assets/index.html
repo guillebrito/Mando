@@ -124,6 +124,60 @@
     <span class="batt-alert-hint">Tocá para cerrar</span>
   </div>
 
+  <div class="batt-temp-alert-banner" id="battTempAlertBanner" role="alert" aria-live="assertive" onclick="dismissBatteryTempAlert(event)">
+    <div class="batt-temp-alert-main">
+      <span class="batt-temp-alert-badge" id="battTempAlertBadge">!</span>
+      <div class="batt-temp-alert-text">
+        <span class="batt-temp-alert-msg" id="battTempAlertMsg"></span>
+        <span class="batt-temp-alert-sub" id="battTempAlertSub"></span>
+      </div>
+    </div>
+    <button type="button" class="batt-temp-alert-close" onclick="dismissBatteryTempAlert(event)" aria-label="Cerrar alerta">Cerrar &times;</button>
+  </div>
+
+  <div class="modal-bg batt-health-modal-bg" id="batteryHealthModal" onclick="if(event.target===this) closeBatteryHealthModal()">
+    <div class="power-modal-box batt-health-card" ontouchstart="event.stopPropagation()" ontouchmove="event.stopPropagation()">
+      <div class="batt-health-head">
+        <div class="batt-health-title-row">
+          <div class="batt-health-icon" id="battHealthIcon" aria-hidden="true"></div>
+          <div class="batt-health-title-col">
+            <div class="batt-health-title">Batería del celular</div>
+            <div class="batt-health-sub" id="battHealthSub">--</div>
+          </div>
+        </div>
+        <button type="button" class="batt-health-close" onclick="closeBatteryHealthModal()" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="batt-health-hero-row">
+        <div class="batt-health-hero-card">
+          <div class="batt-health-hero-lbl">Nivel</div>
+          <div class="batt-health-hero-val" id="battHealthPctVal">--%</div>
+          <div class="batt-health-bar-track"><div class="batt-health-bar-fill" id="battHealthBarFill"></div></div>
+          <div class="batt-health-hero-sub" id="battHealthCapSub">--</div>
+        </div>
+        <div class="batt-health-hero-card">
+          <div class="batt-health-hero-lbl">Temperatura</div>
+          <div class="batt-health-hero-val" id="battHealthTempVal">-- °C</div>
+          <div class="batt-health-temp-badge" id="battHealthTempBadge">--</div>
+        </div>
+      </div>
+      <div class="batt-health-pills">
+        <div class="batt-health-pill">
+          <span class="batt-health-pill-k">Salud</span>
+          <span class="batt-health-pill-v" id="battHealthStateVal">--</span>
+        </div>
+        <div class="batt-health-pill">
+          <span class="batt-health-pill-k">Voltaje</span>
+          <span class="batt-health-pill-v" id="battHealthVoltVal">--</span>
+        </div>
+        <div class="batt-health-pill">
+          <span class="batt-health-pill-k">Corriente</span>
+          <span class="batt-health-pill-v" id="battHealthCurrVal">--</span>
+        </div>
+      </div>
+      <div class="batt-health-banner" id="battHealthBanner"></div>
+    </div>
+  </div>
+
   <div class="champ-overlay" id="championOverlay" onclick="closeChampionCelebration()">
     <div class="champ-rays" id="champRays"></div>
     <div class="champ-fx" id="champFx"></div>
@@ -897,7 +951,7 @@
               <span class="tag">CPU</span>
               <div class="hdr-right-group">
                 <span class="sub-name" id="cpuName" style="max-width:none;">Procesador</span>
-                <span class="batt-pill" id="batt1"></span>
+                <span class="batt-pill" id="batt1" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               </div>
             </div>
 
@@ -1074,7 +1128,7 @@
                 <span class="status-dot" id="connDot2"></span>
                 <span id="connText2">USB LIVE</span>
               </div>
-              <span class="batt-pill" id="batt2"></span>
+              <span class="batt-pill" id="batt2" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
             </div>
           </div>
 
@@ -1185,7 +1239,7 @@
               <span class="clock-hm" id="clockHM">--:--</span><span class="clock-sec" id="clockSec">00</span>
             </div>
             <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
-              <span class="batt-pill" id="batt3"></span>
+              <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               <div class="clock-date" id="clockDate">---</div>
             </div>
           </div>
@@ -1268,7 +1322,7 @@
               <div class="pip-sub" id="pipSub">Chrome PiP</div>
             </div>
             <div class="pip-ctrl-group" style="flex-shrink:0;">
-              <span class="batt-pill" id="batt4"></span>
+              <span class="batt-pill" id="batt4" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               <div class="pip-qual-group">
                 <button class="pip-qual-btn" data-q="eco" onclick="setPipQuality('eco')">ECO</button>
                 <button class="pip-qual-btn" data-q="normal" onclick="setPipQuality('normal')">NORMAL</button>

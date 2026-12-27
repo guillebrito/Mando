@@ -2824,6 +2824,9 @@
         }
       }
       if (prefs.hwAlerts && typeof prefs.hwAlerts === 'object') hwAlertCfg = prefs.hwAlerts;
+      if (prefs.phoneBattTempAlerts && typeof prefs.phoneBattTempAlerts === 'object' && typeof window.applyPhoneBattTempAlertConfig === 'function') {
+        window.applyPhoneBattTempAlertConfig(prefs.phoneBattTempAlerts);
+      }
       if (!prefs.weatherAuto && prefs.weatherCity) {
         try {
           const raw = localStorage.getItem(GEO_CACHE_KEY);

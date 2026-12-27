@@ -1514,7 +1514,17 @@
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
       white-space: nowrap;
-      transition: color 200ms var(--ease-out);
+      cursor: pointer;
+      padding: 3px 6px;
+      margin: -3px -4px;
+      border-radius: var(--radius-pill);
+      -webkit-tap-highlight-color: transparent;
+      transition: color 200ms var(--ease-out), background-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+
+    .batt-pill:active {
+      transform: scale(0.93);
+      background: rgba(255, 255, 255, 0.08);
     }
 
     .batt-pill.charging {
@@ -1537,6 +1547,7 @@
       background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
       padding: 4px 10px;
+      margin: 0;
       border-radius: var(--radius-pill);
       font-size: 11.5px;
     }
@@ -8457,4 +8468,355 @@ body.standby-blackout .hive-edge-alert {
 }
 .hive-info-min-btn:active {
   transform: scale(0.95);
+}
+
+/* ==================== BATTERY HEALTH MINI CARD ==================== */
+.batt-health-modal-bg {
+  z-index: 12000;
+}
+.batt-health-card {
+  max-width: 390px;
+  width: 92vw;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: 18px;
+}
+.batt-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.batt-health-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.batt-health-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  color: var(--status-ok);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.batt-health-icon.is-warn {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: rgba(250, 204, 21, 0.42);
+  color: #fbbf24;
+}
+.batt-health-icon.is-crit {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.48);
+  color: #f87171;
+}
+.batt-health-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.batt-health-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  line-height: 1.2;
+}
+.batt-health-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batt-health-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-size: 18px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.batt-health-close:active {
+  transform: scale(0.92);
+}
+.batt-health-hero-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.batt-health-hero-card {
+  padding: 9px 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.batt-health-hero-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--text-secondary);
+}
+.batt-health-hero-val {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+.batt-health-hero-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batt-health-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.batt-health-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--radius-pill);
+  background: var(--status-ok);
+  transition: width 260ms var(--ease-out), background-color 200ms var(--ease-out);
+}
+.batt-health-bar-fill.is-ok {
+  background: var(--status-ok);
+}
+.batt-health-bar-fill.is-warn {
+  background: #fbbf24;
+}
+.batt-health-bar-fill.is-crit {
+  background: #f87171;
+}
+.batt-health-temp-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+.batt-health-temp-badge.is-ok {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--status-ok);
+}
+.batt-health-temp-badge.is-cold {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+.batt-health-temp-badge.is-warn {
+  background: rgba(250, 204, 21, 0.15);
+  color: #fbbf24;
+}
+.batt-health-temp-badge.is-crit {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+.batt-health-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.batt-health-pill {
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.batt-health-pill-k {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+.batt-health-pill-v {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f1f5f9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batt-health-pill-v.is-ok {
+  color: var(--status-ok);
+}
+.batt-health-pill-v.is-cold {
+  color: #38bdf8;
+}
+.batt-health-pill-v.is-warn {
+  color: #fbbf24;
+}
+.batt-health-pill-v.is-crit {
+  color: #f87171;
+}
+.batt-health-banner {
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+}
+.batt-health-banner.is-warn {
+  background: rgba(250, 204, 21, 0.13);
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fde68a;
+}
+.batt-health-banner.is-crit {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.52);
+  color: #fecaca;
+}
+
+/* Persistent 2-Tier Battery Temperature Alarm Banner */
+@keyframes battTempCritPulse {
+  0%, 100% { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 0 0 rgba(239, 68, 68, 0.35); }
+  50% { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 0 6px rgba(239, 68, 68, 0.0); }
+}
+.batt-temp-alert-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-140px);
+  z-index: 125;
+  max-width: 94vw;
+  min-width: 280px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: transform 220ms var(--ease-out), opacity 180ms var(--ease-out);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+.batt-temp-alert-banner.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+.batt-temp-alert-banner.warn {
+  background: #1c1607;
+  border: 1.5px solid #facc15;
+}
+.batt-temp-alert-banner.crit {
+  background: #25090d;
+  border: 1.5px solid #ef4444;
+  animation: battTempCritPulse 1.8s ease-in-out infinite;
+}
+.batt-temp-alert-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.batt-temp-alert-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.batt-temp-alert-banner.warn .batt-temp-alert-badge {
+  background: #facc15;
+  color: #1f1600;
+}
+.batt-temp-alert-banner.crit .batt-temp-alert-badge {
+  background: #ef4444;
+  color: #ffffff;
+}
+.batt-temp-alert-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.batt-temp-alert-msg {
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.batt-temp-alert-banner.warn .batt-temp-alert-msg { color: #fef08a; }
+.batt-temp-alert-banner.crit .batt-temp-alert-msg { color: #fecaca; }
+.batt-temp-alert-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.batt-temp-alert-banner.warn .batt-temp-alert-sub { color: #fde68a; }
+.batt-temp-alert-banner.crit .batt-temp-alert-sub { color: #fca5a5; }
+.batt-temp-alert-close {
+  border-radius: var(--radius-pill);
+  padding: 6px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+.batt-temp-alert-banner.warn .batt-temp-alert-close {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.14);
+  color: #fef08a;
+}
+.batt-temp-alert-banner.crit .batt-temp-alert-close {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+.batt-temp-alert-close:active {
+  transform: scale(0.94);
 }
