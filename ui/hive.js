@@ -46,8 +46,9 @@
     center: 'center'
   };
 
-  var HIVE_IDLE_GRACE_MS = 4500;
-  var HIVE_SWARM_IDLE_GRACE_MS = 6000;
+  var HIVE_IDLE_GRACE_MS = 3500;
+  var HIVE_BEES_REST_MS = 3500;
+  var HIVE_CLOSE_AFTER_REST_MS = 8500;
   var HIVE_HOME_SPAWN_MS = 450;
   var HIVE_QUEEN_EMERGE_MS = 360;
   var HIVE_WORKER_STAGGER_MS = 240;
@@ -81,13 +82,16 @@
   var homeHive = null;
 
   var hiveActive = false;
+  var hiveKeepOpen = false;
   var hiveMinimized = false;
-  var hivePhase = 'idle'; // 'idle' | 'spawning-hive' | 'queen-emerging' | 'active' | 'draining' | 'queen-returning' | 'closing-hive'
+  var hivePhase = 'idle'; // 'idle' | 'spawning-hive' | 'queen-emerging' | 'active' | 'draining' | 'queen-returning' | 'resting-hive' | 'closing-hive'
   var hiveIdleGraceTimer = null;
+  var hiveCloseAfterRestTimer = null;
   var hiveLifecycleTimer = null;
   var hiveHomeExitTimer = null;
   var hiveWorkerSpawnTimers = {};
   var hivePendingAgents = [];
+  var hiveContextAlert = { level: 'none', suggestNewChat: false, advice: '' };
 
   var hiveBeesMap = {};
   var hiveBeeOrder = [];
@@ -255,6 +259,13 @@
     if (hiveIdleGraceTimer !== null) {
       clearTimeout(hiveIdleGraceTimer);
       hiveIdleGraceTimer = null;
+    }
+  }
+
+  function clearCloseAfterRestTimer() {
+    if (hiveCloseAfterRestTimer !== null) {
+      clearTimeout(hiveCloseAfterRestTimer);
+      hiveCloseAfterRestTimer = null;
     }
   }
 
@@ -1294,6 +1305,74 @@
     return label || 'Trabajando';
   }
 
+  function resolveContextAlert(tokens) {
+    var t = (tokens && typeof tokens === 'object') ? tokens : {};
+    var ctx = Number(t.context) || 0;
+    var steps = Number(t.steps) || 0;
+    var rawLevel = (typeof t.contextAlert === 'string') ? t.contextAlert.toLowerCase().trim() : '';
+    var level = 'none';
+    if (rawLevel === 'warn' || rawLevel === 'critical' || rawLevel === 'none') {
+      level = rawLevel;
+    } else if (ctx >= 550000 || (ctx >= 450000 && steps >= 500)) {
+      level = 'critical';
+    } else if (ctx >= 300000) {
+      level = 'warn';
+    }
+    var suggestNewChat = (typeof t.suggestNewChat === 'boolean')
+      ? t.suggestNewChat
+      : (level === 'critical');
+    var advice = (typeof t.contextAdvice === 'string') ? t.contextAdvice.trim() : '';
+    if (!advice) {
+      if (level === 'critical') {
+        advice = 'Contexto muy lleno: usá /compact o abrí una nueva conversación para mantener el rendimiento.';
+      } else if (level === 'warn') {
+        advice = 'Contexto alto: conviene usar /compact o abrir una nueva conversación pronto.';
+      }
+    }
+    return {
+      level: level,
+      suggestNewChat: suggestNewChat,
+      advice: advice
+    };
+  }
+
+  function applyAlertBadgeClasses(el, level) {
+    if (!el) return;
+    el.classList.toggle('is-warn', level === 'warn');
+    el.classList.toggle('is-crit', level === 'critical');
+  }
+
+  function updateContextAlertUi(tokens) {
+    var alert = resolveContextAlert(tokens);
+    hiveContextAlert = alert;
+
+    if (homeHive && homeHive.alertEl) {
+      applyAlertBadgeClasses(homeHive.alertEl, alert.level);
+    }
+
+    var edgeAlertEl = getEl('hiveEdgeAlert');
+    if (edgeAlertEl) {
+      applyAlertBadgeClasses(edgeAlertEl, alert.level);
+    }
+    var edgeTabEl = getEl('hiveEdgeTab');
+    if (edgeTabEl) {
+      edgeTabEl.classList.toggle('is-alert-warn', alert.level === 'warn');
+      edgeTabEl.classList.toggle('is-alert-crit', alert.level === 'critical');
+    }
+
+    var adviceEl = getEl('hiveInfoAdvice');
+    if (adviceEl) {
+      if (alert.level === 'warn' || alert.level === 'critical') {
+        adviceEl.textContent = alert.advice;
+      } else {
+        adviceEl.textContent = '';
+      }
+      applyAlertBadgeClasses(adviceEl, alert.level);
+    }
+
+    return alert;
+  }
+
   function renderHiveInfoModal() {
     var modal = getEl('hiveInfoModal');
     if (!modal) return;
@@ -1305,7 +1384,12 @@
     var project = (typeof data.project === 'string' && data.project.trim()) ? data.project.trim() : (hiveProject || 'PCMonitor');
     var title = (typeof data.title === 'string' && data.title.trim()) ? data.title.trim() : 'Colmena Antigravity';
     var count = agents.length || hiveCount || 0;
-    var modeText = (data.mode === 'queen' || count <= 1) ? 'Reina sola' : ('Enjambre · ' + count + ' IA');
+    var modeText;
+    if (count === 0 && (hiveKeepOpen || hivePhase === 'resting-hive')) {
+      modeText = hiveKeepOpen ? 'En reposo · tarea activa' : 'En reposo';
+    } else {
+      modeText = (data.mode === 'queen' || count <= 1) ? 'Reina sola' : ('Enjambre · ' + count + ' IA');
+    }
     var elapsed = formatElapsedShort(tokens.roundElapsedSec);
 
     var elProj = getEl('hiveInfoProject');
@@ -1315,7 +1399,8 @@
     var elMeta = getEl('hiveInfoMeta');
     if (elMeta) elMeta.textContent = elapsed ? (modeText + ' · Ronda ' + elapsed) : modeText;
 
-    // Context window hero card
+    // Context window hero card + alert advice banner
+    var alert = updateContextAlertUi(tokens);
     var ctx = Number(tokens.context) || 0;
     var ctxLabel = tokens.contextLabel || (ctx > 0 ? (formatCompactCount(ctx) + ' ctx') : '—');
     var ctxPct = ctx > 0 ? clamp((ctx / 1000000) * 100, 2, 100) : 0;
@@ -1324,14 +1409,14 @@
     var elCtxFill = getEl('hiveInfoCtxBarFill');
     if (elCtxFill) {
       elCtxFill.style.width = ctxPct.toFixed(1) + '%';
-      elCtxFill.classList.toggle('is-warn', ctx >= 350000 && ctx < 650000);
-      elCtxFill.classList.toggle('is-crit', ctx >= 650000);
+      elCtxFill.classList.toggle('is-warn', alert.level === 'warn');
+      elCtxFill.classList.toggle('is-crit', alert.level === 'critical');
     }
     var elCtxHint = getEl('hiveInfoCtxHint');
     if (elCtxHint) {
-      if (ctx <= 0) elCtxHint.textContent = 'Sin lectura de contexto aún';
-      else if (ctx >= 650000) elCtxHint.textContent = 'Contexto muy lleno — usá /compact';
-      else if (ctx >= 350000) elCtxHint.textContent = 'Conviene /compact pronto';
+      if (ctx <= 0 && alert.level === 'none') elCtxHint.textContent = 'Sin lectura de contexto aún';
+      else if (alert.level === 'critical') elCtxHint.textContent = 'Contexto crítico — /compact o nuevo chat';
+      else if (alert.level === 'warn') elCtxHint.textContent = 'Contexto alto — conviene /compact';
       else elCtxHint.textContent = 'Ventana saludable';
     }
 
@@ -1458,8 +1543,14 @@
       el.classList.remove('is-pressing');
     }
 
+    function isInteractable() {
+      return (hiveActive || hivePhase === 'resting-hive' || hivePhase === 'draining' || hivePhase === 'queen-returning') &&
+        !hiveMinimized &&
+        !(homeHive && homeHive.leaving);
+    }
+
     function beginPress(cx, cy) {
-      if (!hiveActive || hiveMinimized || (homeHive && homeHive.leaving)) return;
+      if (!isInteractable()) return;
       clearPress();
       startX = cx;
       startY = cy;
@@ -1500,7 +1591,7 @@
       var wasCancelled = cancelled;
       activePress = false;
       clearPress();
-      if (!wasLong && !wasCancelled && hiveActive && !hiveMinimized && !(homeHive && homeHive.leaving)) {
+      if (!wasLong && !wasCancelled && isInteractable()) {
         window.openHiveInfoModal();
       }
     }
@@ -1560,6 +1651,9 @@
 
     if (homeHive) {
       updateHomeHiveLabel();
+      if (homeHive.alertEl) {
+        applyAlertBadgeClasses(homeHive.alertEl, hiveContextAlert.level);
+      }
       if (homeHive.leaving) {
         homeHive.leaving = false;
         if (homeHive.el) {
@@ -1577,6 +1671,9 @@
     el.style.left = (pos.nx * 100).toFixed(1) + '%';
     el.style.top = (pos.ny * 100).toFixed(1) + '%';
 
+    var spriteWrap = document.createElement('div');
+    spriteWrap.className = 'hive-home-sprite-wrap';
+
     var cv = document.createElement('canvas');
     cv.className = 'hive-home-canvas';
     cv.width = HOME_W;
@@ -1584,11 +1681,20 @@
     cv.setAttribute('aria-hidden', 'true');
     drawHomeHiveCanvas(cv);
 
+    var alertEl = document.createElement('span');
+    alertEl.className = 'hive-home-alert';
+    alertEl.setAttribute('aria-hidden', 'true');
+    alertEl.textContent = '!';
+    applyAlertBadgeClasses(alertEl, hiveContextAlert.level);
+
+    spriteWrap.appendChild(cv);
+    spriteWrap.appendChild(alertEl);
+
     var lbl = document.createElement('span');
     lbl.className = 'hive-home-label';
     lbl.textContent = formatHomeHiveLabel();
 
-    el.appendChild(cv);
+    el.appendChild(spriteWrap);
     el.appendChild(lbl);
     attachHomeHiveHandlers(el);
     layer.appendChild(el);
@@ -1596,6 +1702,7 @@
     var hObj = {
       el: el,
       canvasEl: cv,
+      alertEl: alertEl,
       labelEl: lbl,
       nx: pos.nx,
       ny: pos.ny,
@@ -1623,6 +1730,7 @@
 
   function startClosingHomeHive() {
     clearLifecycleTimer();
+    clearCloseAfterRestTimer();
     clearAllWorkerSpawnTimers();
     clearHomeExitTimer();
 
@@ -1645,6 +1753,50 @@
       hiveHomeExitTimer = null;
       finalizeHiveIdle();
     }, HIVE_HOME_EXIT_MS);
+  }
+
+  function scheduleCloseAfterRest() {
+    if (hiveCloseAfterRestTimer !== null) return;
+    hiveCloseAfterRestTimer = setTimeout(function () {
+      hiveCloseAfterRestTimer = null;
+      if (!hiveKeepOpen && hivePhase === 'resting-hive') {
+        startClosingHomeHive();
+      }
+    }, HIVE_CLOSE_AFTER_REST_MS);
+  }
+
+  function enterRestingHive() {
+    clearLifecycleTimer();
+    clearAllWorkerSpawnTimers();
+    clearHomeExitTimer();
+
+    if (!homeHive) {
+      if (hiveKeepOpen) {
+        ensureHomeHiveVisible();
+      } else {
+        finalizeHiveIdle();
+        return;
+      }
+    } else if (homeHive.leaving) {
+      homeHive.leaving = false;
+      if (homeHive.el) {
+        homeHive.el.classList.remove('is-leaving');
+        homeHive.el.classList.add('is-visible');
+      }
+    }
+
+    hivePhase = 'resting-hive';
+    syncActiveNests({}, false);
+    syncHiveVisibility();
+    stopHiveLoop();
+
+    if (hiveKeepOpen) {
+      hiveActive = true;
+      clearCloseAfterRestTimer();
+    } else {
+      hiveActive = false;
+      scheduleCloseAfterRest();
+    }
   }
 
   // ==================== FLOWER NEST DOM MANAGEMENT ====================
@@ -2399,10 +2551,10 @@
   }
 
   function startQueenReturn() {
-    if (hivePhase === 'queen-returning' || hivePhase === 'closing-hive' || hivePhase === 'idle') return;
+    if (hivePhase === 'queen-returning' || hivePhase === 'resting-hive' || hivePhase === 'closing-hive' || hivePhase === 'idle') return;
     var queen = findQueenBee();
     if (!queen) {
-      startClosingHomeHive();
+      enterRestingHive();
       return;
     }
     hivePhase = 'queen-returning';
@@ -2431,8 +2583,8 @@
   // ==================== ANIMATION LOOP ====================
   function updateTargetsAndStep(dt, dtMs) {
     if (hiveBeeOrder.length === 0) {
-      if (!hiveActive && (hivePhase === 'draining' || hivePhase === 'queen-returning')) {
-        startClosingHomeHive();
+      if (hivePhase === 'draining' || hivePhase === 'queen-returning') {
+        enterRestingHive();
       }
       return;
     }
@@ -2475,7 +2627,7 @@
         continue;
       }
 
-      if (!hiveActive && bee.isQueen && hivePhase === 'draining') {
+      if (bee.isQueen && hivePhase === 'draining') {
         // Queen stays near the Colmena gently hovering while waiting for workers to return
         var qWaitT = hiveClock * 0.65 + bee.phase;
         bee.tx = clamp(homePx.x + Math.sin(qWaitT) * 44, bounds.minX, bounds.maxX);
@@ -2698,13 +2850,11 @@
 
     hiveBeeOrder = remainingOrder;
 
-    // Lifecycle progression when draining/returning
-    if (!hiveActive) {
-      if (hivePhase === 'draining' && countRemainingWorkers() === 0) {
-        startQueenReturn();
-      } else if (hivePhase === 'queen-returning' && !findQueenBee()) {
-        startClosingHomeHive();
-      }
+    // Lifecycle progression when draining/returning to rest inside the Colmena
+    if (hivePhase === 'draining' && countRemainingWorkers() === 0) {
+      startQueenReturn();
+    } else if (hivePhase === 'queen-returning' && !findQueenBee()) {
+      enterRestingHive();
     }
   }
 
@@ -2768,16 +2918,18 @@
     var edgeTab = getEl('hiveEdgeTab');
     var showOverlay = (hivePhase !== 'idle') || hasReturningBees();
     if (popup) popup.classList.toggle('show', showOverlay && !hiveMinimized);
-    if (edgeTab) edgeTab.classList.toggle('show', hiveActive && hiveMinimized);
+    if (edgeTab) edgeTab.classList.toggle('show', (hiveActive || hivePhase === 'resting-hive') && hiveMinimized);
   }
 
   function finalizeHiveIdle() {
     clearIdleGraceTimer();
+    clearCloseAfterRestTimer();
     clearLifecycleTimer();
     clearHomeExitTimer();
     clearAllWorkerSpawnTimers();
 
     hiveActive = false;
+    hiveKeepOpen = false;
     hiveMinimized = false;
     hivePhase = 'idle';
     hiveMode = 'idle';
@@ -2790,35 +2942,37 @@
     if (typeof window.closeHiveInfoModal === 'function') {
       window.closeHiveInfoModal();
     }
+    updateContextAlertUi(null);
     clearAllBees();
     syncHiveVisibility();
     stopHiveLoop();
   }
 
-  function clearHiveToIdle() {
-    clearIdleGraceTimer();
+  function beginReturnBeesToRest() {
     clearLifecycleTimer();
     clearAllWorkerSpawnTimers();
 
-    if (hiveMinimized || hivePhase === 'idle') {
-      finalizeHiveIdle();
-      return;
-    }
-
-    if (hivePhase === 'closing-hive') {
-      return;
-    }
-
-    hiveActive = false;
-    hiveMode = 'idle';
-    hiveCount = 0;
-    hivePendingAgents = [];
-
-    // All flowers fade out as soon as session ends
+    // All flowers fade out as bees head back inside the Colmena
     syncActiveNests({}, false);
 
+    if (hiveMinimized) {
+      var minKeys = Object.keys(hiveBeesMap);
+      for (var m = 0; m < minKeys.length; m++) {
+        var mb = hiveBeesMap[minKeys[m]];
+        if (!mb) continue;
+        clearBeeRecoverTimer(mb);
+        if (mb.el && mb.el.parentNode) {
+          mb.el.parentNode.removeChild(mb.el);
+        }
+      }
+      hiveBeesMap = {};
+      hiveBeeOrder = [];
+      enterRestingHive();
+      return;
+    }
+
     if (hivePhase === 'spawning-hive' || hiveBeeOrder.length === 0 || !homeHive) {
-      startClosingHomeHive();
+      enterRestingHive();
       return;
     }
 
@@ -2844,6 +2998,38 @@
 
     syncHiveVisibility();
     syncHiveLoopState();
+  }
+
+  function clearHiveToIdle() {
+    clearIdleGraceTimer();
+    clearLifecycleTimer();
+    clearAllWorkerSpawnTimers();
+
+    if (hiveMinimized || hivePhase === 'idle') {
+      finalizeHiveIdle();
+      return;
+    }
+
+    if (hivePhase === 'closing-hive') {
+      return;
+    }
+
+    if (hiveKeepOpen) {
+      beginReturnBeesToRest();
+      return;
+    }
+
+    hiveActive = false;
+    hiveMode = 'idle';
+    hiveCount = 0;
+    hivePendingAgents = [];
+
+    if (hivePhase === 'resting-hive') {
+      scheduleCloseAfterRest();
+      return;
+    }
+
+    beginReturnBeesToRest();
   }
 
   function onHiveResize() {
@@ -2886,18 +3072,30 @@
       updateHiveConfig(data.config);
     }
 
+    var offline = !hiveDemoLock && isPcOffline();
     var hasActiveAgents =
       !!(data && data.active === true && Array.isArray(data.agents) && data.agents.length > 0);
-    if (!hiveDemoLock && isPcOffline()) {
+    var keepOpen = !!(data && data.keepHiveOpen === true);
+    if (offline) {
       hasActiveAgents = false;
+      keepOpen = false;
     }
 
-    if (hiveConfig.quotaAlertEnabled && data && data.quota && (!(!hiveDemoLock && isPcOffline()))) {
+    hiveKeepOpen = keepOpen;
+
+    if (!offline) {
+      updateContextAlertUi(data ? data.tokens : null);
+    } else {
+      updateContextAlertUi(null);
+    }
+
+    if (hiveConfig.quotaAlertEnabled && data && data.quota && !offline) {
       checkAntigravityQuotaAlert(data.quota);
     }
 
     if (hasActiveAgents) {
       clearIdleGraceTimer();
+      clearCloseAfterRestTimer();
       clearHomeExitTimer();
 
       if (!hiveActive && hivePhase === 'idle') {
@@ -2936,8 +3134,8 @@
         return;
       }
 
-      // Resume-during-exit safety!
-      if (wasPhase === 'draining' || wasPhase === 'queen-returning' || wasPhase === 'closing-hive') {
+      // Resume-during-exit or resting safety!
+      if (wasPhase === 'draining' || wasPhase === 'queen-returning' || wasPhase === 'resting-hive' || wasPhase === 'closing-hive') {
         ensureHomeHiveVisible();
         var existingQueen = findQueenBee();
         if (existingQueen) {
@@ -2977,13 +3175,79 @@
       return;
     }
 
-    if (hiveActive) {
-      if (hiveIdleGraceTimer === null) {
-        var graceMs = (hiveMode === 'swarm') ? HIVE_SWARM_IDLE_GRACE_MS : HIVE_IDLE_GRACE_MS;
-        hiveIdleGraceTimer = setTimeout(clearHiveToIdle, graceMs);
+    if (keepOpen) {
+      clearIdleGraceTimer();
+      clearCloseAfterRestTimer();
+      clearHomeExitTimer();
+
+      if (!hiveActive && hivePhase === 'idle') {
+        hiveMinimized = false;
       }
-    } else if (hivePhase === 'idle') {
+
+      var prevPhase = hivePhase;
+      hiveActive = true;
+      hiveLastPayload = data;
+      hiveCount = 0;
+      hiveProject = (data && typeof data.project === 'string') ? data.project.trim() : hiveProject;
+      hiveTokensLabel = (data && data.tokens && typeof data.tokens.label === 'string')
+        ? data.tokens.label.trim()
+        : hiveTokensLabel;
+      hiveMode = 'idle';
+      hivePendingAgents = [];
+
+      updateEdgeLabel();
+      var infoModalKeep = getEl('hiveInfoModal');
+      if (infoModalKeep && infoModalKeep.classList.contains('open')) {
+        renderHiveInfoModal();
+      }
+
+      if (prevPhase === 'idle' || !homeHive || prevPhase === 'closing-hive') {
+        ensureHomeHiveVisible();
+        hivePhase = 'resting-hive';
+        syncActiveNests({}, false);
+        syncHiveVisibility();
+        stopHiveLoop();
+        return;
+      }
+
+      if (prevPhase === 'spawning-hive' || prevPhase === 'queen-emerging' || prevPhase === 'active') {
+        beginReturnBeesToRest();
+        return;
+      }
+
+      // Already draining, queen-returning, or resting-hive: keep going until resting in place
+      syncHiveVisibility();
+      syncHiveLoopState();
+      return;
+    }
+
+    // No active agents and keepHiveOpen is false: two-stage idle grace
+    if (hivePhase === 'idle') {
       finalizeHiveIdle();
+      return;
+    }
+
+    if (hivePhase === 'closing-hive') {
+      return;
+    }
+
+    if (hivePhase === 'resting-hive') {
+      hiveActive = false;
+      scheduleCloseAfterRest();
+      syncHiveVisibility();
+      return;
+    }
+
+    if (hivePhase === 'draining' || hivePhase === 'queen-returning') {
+      hiveActive = false;
+      syncHiveVisibility();
+      syncHiveLoopState();
+      return;
+    }
+
+    // Stage 1: wait HIVE_BEES_REST_MS (3500 ms) before returning bees to Colmena
+    if (hiveActive && hiveIdleGraceTimer === null) {
+      hiveIdleGraceTimer = setTimeout(clearHiveToIdle, HIVE_BEES_REST_MS);
     }
   }
 
@@ -3010,7 +3274,7 @@
   window.minimizeHivePopup = function () {
     bindHiveHandlers();
     window.closeHiveInfoModal();
-    if (!hiveActive) {
+    if (!hiveActive && hivePhase !== 'resting-hive') {
       clearHiveToIdle();
       return;
     }
@@ -3021,7 +3285,7 @@
 
   window.openHivePopup = function () {
     bindHiveHandlers();
-    if (!hiveActive) return;
+    if (!hiveActive && hivePhase !== 'resting-hive') return;
     hiveMinimized = false;
     syncHiveVisibility();
     syncHiveLoopState();
@@ -3031,6 +3295,7 @@
     bindHiveHandlers();
     if (mode === 'off' || mode === null || mode === undefined || mode === '') {
       hiveDemoLock = false;
+      hiveKeepOpen = false;
       clearHiveToIdle();
       return Promise.resolve(false);
     }

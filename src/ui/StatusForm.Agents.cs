@@ -30,16 +30,33 @@ namespace PCMonitor
             }
         }
 
-        private sealed class AgentFlowerCardRefs
+        private sealed class DoubleBufferedCanvas : Panel
         {
-            public AgentFlowerSpec Spec;
-            public CardPanel Card;
-            public Panel AccentBar;
-            public CardPanel SpriteHost;
-            public Panel SpriteCanvas;
-            public Label TitleLbl;
-            public Label BotanicalLbl;
-            public Label DescLbl;
+            public DoubleBufferedCanvas()
+            {
+                this.DoubleBuffered = true;
+                this.SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.ResizeRedraw,
+                    true
+                );
+            }
+        }
+
+        private sealed class HiveGuideLegendItem
+        {
+            public int Number;
+            public string Title;
+            public string Description;
+
+            public HiveGuideLegendItem(int number, string title, string description)
+            {
+                Number = number;
+                Title = title;
+                Description = description;
+            }
         }
 
         private sealed class PixelGridPainter
@@ -159,12 +176,13 @@ namespace PCMonitor
         private FlatButton AgentsDemoFlowersBtn;
         private FlatButton AgentsDemoLiveBtn;
 
-        // Card 3: Muestrario de Flores
-        private CardPanel AgentsFlowersCard;
-        private Label AgentsFlowersHeadingLbl;
-        private Label AgentsFlowersSubLbl;
+        // Card 3: Guía visual y referencia
+        private CardPanel AgentsGuideCard;
+        private Label AgentsGuideHeadingLbl;
+        private Label AgentsGuideSubLbl;
+        private FlatButton AgentsGuideHiveBtn;
+        private FlatButton AgentsGuideFlowersBtn;
         private List<AgentFlowerSpec> AgentFlowerSpecs = new List<AgentFlowerSpec>();
-        private List<AgentFlowerCardRefs> AgentFlowerCards = new List<AgentFlowerCardRefs>();
         private Panel AgentsBottomSpacer;
 
         private System.Windows.Forms.Timer AgentsSaveTimer;
@@ -591,32 +609,46 @@ namespace PCMonitor
             AgentsDemoFlowersBtn = MakeAgentsSegmentedButton(AgentsLiveCard, "Ver 10 Flores", delegate { SetAgentsRemoteDemo("flowers"); });
             AgentsDemoLiveBtn = MakeAgentsSegmentedButton(AgentsLiveCard, "Volver a Vivo", delegate { SetAgentsRemoteDemo(""); });
 
-            // ==================== CARD 3: MUESTRARIO DE FLORES ====================
-            AgentsFlowersCard = new CardPanel();
-            AgentsFlowersCard.CornerRadius = Palette.CardRadius;
-            AgentsFlowersCard.BorderThickness = 1;
-            AgentsFlowersCard.BackColor = Palette.Card;
-            AgentsFlowersCard.FillColor = Palette.Card;
-            AgentsFlowersCard.BorderColor = Palette.Border;
-            AgentsColumn.Controls.Add(AgentsFlowersCard);
+            // ==================== CARD 3: GUÍA VISUAL Y REFERENCIA ====================
+            AgentsGuideCard = new CardPanel();
+            AgentsGuideCard.CornerRadius = Palette.CardRadius;
+            AgentsGuideCard.BorderThickness = 1;
+            AgentsGuideCard.BackColor = Palette.Card;
+            AgentsGuideCard.FillColor = Palette.Card;
+            AgentsGuideCard.BorderColor = Palette.Border;
+            AgentsColumn.Controls.Add(AgentsGuideCard);
 
-            AgentsFlowersHeadingLbl = new Label();
-            AgentsFlowersHeadingLbl.Text = "Muestrario de Flores (10 tipos)";
-            AgentsFlowersHeadingLbl.Font = TitleFont;
-            AgentsFlowersHeadingLbl.ForeColor = Palette.Text;
-            AgentsFlowersHeadingLbl.BackColor = Palette.Card;
-            AgentsFlowersHeadingLbl.AutoSize = true;
-            AgentsFlowersCard.Controls.Add(AgentsFlowersHeadingLbl);
+            AgentsGuideHeadingLbl = new Label();
+            AgentsGuideHeadingLbl.Text = "Guía visual y referencia";
+            AgentsGuideHeadingLbl.Font = TitleFont;
+            AgentsGuideHeadingLbl.ForeColor = Palette.Text;
+            AgentsGuideHeadingLbl.BackColor = Palette.Card;
+            AgentsGuideHeadingLbl.AutoSize = true;
+            AgentsGuideCard.Controls.Add(AgentsGuideHeadingLbl);
 
-            AgentsFlowersSubLbl = new Label();
-            AgentsFlowersSubLbl.Text = "Cada tipo de tarea que realiza un agente hace florecer una especie distinta en el jardín.";
-            AgentsFlowersSubLbl.Font = MetaFont;
-            AgentsFlowersSubLbl.ForeColor = Palette.Muted;
-            AgentsFlowersSubLbl.BackColor = Palette.Card;
-            AgentsFlowersSubLbl.AutoSize = false;
-            AgentsFlowersCard.Controls.Add(AgentsFlowersSubLbl);
+            AgentsGuideSubLbl = new Label();
+            AgentsGuideSubLbl.Text = "Abrí la guía anotada de la colmena móvil o el catálogo completo de flores por tarea.";
+            AgentsGuideSubLbl.Font = MetaFont;
+            AgentsGuideSubLbl.ForeColor = Palette.Muted;
+            AgentsGuideSubLbl.BackColor = Palette.Card;
+            AgentsGuideSubLbl.AutoSize = false;
+            AgentsGuideCard.Controls.Add(AgentsGuideSubLbl);
 
-            BuildAgentFlowerTiles();
+            AgentsGuideHiveBtn = new FlatButton();
+            AgentsGuideHiveBtn.Text = "Guía de la Colmena";
+            AgentsGuideHiveBtn.Variant = "primary";
+            AgentsGuideHiveBtn.Font = BodyBoldFont;
+            AgentsGuideHiveBtn.ApplyPalette(Palette);
+            AgentsGuideHiveBtn.Click += delegate { ShowHiveInfoGuideDialog(); };
+            AgentsGuideCard.Controls.Add(AgentsGuideHiveBtn);
+
+            AgentsGuideFlowersBtn = new FlatButton();
+            AgentsGuideFlowersBtn.Text = "Ver las 10 flores";
+            AgentsGuideFlowersBtn.Variant = "secondary";
+            AgentsGuideFlowersBtn.Font = BodyBoldFont;
+            AgentsGuideFlowersBtn.ApplyPalette(Palette);
+            AgentsGuideFlowersBtn.Click += delegate { ShowFlowersCatalogDialog(); };
+            AgentsGuideCard.Controls.Add(AgentsGuideFlowersBtn);
 
             AgentsBottomSpacer = new Panel();
             AgentsBottomSpacer.BackColor = Palette.Bg;
@@ -895,94 +927,1029 @@ namespace PCMonitor
             }
         }
 
-        private void BuildAgentFlowerTiles()
+        private static void PaintAlertExclamationBadge(Graphics g, RectangleF bounds, Color fill, Color border, Color textColor, Font font)
         {
-            AgentFlowerCards.Clear();
-            for (int i = 0; i < AgentFlowerSpecs.Count; i++)
+            using (SolidBrush br = new SolidBrush(fill))
             {
-                AgentFlowerSpec spec = AgentFlowerSpecs[i];
-                AgentFlowerCardRefs r = new AgentFlowerCardRefs();
-                r.Spec = spec;
-
-                CardPanel card = new CardPanel();
-                card.CornerRadius = Palette.ControlRadius;
-                card.BorderThickness = 1;
-                card.BackColor = Palette.Elevated;
-                card.FillColor = Palette.Elevated;
-                card.BorderColor = Palette.Border;
-                AgentsFlowersCard.Controls.Add(card);
-                r.Card = card;
-
-                Panel accentBar = new Panel();
-                accentBar.BackColor = spec.AccentColor;
-                card.Controls.Add(accentBar);
-                r.AccentBar = accentBar;
-
-                CardPanel spriteHost = new CardPanel();
-                spriteHost.CornerRadius = Math.Max(6, Palette.ControlRadius);
-                spriteHost.BorderThickness = 1;
-                spriteHost.BackColor = Palette.Input;
-                spriteHost.FillColor = Palette.Input;
-                spriteHost.BorderColor = Color.FromArgb(72, spec.AccentColor);
-                card.Controls.Add(spriteHost);
-                r.SpriteHost = spriteHost;
-
-                Panel spriteCanvas = new Panel();
-                spriteCanvas.BackColor = Palette.Input;
-                spriteCanvas.Size = new Size(44, 48);
-                Bitmap bmpRef = spec.Sprite;
-                spriteCanvas.Paint += delegate(object sender, PaintEventArgs e)
+                g.FillEllipse(br, bounds);
+            }
+            if (border.A > 0)
+            {
+                using (Pen pen = new Pen(border, 1.5f))
                 {
-                    if (bmpRef == null) return;
-                    Graphics g = e.Graphics;
-                    InterpolationMode prevInterp = g.InterpolationMode;
-                    PixelOffsetMode prevOffset = g.PixelOffsetMode;
-                    SmoothingMode prevSmooth = g.SmoothingMode;
-                    try
+                    g.DrawEllipse(pen, bounds);
+                }
+            }
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                using (SolidBrush tb = new SolidBrush(textColor))
+                {
+                    g.DrawString("!", font, tb, new RectangleF(bounds.X, bounds.Y + 0.5f, bounds.Width, bounds.Height), sf);
+                }
+            }
+        }
+
+        private static void PaintCalloutNumberBadge(Graphics g, float cx, float cy, float radius, int number, Color fill, Color ring, Color textColor, Font font)
+        {
+            RectangleF r = new RectangleF(cx - radius, cy - radius, radius * 2f, radius * 2f);
+            using (SolidBrush br = new SolidBrush(fill))
+            {
+                g.FillEllipse(br, r);
+            }
+            using (Pen pen = new Pen(ring, 1.75f))
+            {
+                g.DrawEllipse(pen, r);
+            }
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                using (SolidBrush tb = new SolidBrush(textColor))
+                {
+                    g.DrawString(number.ToString(CultureInfo.InvariantCulture), font, tb, new RectangleF(r.X, r.Y + 0.5f, r.Width, r.Height), sf);
+                }
+            }
+        }
+
+        private static void FillAndDrawRoundedRect(Graphics g, Rectangle r, int radius, Color fill, Color border, float borderWidth)
+        {
+            using (GraphicsPath path = ThemeHelper.CreateRoundedRect(r, radius))
+            {
+                if (fill.A > 0)
+                {
+                    using (SolidBrush br = new SolidBrush(fill))
                     {
-                        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                        g.PixelOffsetMode = PixelOffsetMode.Half;
-                        g.SmoothingMode = SmoothingMode.None;
-                        g.DrawImage(bmpRef, new Rectangle(0, 0, 44, 48));
+                        g.FillPath(br, path);
                     }
-                    finally
+                }
+                if (border.A > 0 && borderWidth > 0f)
+                {
+                    using (Pen pen = new Pen(border, borderWidth))
                     {
-                        g.InterpolationMode = prevInterp;
-                        g.PixelOffsetMode = prevOffset;
-                        g.SmoothingMode = prevSmooth;
+                        g.DrawPath(pen, path);
+                    }
+                }
+            }
+        }
+
+        private static Bitmap RenderHiveSkepBitmap()
+        {
+            Bitmap bmp = new Bitmap(24, 26, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.SmoothingMode = SmoothingMode.None;
+
+                Action<int, int, int, int, string> rect = delegate(int x, int y, int w, int h, string hex)
+                {
+                    using (SolidBrush b = new SolidBrush(UiPalette.TryParseHexColor(hex, Color.Magenta)))
+                    {
+                        g.FillRectangle(b, x, y, w, h);
                     }
                 };
-                spriteHost.Controls.Add(spriteCanvas);
-                r.SpriteCanvas = spriteCanvas;
 
-                Label titleLbl = new Label();
-                titleLbl.Text = spec.Title;
-                titleLbl.Font = BodyBoldFont;
-                titleLbl.ForeColor = Palette.Text;
-                titleLbl.BackColor = Palette.Elevated;
-                titleLbl.AutoSize = false;
-                card.Controls.Add(titleLbl);
-                r.TitleLbl = titleLbl;
+                // Branch stub across top with warm bark highlight & green leaves
+                rect(2, 2, 20, 2, "#3B2313");
+                rect(10, 4, 4, 2, "#3B2313");
+                rect(3, 2, 17, 1, "#6E4527");
+                rect(5, 2, 6, 1, "#8A5B36");
+                rect(11, 4, 2, 1, "#8A5B36");
+                rect(18, 1, 2, 1, "#15803D");
+                rect(19, 0, 2, 1, "#15803D");
+                rect(19, 1, 1, 1, "#4ADE80");
+                rect(20, 0, 1, 1, "#4ADE80");
+                rect(4, 1, 2, 1, "#166534");
+                rect(3, 0, 2, 1, "#22C55E");
 
-                Label botLbl = new Label();
-                botLbl.Text = spec.Botanical;
-                botLbl.Font = MetaBoldFont;
-                botLbl.ForeColor = spec.AccentColor;
-                botLbl.BackColor = Palette.Elevated;
-                botLbl.AutoSize = false;
-                card.Controls.Add(botLbl);
-                r.BotanicalLbl = botLbl;
+                // Golden skep beehive (5 woven rounded tiers)
+                Color ol = UiPalette.TryParseHexColor("#422006", Color.Black);
+                Color sh = UiPalette.TryParseHexColor("#B45309", Color.Brown);
+                Color mid = UiPalette.TryParseHexColor("#F59E0B", Color.Orange);
+                Color hi = UiPalette.TryParseHexColor("#FCD34D", Color.Gold);
+                Color spec = UiPalette.TryParseHexColor("#FEF08A", Color.LightYellow);
 
-                Label descLbl = new Label();
-                descLbl.Text = spec.Description;
-                descLbl.Font = MetaFont;
-                descLbl.ForeColor = Palette.Muted;
-                descLbl.BackColor = Palette.Elevated;
-                descLbl.AutoSize = false;
-                card.Controls.Add(descLbl);
-                r.DescLbl = descLbl;
+                int[] ty = new int[] { 5, 9, 13, 17, 21 };
+                int[] tx0 = new int[] { 8, 5, 3, 3, 5 };
+                int[] tx1 = new int[] { 15, 18, 20, 20, 18 };
+                int th = 4;
 
-                AgentFlowerCards.Add(r);
+                for (int ti = 0; ti < ty.Length; ti++)
+                {
+                    int yStart = ty[ti];
+                    for (int y = yStart; y < yStart + th; y++)
+                    {
+                        int inset = (y == yStart || y == yStart + th - 1) ? 1 : 0;
+                        int rx0 = tx0[ti] + inset;
+                        int rx1 = tx1[ti] - inset;
+                        for (int x = rx0; x <= rx1; x++)
+                        {
+                            bool isEdge = (x == rx0 || x == rx1 || (ti == 0 && y == yStart) || (ti == ty.Length - 1 && y == yStart + th - 1));
+                            Color col;
+                            if (isEdge) col = ol;
+                            else if (y == yStart) col = (x < 11) ? spec : hi;
+                            else if (y == yStart + th - 1) col = sh;
+                            else if (x < 9) col = hi;
+                            else if (x > 15) col = sh;
+                            else col = mid;
+                            bmp.SetPixel(x, y, col);
+                        }
+                    }
+                    if (ti < ty.Length - 1)
+                    {
+                        rect(tx0[ti] + 1, yStart + th - 1, tx1[ti] - tx0[ti] - 1, 1, "#422006");
+                        rect(tx0[ti] + 3, yStart + 1, 1, 1, "#D97706");
+                        rect(tx1[ti] - 3, yStart + 2, 1, 1, "#D97706");
+                    }
+                }
+
+                // Crown/medallion emblem right above entrance
+                rect(11, 13, 2, 1, "#FEF08A");
+                rect(10, 14, 4, 1, "#B45309");
+                rect(11, 14, 2, 1, "#FCD34D");
+
+                // Dark honey entrance arch
+                rect(10, 16, 4, 1, "#18100A");
+                rect(9, 17, 6, 5, "#18100A");
+                rect(10, 22, 4, 1, "#18100A");
+                rect(10, 19, 4, 3, "#F59E0B");
+                rect(11, 18, 2, 3, "#FCD34D");
+                rect(11, 19, 2, 1, "#FEF9C3");
+                rect(10, 21, 1, 1, "#D97706");
+                rect(13, 21, 1, 1, "#D97706");
+
+                // Glistening honey drop on lower-right rim
+                rect(16, 22, 1, 2, "#FDE68A");
+                rect(16, 24, 1, 1, "#F59E0B");
+                rect(17, 23, 1, 1, "#F59E0B");
+                rect(16, 25, 1, 1, "#B45309");
+            }
+            return bmp;
+        }
+
+        private void PaintHiveInfoMockup(Graphics g, Size size, Bitmap hiveBmp, Dictionary<string, Font> fonts)
+        {
+            g.Clear(Palette.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            Color cardBg = Color.FromArgb(10, 14, 20);          // #0A0E14
+            Color cardBorder = Color.FromArgb(128, 245, 158, 11);
+            Color tileBg = Color.FromArgb(17, 22, 31);          // #11161F
+            Color tileBorder = Color.FromArgb(36, 46, 61);      // #242E3D
+            Color textMain = Color.FromArgb(248, 250, 252);     // #F8FAFC
+            Color textMuted = Color.FromArgb(148, 163, 184);    // #94A3B8
+            Color textDim = Color.FromArgb(100, 116, 139);      // #64748B
+            Color amber = Color.FromArgb(245, 158, 11);         // #F59E0B
+            Color amberBright = Color.FromArgb(251, 191, 36);   // #FBBF24
+            Color amberSoft = Color.FromArgb(253, 230, 138);    // #FDE68A
+            Color badgeFill = Color.FromArgb(245, 158, 11);
+            Color badgeText = Color.FromArgb(15, 12, 6);
+
+            // Outer OLED modal card (#hiveInfoModal)
+            Rectangle cardRect = new Rectangle(18, 14, 368, 496);
+            FillAndDrawRoundedRect(g, cardRect, 18, cardBg, cardBorder, 1.3f);
+
+            // Soft golden ambient glow behind hive icon
+            using (GraphicsPath cardClip = ThemeHelper.CreateRoundedRect(cardRect, 18))
+            using (GraphicsPath glowPath = new GraphicsPath())
+            {
+                glowPath.AddEllipse(18, 14, 130, 108);
+                using (PathGradientBrush pgb = new PathGradientBrush(glowPath))
+                {
+                    pgb.CenterColor = Color.FromArgb(34, 245, 158, 11);
+                    pgb.SurroundColors = new Color[] { Color.FromArgb(0, 245, 158, 11) };
+                    g.SetClip(cardClip);
+                    g.FillPath(pgb, glowPath);
+                    g.ResetClip();
+                }
+            }
+
+            // Header: pixel-art Colmena icon (NearestNeighbor) + yellow '!' badge
+            Rectangle hiveDst = new Rectangle(34, 30, 40, 44);
+            if (hiveBmp != null)
+            {
+                InterpolationMode prevInterp = g.InterpolationMode;
+                PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                SmoothingMode prevSmooth = g.SmoothingMode;
+                try
+                {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.SmoothingMode = SmoothingMode.None;
+                    g.DrawImage(hiveBmp, hiveDst);
+                }
+                finally
+                {
+                    g.InterpolationMode = prevInterp;
+                    g.PixelOffsetMode = prevOffset;
+                    g.SmoothingMode = prevSmooth;
+                }
+            }
+            PaintAlertExclamationBadge(
+                g,
+                new RectangleF(62, 23, 18, 18),
+                Color.FromArgb(250, 204, 21),
+                cardBg,
+                Color.FromArgb(24, 16, 4),
+                fonts["badgeBold"]
+            );
+
+            // Project, Title, Meta
+            using (SolidBrush brAmber = new SolidBrush(amberBright))
+            using (SolidBrush brMain = new SolidBrush(textMain))
+            using (SolidBrush brMuted = new SolidBrush(textMuted))
+            using (SolidBrush brDim = new SolidBrush(textDim))
+            using (SolidBrush brSoft = new SolidBrush(amberSoft))
+            using (SolidBrush brOk = new SolidBrush(Color.FromArgb(74, 222, 128)))
+            {
+                g.DrawString("PCMONITOR", fonts["proj"], brAmber, 84, 29);
+                g.DrawString("Colmena Antigravity", fonts["title"], brMain, 84, 43);
+                g.DrawString("Enjambre · 4 IA · Ronda 1m 24s", fonts["meta"], brMuted, 84, 62);
+
+                // Close pill button
+                Rectangle closeRect = new Rectangle(344, 32, 26, 26);
+                FillAndDrawRoundedRect(g, closeRect, 13, Color.FromArgb(22, 27, 34), Color.FromArgb(51, 65, 85), 1f);
+                using (StringFormat sfC = new StringFormat())
+                {
+                    sfC.Alignment = StringAlignment.Center;
+                    sfC.LineAlignment = StringAlignment.Center;
+                    g.DrawString("✕", fonts["close"], brMuted, new RectangleF(closeRect.X, closeRect.Y, closeRect.Width, closeRect.Height), sfC);
+                }
+
+                // Hero row (2 cards)
+                Rectangle heroCtx = new Rectangle(34, 92, 163, 90);
+                Rectangle heroRnd = new Rectangle(207, 92, 163, 90);
+                FillAndDrawRoundedRect(g, heroCtx, 12, tileBg, tileBorder, 1f);
+                FillAndDrawRoundedRect(g, heroRnd, 12, tileBg, tileBorder, 1f);
+
+                // Hero 1: Contexto actual
+                g.DrawString("Contexto actual", fonts["heroLbl"], brMuted, 46, 102);
+                g.DrawString("398k ctx", fonts["heroVal"], brAmber, 45, 118);
+                Rectangle barTrack = new Rectangle(46, 147, 139, 7);
+                FillAndDrawRoundedRect(g, barTrack, 3, Color.FromArgb(30, 41, 59), Color.Transparent, 0f);
+                Rectangle barFill = new Rectangle(46, 147, 56, 7);
+                using (GraphicsPath bp = ThemeHelper.CreateRoundedRect(barFill, 3))
+                using (LinearGradientBrush lgb = new LinearGradientBrush(barFill, amber, amberBright, 0f))
+                {
+                    g.FillPath(lgb, bp);
+                }
+                g.DrawString("Conviene /compact pronto", fonts["heroSub"], brSoft, 46, 159);
+
+                // Hero 2: Ronda actual (sin caché)
+                g.DrawString("Ronda actual (sin caché)", fonts["heroLblSm"], brMuted, 218, 102);
+                g.DrawString("18k", fonts["heroVal"], brMain, 217, 118);
+                g.DrawString("↓ 14k · ↑ 4k · 5 pasos", fonts["meta"], brMuted, 218, 146);
+                g.DrawString("Desde tu último mensaje", fonts["heroSub"], brDim, 218, 162);
+
+                // Amber recommendation banner
+                Rectangle bannerRect = new Rectangle(34, 194, 336, 34);
+                FillAndDrawRoundedRect(g, bannerRect, 10, Color.FromArgb(44, 32, 12), Color.FromArgb(180, 245, 158, 11), 1f);
+                PaintAlertExclamationBadge(
+                    g,
+                    new RectangleF(44, 203, 16, 16),
+                    Color.FromArgb(250, 204, 21),
+                    Color.Transparent,
+                    Color.FromArgb(28, 18, 4),
+                    fonts["badgeSm"]
+                );
+                g.DrawString("Conviene /compact o abrir una nueva conversación", fonts["banner"], brSoft, 66, 204);
+
+                // 3-pill strip (weighted so "Sesión total" fits comfortably without clipping)
+                Rectangle p1 = new Rectangle(34, 240, 86, 48);
+                Rectangle p2 = new Rectangle(128, 240, 106, 48);
+                Rectangle p3 = new Rectangle(242, 240, 128, 48);
+                FillAndDrawRoundedRect(g, p1, 10, tileBg, tileBorder, 1f);
+                FillAndDrawRoundedRect(g, p2, 10, tileBg, tileBorder, 1f);
+                FillAndDrawRoundedRect(g, p3, 10, tileBg, tileBorder, 1f);
+
+                g.DrawString("Cuota IA", fonts["pillK"], brMuted, 44, 248);
+                g.DrawString("OK", fonts["pillV"], brOk, 44, 264);
+
+                g.DrawString("Caché", fonts["pillK"], brMuted, 138, 248);
+                g.DrawString("83% · 142k", fonts["pillV"], brMain, 138, 264);
+
+                g.DrawString("Sesión total", fonts["pillK"], brMuted, 252, 248);
+                g.DrawString("↓ 29k · ↑ 8.4k · 27p", fonts["pillVSm"], brMain, 252, 266);
+
+                // Active agents header
+                g.DrawString("Agentes activos", fonts["heroLbl"], brMuted, 34, 317);
+                Rectangle cntPill = new Rectangle(342, 314, 28, 18);
+                FillAndDrawRoundedRect(g, cntPill, 9, Color.FromArgb(30, 41, 59), Color.FromArgb(51, 65, 85), 1f);
+                using (StringFormat sfCnt = new StringFormat())
+                {
+                    sfCnt.Alignment = StringAlignment.Center;
+                    sfCnt.LineAlignment = StringAlignment.Center;
+                    g.DrawString("3", fonts["pillK"], brMain, new RectangleF(cntPill.X, cntPill.Y, cntPill.Width, cntPill.Height), sfCnt);
+                }
+
+                // 3 mini agent rows
+                string[] aNames = new string[] { "Reina", "Obrera", "Error" };
+                string[] aModels = new string[] { "gemini-2.5", "sonnet-4", "flash-2" };
+                string[] aTags = new string[] { "Girasol · Plan", "Campanilla · C#", "Reintentando" };
+                Color[] aDots = new Color[] {
+                    Color.FromArgb(250, 204, 21),
+                    Color.FromArgb(59, 130, 246),
+                    Color.FromArgb(239, 68, 68)
+                };
+                Color[] aNameCols = new Color[] { textMain, textMain, Color.FromArgb(252, 165, 165) };
+                Color[] aTagBgs = new Color[] {
+                    Color.FromArgb(46, 38, 14),
+                    Color.FromArgb(20, 35, 58),
+                    Color.FromArgb(52, 22, 24)
+                };
+                Color[] aTagFgs = new Color[] {
+                    Color.FromArgb(253, 224, 71),
+                    Color.FromArgb(147, 197, 253),
+                    Color.FromArgb(252, 165, 165)
+                };
+
+                for (int i = 0; i < 3; i++)
+                {
+                    int ry = 338 + i * 36;
+                    Rectangle rowRect = new Rectangle(34, ry, 336, 31);
+                    FillAndDrawRoundedRect(g, rowRect, 9, tileBg, Color.FromArgb(31, 41, 55), 1f);
+                    using (SolidBrush db = new SolidBrush(aDots[i]))
+                    {
+                        g.FillEllipse(db, 44, ry + 11, 9, 9);
+                    }
+                    using (SolidBrush nb = new SolidBrush(aNameCols[i]))
+                    {
+                        g.DrawString(aNames[i], fonts["agentName"], nb, 60, ry + 8);
+                    }
+                    g.DrawString(aModels[i], fonts["agentModel"], brDim, 114, ry + 9);
+
+                    Rectangle tagRect = new Rectangle(246, ry + 6, 114, 19);
+                    FillAndDrawRoundedRect(g, tagRect, 9, aTagBgs[i], Color.FromArgb(75, aTagFgs[i]), 0.8f);
+                    using (StringFormat sfTag = new StringFormat())
+                    {
+                        sfTag.Alignment = StringAlignment.Center;
+                        sfTag.LineAlignment = StringAlignment.Center;
+                        using (SolidBrush tb = new SolidBrush(aTagFgs[i]))
+                        {
+                            g.DrawString(aTags[i], fonts["agentTag"], tb, new RectangleF(tagRect.X, tagRect.Y, tagRect.Width, tagRect.Height), sfTag);
+                        }
+                    }
+                }
+
+                // Footer divider + hint + pill button
+                using (Pen divPen = new Pen(Color.FromArgb(30, 41, 59), 1f))
+                {
+                    g.DrawLine(divPen, 34, 454, 370, 454);
+                }
+                g.DrawString("Mantené apretada para minimizar", fonts["footHint"], brDim, 34, 470);
+                Rectangle minBtn = new Rectangle(228, 465, 142, 28);
+                FillAndDrawRoundedRect(g, minBtn, 14, Color.FromArgb(31, 41, 55), Color.FromArgb(55, 65, 81), 1f);
+                using (StringFormat sfMin = new StringFormat())
+                {
+                    sfMin.Alignment = StringAlignment.Center;
+                    sfMin.LineAlignment = StringAlignment.Center;
+                    g.DrawString("Minimizar a pestaña", fonts["pillK"], brMain, new RectangleF(minBtn.X, minBtn.Y, minBtn.Width, minBtn.Height), sfMin);
+                }
+            }
+
+            // Numbered callout badges 1..8 anchored cleanly outside text areas
+            PaintCalloutNumberBadge(g, 18f, 24f, 10f, 1, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 18f, 96f, 10f, 2, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 385f, 96f, 10f, 3, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 18f, 211f, 10f, 4, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 77f, 296f, 10f, 5, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 181f, 296f, 10f, 6, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 306f, 296f, 10f, 7, badgeFill, cardBg, badgeText, fonts["callout"]);
+            PaintCalloutNumberBadge(g, 385f, 353f, 10f, 8, badgeFill, cardBg, badgeText, fonts["callout"]);
+        }
+
+        private void ShowHiveInfoGuideDialog()
+        {
+            Bitmap hiveBmp = RenderHiveSkepBitmap();
+            Dictionary<string, Font> fonts = new Dictionary<string, Font>();
+            fonts["proj"] = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            fonts["title"] = new Font("Segoe UI", 11.2f, FontStyle.Bold);
+            fonts["meta"] = new Font("Segoe UI", 7.3f, FontStyle.Regular);
+            fonts["close"] = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            fonts["heroLbl"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
+            fonts["heroLblSm"] = new Font("Segoe UI", 6.8f, FontStyle.Bold);
+            fonts["heroVal"] = new Font("Segoe UI", 13.5f, FontStyle.Bold);
+            fonts["heroSub"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
+            fonts["banner"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
+            fonts["pillK"] = new Font("Segoe UI", 7.0f, FontStyle.Bold);
+            fonts["pillV"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            fonts["pillVSm"] = new Font("Segoe UI", 6.6f, FontStyle.Bold);
+            fonts["agentName"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            fonts["agentModel"] = new Font("Segoe UI", 6.9f, FontStyle.Regular);
+            fonts["agentTag"] = new Font("Segoe UI", 6.7f, FontStyle.Bold);
+            fonts["footHint"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
+            fonts["badgeBold"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            fonts["badgeSm"] = new Font("Segoe UI", 7.2f, FontStyle.Bold);
+            fonts["callout"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Guía de la Colmena — PCMonitor";
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.Size = new Size(980, 668);
+                dlg.MinimumSize = new Size(760, 520);
+                dlg.BackColor = Palette.Bg;
+                dlg.ForeColor = Palette.Text;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.ShowInTaskbar = false;
+                dlg.KeyPreview = true;
+                dlg.Font = BodyFont;
+                dlg.HandleCreated += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
+                dlg.Load += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
+                dlg.KeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Escape)
+                    {
+                        dlg.Close();
+                    }
+                };
+
+                // Header bar
+                Panel header = new Panel();
+                header.Dock = DockStyle.Top;
+                header.Height = 66;
+                header.BackColor = Palette.Bg;
+                dlg.Controls.Add(header);
+
+                Label hTitle = new Label();
+                hTitle.Text = "Guía visual de la Colmena";
+                hTitle.Font = TitleFont;
+                hTitle.ForeColor = Palette.Text;
+                hTitle.BackColor = Palette.Bg;
+                hTitle.Location = new Point(22, 12);
+                hTitle.AutoSize = true;
+                header.Controls.Add(hTitle);
+
+                Label hSub = new Label();
+                hSub.Text = "Qué significa cada valor, insignia de alerta y gesto en la ventana móvil de la colmena.";
+                hSub.Font = MetaFont;
+                hSub.ForeColor = Palette.Muted;
+                hSub.BackColor = Palette.Bg;
+                hSub.Location = new Point(22, 38);
+                hSub.AutoSize = true;
+                header.Controls.Add(hSub);
+
+                Panel headerDiv = new Panel();
+                headerDiv.Dock = DockStyle.Bottom;
+                headerDiv.Height = 1;
+                headerDiv.BackColor = Palette.Border;
+                header.Controls.Add(headerDiv);
+
+                // Footer bar
+                Panel footer = new Panel();
+                footer.Dock = DockStyle.Bottom;
+                footer.Height = 54;
+                footer.BackColor = Palette.Bg;
+                dlg.Controls.Add(footer);
+
+                Panel footerDiv = new Panel();
+                footerDiv.Dock = DockStyle.Top;
+                footerDiv.Height = 1;
+                footerDiv.BackColor = Palette.Border;
+                footer.Controls.Add(footerDiv);
+
+                Label fNote = new Label();
+                fNote.Text = "Los valores mostrados en la captura de ejemplo son ilustrativos.";
+                fNote.Font = MetaFont;
+                fNote.ForeColor = Palette.Muted;
+                fNote.BackColor = Palette.Bg;
+                fNote.Location = new Point(22, 19);
+                fNote.AutoSize = true;
+                footer.Controls.Add(fNote);
+
+                FlatButton closeBtn = new FlatButton();
+                closeBtn.Text = "Cerrar";
+                closeBtn.Variant = "secondary";
+                closeBtn.Font = BodyBoldFont;
+                closeBtn.Size = new Size(104, 32);
+                closeBtn.ApplyPalette(Palette);
+                closeBtn.Click += delegate { dlg.Close(); };
+                footer.Controls.Add(closeBtn);
+                footer.Resize += delegate
+                {
+                    closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 22, 12);
+                };
+                closeBtn.Location = new Point(dlg.ClientSize.Width - closeBtn.Width - 22, 12);
+
+                // Scrollable body
+                Panel body = new Panel();
+                body.Dock = DockStyle.Fill;
+                body.AutoScroll = true;
+                body.BackColor = Palette.Bg;
+                dlg.Controls.Add(body);
+                body.BringToFront();
+
+                // Left: GDI+ mockup of #hiveInfoModal
+                DoubleBufferedCanvas mockup = new DoubleBufferedCanvas();
+                mockup.Size = new Size(404, 524);
+                mockup.BackColor = Palette.Bg;
+                mockup.Paint += delegate(object sender, PaintEventArgs e)
+                {
+                    PaintHiveInfoMockup(e.Graphics, mockup.ClientSize, hiveBmp, fonts);
+                };
+                body.Controls.Add(mockup);
+
+                // Right: Numbered legend card
+                HiveGuideLegendItem[] items = new HiveGuideLegendItem[]
+                {
+                    new HiveGuideLegendItem(1, "Proyecto y estado", "Nombre del proyecto (lo único que se ve bajo la colmena), título de la tarea, modo (Reina o enjambre) y duración de la ronda actual."),
+                    new HiveGuideLegendItem(2, "Contexto actual (ctx)", "Tamaño del último paso (input + cache_read). Indica qué tan llena está la ventana del modelo."),
+                    new HiveGuideLegendItem(3, "Ronda actual (sin caché)", "Tokens reales (input + output) consumidos desde tu último mensaje, más pasos ejecutados."),
+                    new HiveGuideLegendItem(4, "Banner de recomendación", "Aparece cuando el contexto crece y te avisa si conviene usar /compact o abrir una nueva conversación."),
+                    new HiveGuideLegendItem(5, "Cuota IA", "Muestra OK o el porcentaje restante y hora local de reinicio cuando se detecta cuota baja."),
+                    new HiveGuideLegendItem(6, "Caché", "Porcentaje y volumen leído de caché (historial reutilizado, mucho más liviano para cuota)."),
+                    new HiveGuideLegendItem(7, "Sesión total", "Acumulado histórico de entrada nueva, salida y pasos de toda la conversación (incluyendo swarms previos)."),
+                    new HiveGuideLegendItem(8, "Agentes activos", "Lista en vivo con color, apodo/nombre, modelo, flor/estado y tarea de cada abeja.")
+                };
+
+                CardPanel legendCard = new CardPanel();
+                legendCard.CornerRadius = Palette.CardRadius;
+                legendCard.BorderThickness = 1;
+                legendCard.BackColor = Palette.Card;
+                legendCard.FillColor = Palette.Card;
+                legendCard.BorderColor = Palette.Border;
+                body.Controls.Add(legendCard);
+
+                Label legendTitle = new Label();
+                legendTitle.Text = "Qué muestra cada sección";
+                legendTitle.Font = BodyBoldFont;
+                legendTitle.ForeColor = Palette.Text;
+                legendTitle.BackColor = Palette.Card;
+                legendTitle.AutoSize = true;
+                legendCard.Controls.Add(legendTitle);
+
+                List<Panel> numBadges = new List<Panel>();
+                List<Label> itemTitles = new List<Label>();
+                List<Label> itemDescs = new List<Label>();
+
+                for (int i = 0; i < items.Length; i++)
+                {
+                    HiveGuideLegendItem it = items[i];
+                    Panel bdg = new DoubleBufferedCanvas();
+                    bdg.Size = new Size(20, 20);
+                    bdg.BackColor = Palette.Card;
+                    int numCopy = it.Number;
+                    bdg.Paint += delegate(object sender, PaintEventArgs e)
+                    {
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                        PaintCalloutNumberBadge(
+                            e.Graphics,
+                            10f,
+                            10f,
+                            9f,
+                            numCopy,
+                            Color.FromArgb(245, 158, 11),
+                            Palette.Card,
+                            Color.FromArgb(15, 12, 6),
+                            fonts["callout"]
+                        );
+                    };
+                    legendCard.Controls.Add(bdg);
+                    numBadges.Add(bdg);
+
+                    Label tLbl = new Label();
+                    tLbl.Text = it.Title;
+                    tLbl.Font = MetaBoldFont;
+                    tLbl.ForeColor = Palette.Text;
+                    tLbl.BackColor = Palette.Card;
+                    tLbl.AutoSize = false;
+                    legendCard.Controls.Add(tLbl);
+                    itemTitles.Add(tLbl);
+
+                    Label dLbl = new Label();
+                    dLbl.Text = it.Description;
+                    dLbl.Font = MetaFont;
+                    dLbl.ForeColor = Palette.Muted;
+                    dLbl.BackColor = Palette.Card;
+                    dLbl.AutoSize = false;
+                    legendCard.Controls.Add(dLbl);
+                    itemDescs.Add(dLbl);
+                }
+
+                // Bottom compact Alerts & Gestures box
+                CardPanel notesCard = new CardPanel();
+                notesCard.CornerRadius = Palette.ControlRadius;
+                notesCard.BorderThickness = 1;
+                notesCard.BackColor = Palette.Elevated;
+                notesCard.FillColor = Palette.Elevated;
+                notesCard.BorderColor = Palette.Border;
+                body.Controls.Add(notesCard);
+
+                Panel warnBadge = new DoubleBufferedCanvas();
+                warnBadge.Size = new Size(18, 18);
+                warnBadge.BackColor = Palette.Elevated;
+                warnBadge.Paint += delegate(object sender, PaintEventArgs e)
+                {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                    PaintAlertExclamationBadge(
+                        e.Graphics,
+                        new RectangleF(1f, 1f, 16f, 16f),
+                        Color.FromArgb(250, 204, 21),
+                        Palette.Elevated,
+                        Color.FromArgb(24, 16, 4),
+                        fonts["badgeBold"]
+                    );
+                };
+                notesCard.Controls.Add(warnBadge);
+
+                Label warnLbl = new Label();
+                warnLbl.Text = "Alerta amarilla: >= 300k ctx, conviene /compact pronto.";
+                warnLbl.Font = MetaFont;
+                warnLbl.ForeColor = Palette.Text;
+                warnLbl.BackColor = Palette.Elevated;
+                warnLbl.AutoSize = false;
+                notesCard.Controls.Add(warnLbl);
+
+                Panel critBadge = new DoubleBufferedCanvas();
+                critBadge.Size = new Size(18, 18);
+                critBadge.BackColor = Palette.Elevated;
+                critBadge.Paint += delegate(object sender, PaintEventArgs e)
+                {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                    PaintAlertExclamationBadge(
+                        e.Graphics,
+                        new RectangleF(1f, 1f, 16f, 16f),
+                        Color.FromArgb(239, 68, 68),
+                        Palette.Elevated,
+                        Color.FromArgb(255, 245, 245),
+                        fonts["badgeBold"]
+                    );
+                };
+                notesCard.Controls.Add(critBadge);
+
+                Label critLbl = new Label();
+                critLbl.Text = "Alerta roja: >= 550k ctx o muy larga, urgente /compact o nueva conversación.";
+                critLbl.Font = MetaFont;
+                critLbl.ForeColor = Palette.Text;
+                critLbl.BackColor = Palette.Elevated;
+                critLbl.AutoSize = false;
+                notesCard.Controls.Add(critLbl);
+
+                Panel notesDiv = new Panel();
+                notesDiv.Height = 1;
+                notesDiv.BackColor = Palette.Border;
+                notesCard.Controls.Add(notesDiv);
+
+                Label gesturesLbl = new Label();
+                gesturesLbl.Text = "Gestos: Toque en la colmena: abre esta ventana · Mantener apretada: minimiza a la pestaña.";
+                gesturesLbl.Font = MetaFont;
+                gesturesLbl.ForeColor = Palette.Muted;
+                gesturesLbl.BackColor = Palette.Elevated;
+                gesturesLbl.AutoSize = false;
+                notesCard.Controls.Add(gesturesLbl);
+
+                Panel bottomSpacer = new Panel();
+                bottomSpacer.BackColor = Palette.Bg;
+                body.Controls.Add(bottomSpacer);
+
+                Action layoutGuide = delegate
+                {
+                    int vw = body.ClientSize.Width;
+                    bool sideBySide = vw >= 820;
+                    int marginX = 20;
+                    int marginY = 14;
+                    int gap = 18;
+
+                    int rightX;
+                    int rightY;
+                    int rightW;
+
+                    if (sideBySide)
+                    {
+                        mockup.Location = new Point(marginX, marginY);
+                        rightX = marginX + mockup.Width + gap;
+                        rightY = marginY;
+                        rightW = Math.Max(300, vw - rightX - marginX);
+                    }
+                    else
+                    {
+                        int mockX = Math.Max(marginX, (vw - mockup.Width) / 2);
+                        mockup.Location = new Point(mockX, marginY);
+                        rightX = marginX;
+                        rightY = marginY + mockup.Height + 14;
+                        rightW = Math.Max(300, vw - marginX * 2);
+                    }
+
+                    // Legend card layout
+                    legendTitle.Location = new Point(16, 12);
+                    int ly = 36;
+                    int textX = 44;
+                    int textW = Math.Max(140, rightW - textX - 16);
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        numBadges[i].Location = new Point(16, ly + 1);
+                        itemTitles[i].SetBounds(textX, ly, textW, 16);
+                        int dH = MeasureWrappedHeight(items[i].Description, MetaFont, textW);
+                        itemDescs[i].SetBounds(textX, ly + 16, textW, dH);
+                        ly += 16 + dH + 8;
+                    }
+                    int legendH = ly + 6;
+                    legendCard.SetBounds(rightX, rightY, rightW, legendH);
+
+                    // Alerts & Gestures box
+                    int ny = rightY + legendH + 12;
+                    int nTextX = 40;
+                    int nTextW = Math.Max(140, rightW - nTextX - 14);
+                    int wH = MeasureWrappedHeight(warnLbl.Text, MetaFont, nTextW);
+                    int cH = MeasureWrappedHeight(critLbl.Text, MetaFont, nTextW);
+                    int gH = MeasureWrappedHeight(gesturesLbl.Text, MetaFont, Math.Max(160, rightW - 28));
+
+                    int cy = 12;
+                    warnBadge.Location = new Point(14, cy);
+                    warnLbl.SetBounds(nTextX, cy + 1, nTextW, Math.Max(18, wH));
+                    cy += Math.Max(20, wH + 2) + 6;
+
+                    critBadge.Location = new Point(14, cy);
+                    critLbl.SetBounds(nTextX, cy + 1, nTextW, Math.Max(18, cH));
+                    cy += Math.Max(20, cH + 2) + 9;
+
+                    notesDiv.SetBounds(14, cy, Math.Max(80, rightW - 28), 1);
+                    cy += 9;
+
+                    gesturesLbl.SetBounds(14, cy, Math.Max(160, rightW - 28), gH);
+                    int notesH = cy + gH + 12;
+                    notesCard.SetBounds(rightX, ny, rightW, notesH);
+
+                    int totalBottom = Math.Max(mockup.Bottom, notesCard.Bottom) + 16;
+                    bottomSpacer.SetBounds(0, totalBottom, 1, 8);
+                };
+
+                body.Resize += delegate { layoutGuide(); };
+                dlg.Load += delegate
+                {
+                    layoutGuide();
+                    closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 22, 12);
+                };
+                layoutGuide();
+                try
+                {
+                    dlg.ShowDialog(this);
+                }
+                finally
+                {
+                    if (hiveBmp != null)
+                    {
+                        try { hiveBmp.Dispose(); } catch { }
+                    }
+                    foreach (KeyValuePair<string, Font> kv in fonts)
+                    {
+                        if (kv.Value != null)
+                        {
+                            try { kv.Value.Dispose(); } catch { }
+                        }
+                    }
+                    fonts.Clear();
+                }
+            }
+        }
+
+        private void ShowFlowersCatalogDialog()
+        {
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Catálogo de las 10 flores — PCMonitor";
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.Size = new Size(860, 620);
+                dlg.MinimumSize = new Size(640, 460);
+                dlg.BackColor = Palette.Bg;
+                dlg.ForeColor = Palette.Text;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.ShowInTaskbar = false;
+                dlg.KeyPreview = true;
+                dlg.Font = BodyFont;
+                dlg.HandleCreated += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
+                dlg.Load += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
+                dlg.KeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.KeyCode == Keys.Escape)
+                    {
+                        dlg.Close();
+                    }
+                };
+
+                // Header
+                Panel header = new Panel();
+                header.Dock = DockStyle.Top;
+                header.Height = 66;
+                header.BackColor = Palette.Bg;
+                dlg.Controls.Add(header);
+
+                Label hTitle = new Label();
+                hTitle.Text = "Muestrario de Flores (10 tipos)";
+                hTitle.Font = TitleFont;
+                hTitle.ForeColor = Palette.Text;
+                hTitle.BackColor = Palette.Bg;
+                hTitle.Location = new Point(22, 12);
+                hTitle.AutoSize = true;
+                header.Controls.Add(hTitle);
+
+                Label hSub = new Label();
+                hSub.Text = "Cada tipo de tarea que realiza un agente hace florecer una especie distinta en el jardín.";
+                hSub.Font = MetaFont;
+                hSub.ForeColor = Palette.Muted;
+                hSub.BackColor = Palette.Bg;
+                hSub.Location = new Point(22, 38);
+                hSub.AutoSize = true;
+                header.Controls.Add(hSub);
+
+                Panel headerDiv = new Panel();
+                headerDiv.Dock = DockStyle.Bottom;
+                headerDiv.Height = 1;
+                headerDiv.BackColor = Palette.Border;
+                header.Controls.Add(headerDiv);
+
+                // Footer
+                Panel footer = new Panel();
+                footer.Dock = DockStyle.Bottom;
+                footer.Height = 54;
+                footer.BackColor = Palette.Bg;
+                dlg.Controls.Add(footer);
+
+                Panel footerDiv = new Panel();
+                footerDiv.Dock = DockStyle.Top;
+                footerDiv.Height = 1;
+                footerDiv.BackColor = Palette.Border;
+                footer.Controls.Add(footerDiv);
+
+                Label fNote = new Label();
+                fNote.Text = "Incluye la flor cósmica especial para tareas secretas o sin categoría propia.";
+                fNote.Font = MetaFont;
+                fNote.ForeColor = Palette.Muted;
+                fNote.BackColor = Palette.Bg;
+                fNote.Location = new Point(22, 19);
+                fNote.AutoSize = true;
+                footer.Controls.Add(fNote);
+
+                FlatButton closeBtn = new FlatButton();
+                closeBtn.Text = "Cerrar";
+                closeBtn.Variant = "secondary";
+                closeBtn.Font = BodyBoldFont;
+                closeBtn.Size = new Size(104, 32);
+                closeBtn.ApplyPalette(Palette);
+                closeBtn.Click += delegate { dlg.Close(); };
+                footer.Controls.Add(closeBtn);
+                footer.Resize += delegate
+                {
+                    closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 22, 12);
+                };
+
+                // Scrollable 2x5 flower grid
+                Panel scroll = new Panel();
+                scroll.Dock = DockStyle.Fill;
+                scroll.AutoScroll = true;
+                scroll.BackColor = Palette.Bg;
+                dlg.Controls.Add(scroll);
+                scroll.BringToFront();
+
+                List<CardPanel> cards = new List<CardPanel>();
+                List<Panel> bars = new List<Panel>();
+                List<CardPanel> spriteHosts = new List<CardPanel>();
+                List<Panel> spriteCanvases = new List<Panel>();
+                List<Label> titleLbls = new List<Label>();
+                List<Label> botLbls = new List<Label>();
+                List<Label> descLbls = new List<Label>();
+
+                for (int i = 0; i < AgentFlowerSpecs.Count; i++)
+                {
+                    AgentFlowerSpec spec = AgentFlowerSpecs[i];
+
+                    CardPanel card = new CardPanel();
+                    card.CornerRadius = Palette.ControlRadius;
+                    card.BorderThickness = 1;
+                    card.BackColor = Palette.Elevated;
+                    card.FillColor = Palette.Elevated;
+                    card.BorderColor = Palette.Border;
+                    scroll.Controls.Add(card);
+                    cards.Add(card);
+
+                    Panel accentBar = new Panel();
+                    accentBar.BackColor = spec.AccentColor;
+                    card.Controls.Add(accentBar);
+                    bars.Add(accentBar);
+
+                    CardPanel spriteHost = new CardPanel();
+                    spriteHost.CornerRadius = Math.Max(6, Palette.ControlRadius);
+                    spriteHost.BorderThickness = 1;
+                    spriteHost.BackColor = Palette.Input;
+                    spriteHost.FillColor = Palette.Input;
+                    spriteHost.BorderColor = Color.FromArgb(72, spec.AccentColor);
+                    card.Controls.Add(spriteHost);
+                    spriteHosts.Add(spriteHost);
+
+                    Panel spriteCanvas = new DoubleBufferedCanvas();
+                    spriteCanvas.BackColor = Palette.Input;
+                    spriteCanvas.Size = new Size(44, 48);
+                    Bitmap bmpRef = spec.Sprite;
+                    spriteCanvas.Paint += delegate(object sender, PaintEventArgs e)
+                    {
+                        if (bmpRef == null) return;
+                        Graphics g = e.Graphics;
+                        InterpolationMode prevInterp = g.InterpolationMode;
+                        PixelOffsetMode prevOffset = g.PixelOffsetMode;
+                        SmoothingMode prevSmooth = g.SmoothingMode;
+                        try
+                        {
+                            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                            g.PixelOffsetMode = PixelOffsetMode.Half;
+                            g.SmoothingMode = SmoothingMode.None;
+                            g.DrawImage(bmpRef, new Rectangle(0, 0, 44, 48));
+                        }
+                        finally
+                        {
+                            g.InterpolationMode = prevInterp;
+                            g.PixelOffsetMode = prevOffset;
+                            g.SmoothingMode = prevSmooth;
+                        }
+                    };
+                    spriteHost.Controls.Add(spriteCanvas);
+                    spriteCanvases.Add(spriteCanvas);
+
+                    Label titleLbl = new Label();
+                    titleLbl.Text = spec.Title;
+                    titleLbl.Font = BodyBoldFont;
+                    titleLbl.ForeColor = Palette.Text;
+                    titleLbl.BackColor = Palette.Elevated;
+                    titleLbl.AutoSize = false;
+                    card.Controls.Add(titleLbl);
+                    titleLbls.Add(titleLbl);
+
+                    Label botLbl = new Label();
+                    botLbl.Text = spec.Botanical;
+                    botLbl.Font = MetaBoldFont;
+                    botLbl.ForeColor = spec.AccentColor;
+                    botLbl.BackColor = Palette.Elevated;
+                    botLbl.AutoSize = false;
+                    card.Controls.Add(botLbl);
+                    botLbls.Add(botLbl);
+
+                    Label descLbl = new Label();
+                    descLbl.Text = spec.Description;
+                    descLbl.Font = MetaFont;
+                    descLbl.ForeColor = Palette.Muted;
+                    descLbl.BackColor = Palette.Elevated;
+                    descLbl.AutoSize = false;
+                    card.Controls.Add(descLbl);
+                    descLbls.Add(descLbl);
+                }
+
+                Panel bottomSpacer = new Panel();
+                bottomSpacer.BackColor = Palette.Bg;
+                scroll.Controls.Add(bottomSpacer);
+
+                Action layoutGrid = delegate
+                {
+                    int padX = 22;
+                    int padY = 16;
+                    int availW = scroll.ClientSize.Width - padX * 2;
+                    int fGapX = 12;
+                    int fGapY = 10;
+                    int cols = availW >= 540 ? 2 : 1;
+                    int tileW = Math.Max(240, (availW - (cols - 1) * fGapX) / cols);
+                    int tileH = 82;
+
+                    for (int i = 0; i < cards.Count; i++)
+                    {
+                        int col = i % cols;
+                        int row = i / cols;
+                        int tx = padX + col * (tileW + fGapX);
+                        int ty = padY + row * (tileH + fGapY);
+                        cards[i].SetBounds(tx, ty, tileW, tileH);
+                        bars[i].SetBounds(1, 1, 3, tileH - 2);
+
+                        int hostW = 56;
+                        int hostH = 58;
+                        spriteHosts[i].SetBounds(12, (tileH - hostH) / 2, hostW, hostH);
+                        spriteCanvases[i].SetBounds((hostW - 44) / 2, (hostH - 48) / 2, 44, 48);
+
+                        int textX = 78;
+                        int textW = Math.Max(90, tileW - textX - 12);
+                        titleLbls[i].SetBounds(textX, 11, textW, 19);
+                        botLbls[i].SetBounds(textX, 30, textW, 16);
+                        descLbls[i].SetBounds(textX, 47, textW, 28);
+                    }
+
+                    int rows = (cards.Count + cols - 1) / cols;
+                    int bottomY = padY + rows * tileH + Math.Max(0, rows - 1) * fGapY + 12;
+                    bottomSpacer.SetBounds(0, bottomY, 1, 10);
+                };
+
+                scroll.Resize += delegate { layoutGrid(); };
+                dlg.Load += delegate
+                {
+                    layoutGrid();
+                    closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 22, 12);
+                };
+
+                layoutGrid();
+                dlg.ShowDialog(this);
             }
         }
 
@@ -1253,7 +2220,7 @@ namespace PCMonitor
 
         private void LayoutAgentsView()
         {
-            if (AgentsRootTab == null || AgentsColumn == null || AgentsConfigCard == null || AgentsLiveCard == null || AgentsFlowersCard == null) return;
+            if (AgentsRootTab == null || AgentsColumn == null || AgentsConfigCard == null || AgentsLiveCard == null || AgentsGuideCard == null) return;
 
             int pad = 28;
             int availW = AgentsRootTab.ClientSize.Width;
@@ -1346,45 +2313,22 @@ namespace PCMonitor
             int liveH = btnY + 34 + 18;
             AgentsLiveCard.SetBounds(pad, liveY, contentW, liveH);
 
-            // Card 3: Muestrario de Flores (2 cols x 5 rows)
-            int flY = liveY + liveH + 16;
-            AgentsFlowersHeadingLbl.Location = new Point(20, 14);
-            int flSubH = MeasureWrappedHeight(AgentsFlowersSubLbl.Text, MetaFont, innerW);
-            AgentsFlowersSubLbl.SetBounds(20, 40, innerW, flSubH);
+            // Card 3: Guía visual y referencia (compacta)
+            int guideY = liveY + liveH + 16;
+            AgentsGuideHeadingLbl.Location = new Point(20, 14);
+            int guideSubH = MeasureWrappedHeight(AgentsGuideSubLbl.Text, MetaFont, innerW);
+            AgentsGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
 
-            int gridTop = 40 + flSubH + 14;
-            int fGapX = 12;
-            int fGapY = 10;
-            int tileW = Math.Max(220, (innerW - fGapX) / 2);
-            int tileH = 78;
+            int gBtnY = 40 + guideSubH + 14;
+            int gGap = 12;
+            int gBtnW = Math.Max(140, (innerW - gGap) / 2);
+            AgentsGuideHiveBtn.SetBounds(20, gBtnY, gBtnW, 38);
+            AgentsGuideFlowersBtn.SetBounds(20 + gBtnW + gGap, gBtnY, innerW - gBtnW - gGap, 38);
 
-            for (int i = 0; i < AgentFlowerCards.Count; i++)
-            {
-                AgentFlowerCardRefs r = AgentFlowerCards[i];
-                int col = i % 2;
-                int row = i / 2;
-                int tx = 20 + col * (tileW + fGapX);
-                int ty = gridTop + row * (tileH + fGapY);
-                r.Card.SetBounds(tx, ty, tileW, tileH);
-                r.AccentBar.SetBounds(1, 1, 3, tileH - 2);
+            int guideH = gBtnY + 38 + 18;
+            AgentsGuideCard.SetBounds(pad, guideY, contentW, guideH);
 
-                int hostW = 56;
-                int hostH = 58;
-                r.SpriteHost.SetBounds(12, (tileH - hostH) / 2, hostW, hostH);
-                r.SpriteCanvas.SetBounds((hostW - 44) / 2, (hostH - 48) / 2, 44, 48);
-
-                int textX = 78;
-                int textW = Math.Max(80, tileW - textX - 10);
-                r.TitleLbl.SetBounds(textX, 10, textW, 18);
-                r.BotanicalLbl.SetBounds(textX, 28, textW, 16);
-                r.DescLbl.SetBounds(textX, 45, textW, 28);
-            }
-
-            int rows = (AgentFlowerCards.Count + 1) / 2;
-            int flH = gridTop + rows * tileH + Math.Max(0, rows - 1) * fGapY + 20;
-            AgentsFlowersCard.SetBounds(pad, flY, contentW, flH);
-
-            int bottomY = flY + flH + 16;
+            int bottomY = guideY + guideH + 16;
             AgentsBottomSpacer.SetBounds(pad, bottomY, 10, 14);
 
             int totalH = bottomY + 22;
@@ -1519,50 +2463,36 @@ namespace PCMonitor
                 AgentsDemoBadgeLbl.BackColor = Palette.AccentDim;
             }
 
-            // Card 3
-            if (AgentsFlowersCard != null)
+            // Card 3: Guía visual y referencia
+            if (AgentsGuideCard != null)
             {
-                AgentsFlowersCard.BackColor = Palette.Card;
-                AgentsFlowersCard.FillColor = Palette.Card;
-                AgentsFlowersCard.BorderColor = Palette.Border;
-                AgentsFlowersCard.CornerRadius = Palette.CardRadius;
-                AgentsFlowersCard.Invalidate();
+                AgentsGuideCard.BackColor = Palette.Card;
+                AgentsGuideCard.FillColor = Palette.Card;
+                AgentsGuideCard.BorderColor = Palette.Border;
+                AgentsGuideCard.CornerRadius = Palette.CardRadius;
+                AgentsGuideCard.Invalidate();
             }
-            if (AgentsFlowersHeadingLbl != null)
+            if (AgentsGuideHeadingLbl != null)
             {
-                AgentsFlowersHeadingLbl.ForeColor = Palette.Text;
-                AgentsFlowersHeadingLbl.BackColor = Palette.Card;
+                AgentsGuideHeadingLbl.ForeColor = Palette.Text;
+                AgentsGuideHeadingLbl.BackColor = Palette.Card;
             }
-            if (AgentsFlowersSubLbl != null)
+            if (AgentsGuideSubLbl != null)
             {
-                AgentsFlowersSubLbl.ForeColor = Palette.Muted;
-                AgentsFlowersSubLbl.BackColor = Palette.Card;
+                AgentsGuideSubLbl.ForeColor = Palette.Muted;
+                AgentsGuideSubLbl.BackColor = Palette.Card;
             }
-
-            for (int i = 0; i < AgentFlowerCards.Count; i++)
+            if (AgentsGuideHiveBtn != null)
             {
-                AgentFlowerCardRefs r = AgentFlowerCards[i];
-                r.Card.BackColor = Palette.Elevated;
-                r.Card.FillColor = Palette.Elevated;
-                r.Card.BorderColor = Palette.Border;
-                r.Card.CornerRadius = Palette.ControlRadius;
-                r.Card.Invalidate();
-
-                r.SpriteHost.BackColor = Palette.Input;
-                r.SpriteHost.FillColor = Palette.Input;
-                r.SpriteHost.BorderColor = Color.FromArgb(72, r.Spec.AccentColor);
-                r.SpriteHost.CornerRadius = Math.Max(6, Palette.ControlRadius);
-                r.SpriteHost.Invalidate();
-
-                r.SpriteCanvas.BackColor = Palette.Input;
-                r.SpriteCanvas.Invalidate();
-
-                r.TitleLbl.ForeColor = Palette.Text;
-                r.TitleLbl.BackColor = Palette.Elevated;
-                r.BotanicalLbl.ForeColor = r.Spec.AccentColor;
-                r.BotanicalLbl.BackColor = Palette.Elevated;
-                r.DescLbl.ForeColor = Palette.Muted;
-                r.DescLbl.BackColor = Palette.Elevated;
+                AgentsGuideHiveBtn.Variant = "primary";
+                AgentsGuideHiveBtn.ApplyPalette(Palette);
+                AgentsGuideHiveBtn.Invalidate();
+            }
+            if (AgentsGuideFlowersBtn != null)
+            {
+                AgentsGuideFlowersBtn.Variant = "secondary";
+                AgentsGuideFlowersBtn.ApplyPalette(Palette);
+                AgentsGuideFlowersBtn.Invalidate();
             }
 
             RefreshAgentsLiveStatus();
