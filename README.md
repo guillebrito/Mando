@@ -23,14 +23,19 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, resultados en vi
 
 ![Clima y fútbol en tiempo real](docs/screenshots/phone-weather-futbol.png)
 
-### Control Remoto IR, Voz, Bluetooth y Widget
+### Control Remoto IR, Voz, Audio y Widget
 - **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con múltiples temporizadores programables de encendido y apagado.
 - **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
+- **Audio y micrófono del celular:** mezclador por aplicación, cambio de salida y opción para usar tu celular como micrófono de la PC.
 - **Comandos de voz** para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
 - **Widget de inicio Android** con estado rápido del sistema y accesos directos de un toque.
 - **Brillo automático adaptativo** en el celular y sincronizado con tus pantallas de la PC, con ajuste individual por monitor y velocidad de transición configurable.
 - **Salud y alertas de batería del celular** accesibles desde cualquier pantalla, con temperatura, estado de carga y avisos térmicos configurables.
-- **Monitor de agentes de IA en vivo** con actividad en tiempo real, consumo de tokens y alertas de cuota.
+
+### Agentes de IA en vivo
+Seguí en tiempo real la actividad de tus agentes de Antigravity en una vista superpuesta no invasiva sobre cualquier pantalla, con resumen de contexto, consumo de tokens y alertas de cuota o saturación.
+
+![Monitor de agentes de IA en vivo](docs/screenshots/phone-agents.png)
 
 ### Panel de control para Windows
 Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz o el modo Demo desde un solo lugar.
@@ -81,7 +86,8 @@ Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar 
    - **Estado:** elegí tu **tema visual** (se sincroniza al instante con el celular) y el inicio automático con Windows.
    - **Botonera:** arrastrá botones para ordenarlos, sumá tus apps o accesos favoritos y elegí el tamaño de los íconos.
    - **Clima y Fútbol:** configurá tu ciudad y tus equipos favoritos para recibir alertas.
-   - **Alertas y Voz:** ajustá los límites de temperatura/disco y activá o desactivá los disparadores de voz.
+   - **Alertas y Voz:** ajustá los avisos de hardware y batería del celular, y activá o desactivá los disparadores de voz.
+   - **Brillo PC y Agentes IA:** regulá la atenuación automática por monitor y personalizá la vista en vivo de agentes.
 4. **Sumá el widget (opcional):** mantené apretada la pantalla de inicio del celular → **Widgets** → **PCMonitor**.
 
 ---
