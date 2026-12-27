@@ -212,9 +212,12 @@
         <span class="tag">Temporizador del Aire</span>
         <button class="m-btn cancel" style="flex:0;" onclick="closeAcTimerModal()" aria-label="Cerrar">&times;</button>
       </div>
-      <div class="ac-timer-banner" id="acTimerActiveBanner" style="display:none;">
-        <span id="acTimerActiveText">--</span>
-        <button class="ac-timer-cancel-btn" onclick="cancelAcTimerUi()">Cancelar</button>
+      <div class="ac-timers-wrap" id="acTimersWrap" style="display:none;">
+        <div class="ac-timer-banner" id="acTimerActiveBanner">
+          <span id="acTimerActiveText">--</span>
+          <button type="button" class="ac-timer-cancel-btn" id="acTimerCancelAllBtn" onclick="cancelAllAcTimersUi()" style="display:none;">Cancelar todos</button>
+        </div>
+        <div class="ac-timers-list" id="acTimersList"></div>
       </div>
       <div class="ac-timer-action-row">
         <button class="ac-timer-act-btn is-off active" data-timer-act="off" onclick="setAcTimerAction('off', this)">Apagar aire</button>
@@ -470,34 +473,49 @@
   </div>
 
   <div class="stadium-overlay" id="stadiumOverlay" onclick="toggleStadiumControls()">
+    <div class="stadium-pitch-bg" aria-hidden="true">
+      <div class="stadium-pitch-glow stadium-pitch-glow-home"></div>
+      <div class="stadium-pitch-glow stadium-pitch-glow-away"></div>
+      <div class="stadium-pitch-line"></div>
+      <div class="stadium-pitch-circle"></div>
+      <div class="stadium-pitch-spot"></div>
+      <div class="stadium-pitch-box left"></div>
+      <div class="stadium-pitch-box right"></div>
+    </div>
     <div class="stadium-controls" onclick="event.stopPropagation()">
-      <span id="stadiumTourneyTag">EN VIVO</span>
-      <div style="display:flex; gap:8px;">
-        <button class="md-watch-btn" id="stadiumEventsBtn" onclick="toggleStadiumEventsDrawer()">Eventos</button>
-        <button class="md-watch-btn" id="stadiumWatchBtn" onclick="toggleStadiumWatch()">Alertas</button>
-        <button class="m-btn cancel" style="flex:0;" onclick="closeStadiumMode()">Salir</button>
+      <span class="stadium-league-badge" id="stadiumTourneyTag">EN VIVO</span>
+      <div class="stadium-ctrl-actions">
+        <button type="button" class="md-watch-btn" id="stadiumEventsBtn" onclick="toggleStadiumEventsDrawer()">Eventos</button>
+        <button type="button" class="md-watch-btn" id="stadiumWatchBtn" onclick="toggleStadiumWatch()">Alertas</button>
+        <button type="button" class="m-btn cancel stadium-exit-btn" style="flex:0;" onclick="closeStadiumMode()">Salir</button>
       </div>
     </div>
     <div class="stadium-center">
       <div class="stadium-clock-pill" id="stadiumClockPill">--</div>
       <div class="stadium-board">
-        <div class="stadium-team">
-          <img id="stadiumHomeLogo" alt="" style="display:none;" />
+        <div class="stadium-team home">
+          <div class="stadium-crest-halo home" id="stadiumHomeHalo">
+            <img id="stadiumHomeLogo" alt="" style="display:none;" />
+          </div>
           <div class="stadium-team-name" id="stadiumHomeName">Local</div>
         </div>
-        <div class="stadium-score" id="stadiumScore">0 - 0</div>
-        <div class="stadium-team">
-          <img id="stadiumAwayLogo" alt="" style="display:none;" />
+        <div class="stadium-score-box">
+          <div class="stadium-score" id="stadiumScore">0 - 0</div>
+        </div>
+        <div class="stadium-team away">
+          <div class="stadium-crest-halo away" id="stadiumAwayHalo">
+            <img id="stadiumAwayLogo" alt="" style="display:none;" />
+          </div>
           <div class="stadium-team-name" id="stadiumAwayName">Visitante</div>
         </div>
       </div>
       <div class="stadium-events" id="stadiumEvents"></div>
     </div>
-    <div style="height:18px;"></div>
+    <div class="stadium-hint" aria-hidden="true">Tocá la pantalla para ver controles</div>
     <div class="stadium-events-drawer" id="stadiumEventsDrawer" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()" ontouchmove="event.stopPropagation()">
       <div class="sed-head">
         <span id="sedTitle">Todos los Eventos</span>
-        <button class="m-btn cancel" style="flex:0;" onclick="toggleStadiumEventsDrawer(false)">Cerrar</button>
+        <button type="button" class="m-btn cancel sed-close-btn" style="flex:0;" onclick="toggleStadiumEventsDrawer(false)">Cerrar</button>
       </div>
       <div class="sed-list" id="sedList"></div>
     </div>

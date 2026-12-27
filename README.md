@@ -24,14 +24,15 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, resultados en vi
 ![Clima y fútbol en tiempo real](docs/screenshots/phone-weather-futbol.png)
 
 ### Control Remoto IR, Voz, Bluetooth y Widget
-- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC.
+- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con múltiples temporizadores programables de encendido y apagado.
 - **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
 - **Comandos de voz** para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
 - **Widget de inicio Android** con estado rápido del sistema y accesos directos de un toque.
-- **Brillo automático adaptativo** con ajuste de intensidad y modo noche.
+- **Brillo automático adaptativo** en el celular y sincronizado con tus pantallas de la PC, con ajuste individual por monitor.
+- **Monitor de agentes de IA en vivo** con actividad en tiempo real, consumo de tokens y alertas de cuota.
 
 ### Panel de control para Windows
-Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá alertas, voz o el modo Demo desde un solo lugar.
+Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, alertas, voz o el modo Demo desde un solo lugar.
 
 ![Panel de control en Windows](docs/screenshots/pc-dashboard.png)
 

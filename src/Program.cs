@@ -2488,6 +2488,7 @@ namespace PCMonitor
                    path == "/api/demo/event" || path == "/api/sessions/clear" ||
                    path == "/api/sessions/delete" ||
                    path == "/api/temps/sample" || path == "/api/temps/clear" ||
+                   path == "/api/display/lux" ||
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
@@ -2778,6 +2779,11 @@ namespace PCMonitor
                         {
                             string demo = GetQueryParam(query, "demo");
                             string json = AntigravityMonitor.GetAgentsJson(demo);
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
+                        else if (path == "/api/display/status" && method == "GET")
+                        {
+                            string json = DisplayBrightnessManager.GetStatusJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
                         else if (IsExclusiveWriteRoute(path) ||
@@ -3180,6 +3186,26 @@ namespace PCMonitor
                             {
                                 string resp = TempHistoryManager.ClearHistoryJson();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/display/lux")
+                            {
+                                string luxStr = GetQueryParam(query, "lux");
+                                double luxVal = 0.0;
+                                bool parsed = false;
+                                if (!string.IsNullOrEmpty(luxStr))
+                                {
+                                    parsed = double.TryParse(luxStr, NumberStyles.Float, CultureInfo.InvariantCulture, out luxVal);
+                                }
+                                if (!parsed || double.IsNaN(luxVal) || double.IsInfinity(luxVal) || luxVal < 0.0)
+                                {
+                                    SendResponse(stream, "400 Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"lux invalido\"}"), false, keepAlive, 0, allowedOrigin);
+                                }
+                                else
+                                {
+                                    DisplayBrightnessManager.ReceivePhoneLux(luxVal);
+                                    string resp = DisplayBrightnessManager.GetStatusJson();
+                                    SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                                }
                             }
                         }
                         else if (path == "/" || path == "/index.html")

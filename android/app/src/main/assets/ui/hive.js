@@ -45,6 +45,7 @@
   var HIVE_EXIT_SPEED_X = 125;
   var HIVE_EXIT_SPEED_Y = -18;
   var HIVE_NEST_REMOVE_MS = 440;
+  var HIVE_MAX_INACTIVE_NESTS = 2;
   var HIVE_WING_MS = 110;
   var HIVE_TAP_MAX_MS = 380;
   var HIVE_TAP_MAX_DIST = 36;
@@ -74,6 +75,9 @@
   var hiveDemoLock = false;
   var hiveCount = 0;
   var hiveProject = '';
+  var hiveTokensLabel = '';
+  var hiveLastQuotaAlertKey = '';
+  var hiveInactiveSeq = 0;
 
   var hiveHandlersBound = false;
   var hiveLastTapTs = 0;
@@ -569,9 +573,12 @@
   function scheduleNestRemoval(zoneKey, nest) {
     if (!nest || nest.leaving) return;
     nest.leaving = true;
+    nest.inactive = false;
+    nest.inactiveSince = 0;
     if (nest.el) {
       nest.el.classList.add('is-leaving');
       nest.el.classList.remove('is-visible');
+      nest.el.classList.remove('is-inactive');
     }
     if (nest.removeTimer !== null) {
       clearTimeout(nest.removeTimer);
@@ -603,6 +610,14 @@
         if (existing.el) {
           existing.el.classList.remove('is-leaving');
           existing.el.classList.add('is-visible');
+        }
+      }
+      if (existing.inactive) {
+        existing.inactive = false;
+        existing.inactiveSince = 0;
+        existing.inactiveSeq = 0;
+        if (existing.el) {
+          existing.el.classList.remove('is-inactive');
         }
       }
       return existing;
@@ -638,7 +653,10 @@
       ny: pos.ny,
       approachX: pos.approachX,
       removeTimer: null,
-      leaving: false
+      leaving: false,
+      inactive: false,
+      inactiveSince: 0,
+      inactiveSeq: 0
     };
     activeNestsMap[zoneKey] = nest;
 
@@ -652,7 +670,7 @@
     return nest;
   }
 
-  function syncActiveNests(busyZones) {
+  function syncActiveNests(busyZones, keepInactive) {
     var zoneKey;
     if (busyZones) {
       var busyKeys = Object.keys(busyZones);
@@ -665,11 +683,42 @@
     }
 
     var activeKeys = Object.keys(activeNestsMap);
+    var inactiveList = [];
     for (var k = 0; k < activeKeys.length; k++) {
       zoneKey = activeKeys[k];
+      var nest = activeNestsMap[zoneKey];
+      if (!nest) continue;
       if (!busyZones || !busyZones[zoneKey]) {
-        scheduleNestRemoval(zoneKey, activeNestsMap[zoneKey]);
+        if (!keepInactive) {
+          scheduleNestRemoval(zoneKey, nest);
+        } else if (!nest.leaving) {
+          if (!nest.inactive) {
+            nest.inactive = true;
+            nest.inactiveSince = Date.now();
+            hiveInactiveSeq += 1;
+            nest.inactiveSeq = hiveInactiveSeq;
+            if (nest.el) {
+              nest.el.classList.add('is-inactive');
+            }
+          }
+          inactiveList.push({ key: zoneKey, nest: nest });
+        }
       }
+    }
+
+    // LRU eviction: keep at most HIVE_MAX_INACTIVE_NESTS inactive hives visible
+    while (keepInactive && inactiveList.length > HIVE_MAX_INACTIVE_NESTS) {
+      var oldestIdx = 0;
+      for (var j = 1; j < inactiveList.length; j++) {
+        var curN = inactiveList[j].nest;
+        var oldN = inactiveList[oldestIdx].nest;
+        if (curN.inactiveSince < oldN.inactiveSince ||
+            (curN.inactiveSince === oldN.inactiveSince && curN.inactiveSeq < oldN.inactiveSeq)) {
+          oldestIdx = j;
+        }
+      }
+      var victim = inactiveList.splice(oldestIdx, 1)[0];
+      scheduleNestRemoval(victim.key, victim.nest);
     }
   }
 
@@ -896,10 +945,42 @@
     if (!edgeLabelEl) return;
     var p = (hiveProject || '').trim();
     var hasCustomProject = p.length > 0 && p.toLowerCase() !== 'antigravity';
+    var tok = (hiveTokensLabel || '').trim();
+    var hasTokens = tok.length > 0 && tok !== '0';
+    var parts = [];
     if (hasCustomProject) {
-      edgeLabelEl.textContent = hiveCount === 1 ? (p + ' · Reina') : (p + ' · ' + hiveCount + ' IA');
+      parts.push(p);
+    }
+    if (hasTokens) {
+      parts.push(tok);
+    }
+    if (hasCustomProject || hasTokens) {
+      parts.push(hiveCount === 1 ? 'Reina' : (hiveCount + ' IA'));
+      edgeLabelEl.textContent = parts.join(' · ');
     } else {
       edgeLabelEl.textContent = hiveCount === 1 ? 'REINA' : (hiveCount + ' IA');
+    }
+  }
+
+  function checkAntigravityQuotaAlert(quota) {
+    if (!quota || quota.low !== true) return;
+    var model = (typeof quota.model === 'string') ? quota.model.trim() : '';
+    var resetsAt = (typeof quota.resetsAt === 'string') ? quota.resetsAt.trim() : '';
+    var resetsLocal = (typeof quota.resetsLocal === 'string') ? quota.resetsLocal.trim() : '';
+    if (!model && !resetsAt) return;
+    var alertKey = model + '|' + resetsAt;
+    if (hiveLastQuotaAlertKey === alertKey) return;
+    hiveLastQuotaAlertKey = alertKey;
+
+    var pct = (typeof quota.pct === 'number' && !isNaN(quota.pct)) ? Math.round(quota.pct) : 0;
+    var msg = 'Cuota IA baja: ' + pct + '%';
+    if (resetsLocal) {
+      msg += ' (reset ' + resetsLocal + ')';
+    }
+    if (typeof showHwAlert === 'function') {
+      showHwAlert(msg);
+    } else if (typeof showToast === 'function') {
+      showToast(msg, 'warn');
     }
   }
 
@@ -934,7 +1015,7 @@
         busyZones[bzPre] = true;
       }
     }
-    syncActiveNests(busyZones);
+    syncActiveNests(busyZones, true);
 
     for (i = 0; i < agents.length; i++) {
       a = agents[i];
@@ -1256,6 +1337,7 @@
     hiveMode = 'idle';
     hiveCount = 0;
     hiveProject = '';
+    hiveTokensLabel = '';
 
     syncHiveVisibility();
     clearAllBees();
@@ -1287,7 +1369,8 @@
     hiveMode = 'idle';
     hiveCount = 0;
     hiveProject = '';
-    syncActiveNests({});
+    hiveTokensLabel = '';
+    syncActiveNests({}, false);
     syncHiveVisibility();
     syncHiveLoopState();
   }
@@ -1324,6 +1407,10 @@
       hasActiveAgents = false;
     }
 
+    if (data && data.quota && (!(!hiveDemoLock && isPcOffline()))) {
+      checkAntigravityQuotaAlert(data.quota);
+    }
+
     if (hasActiveAgents) {
       clearIdleGraceTimer();
       if (!hiveActive) {
@@ -1334,6 +1421,9 @@
       var agents = data.agents;
       hiveCount = agents.length;
       hiveProject = (data && typeof data.project === 'string') ? data.project.trim() : '';
+      hiveTokensLabel = (data && data.tokens && typeof data.tokens.label === 'string')
+        ? data.tokens.label.trim()
+        : '';
       hiveMode = (data.mode === 'queen' || data.mode === 'swarm')
         ? data.mode
         : (hiveCount === 1 ? 'queen' : 'swarm');

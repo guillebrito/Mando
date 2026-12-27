@@ -121,12 +121,14 @@ namespace PCMonitor
             BuildViewHwAlerts(TopTabPanels[3]);
             BuildTabDemo(TopTabPanels[4]);
             BuildVoiceTab(TopTabPanels[5]);
+            BuildDisplayTab(TopTabPanels[6]);
 
             LoadButtonsFromConfig();
             LoadRulesFromConfig();
             LoadTeamsUi();
             LoadHwAlertsUi();
             LoadVoiceUi();
+            LoadDisplayUi();
 
             SelectTopTab(0);
             ApplyFormTheme(Program.CurrentTheme);
@@ -140,6 +142,7 @@ namespace PCMonitor
                 {
                     RefreshInfo();
                     SyncDemoUi();
+                    if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
                 }
             };
             RefreshTimer.Start();
@@ -157,6 +160,7 @@ namespace PCMonitor
                     }
                     e.Cancel = true;
                     this.Hide();
+                    SyncDisplayLiveTimerState();
                 }
             };
 
@@ -199,6 +203,11 @@ namespace PCMonitor
             if (keyData == (Keys.Control | Keys.D6) || keyData == (Keys.Control | Keys.NumPad6))
             {
                 SelectTopTab(5);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.D7) || keyData == (Keys.Control | Keys.NumPad7))
+            {
+                SelectTopTab(6);
                 return true;
             }
             if (keyData == (Keys.Control | Keys.S))
@@ -282,6 +291,7 @@ namespace PCMonitor
             {
                 try { IconRefreshTimer.Stop(); } catch { }
             }
+            StopDisplayTimersForShutdown();
         }
 
         protected override void Dispose(bool disposing)
@@ -309,6 +319,7 @@ namespace PCMonitor
                     try { IconRefreshTimer.Dispose(); } catch { }
                     IconRefreshTimer = null;
                 }
+                DisposeDisplayTimers();
             }
             base.Dispose(disposing);
             if (disposing)
@@ -387,14 +398,14 @@ namespace PCMonitor
             SidebarPanel.Controls.Add(SidebarTopDivider);
             DividerPanels.Add(SidebarTopDivider);
 
-            // 6 navigation items (36px tall, 8px gap)
-            string[] labels = new string[] { "Estado", "Botonera", "Clima y Fútbol", "Alertas HW", "Simulador Demo", "Voz" };
-            string[] icons = new string[] { "status", "deck", "weather", "alerts", "demo", "voice" };
-            NavItems = new NavItemButton[6];
-            TopTabPanels = new Panel[6];
+            // 7 navigation items (36px tall, 8px gap)
+            string[] labels = new string[] { "Estado", "Botonera", "Clima y Fútbol", "Alertas HW", "Simulador Demo", "Voz", "Brillo PC" };
+            string[] icons = new string[] { "status", "deck", "weather", "alerts", "demo", "voice", "display" };
+            NavItems = new NavItemButton[7];
+            TopTabPanels = new Panel[7];
 
             int navY = 110;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
             {
                 int idx = i;
                 NavItemButton item = new NavItemButton();
@@ -468,6 +479,8 @@ namespace PCMonitor
                 TopTabPanels[i].Visible = (i == index);
             }
             UpdateNavColors();
+            if (index == 6) RefreshDisplayLiveStatus();
+            SyncDisplayLiveTimerState();
         }
 
         private void UpdateNavColors()
@@ -949,6 +962,7 @@ namespace PCMonitor
             UpdateColorSwatchPreview();
             ApplyDemoTheme();
             ApplyVoiceTheme();
+            ApplyDisplayTheme();
 
             if (Ctx != null) Ctx.SyncMenuTheme(Palette.Id);
             this.Invalidate(true);

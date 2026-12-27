@@ -29,12 +29,14 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -61,6 +63,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long LIGHT_RAMP_MAX_DURATION_MS = 12000L;
     private static final float LIGHT_RAMP_MS_PER_UNIT = 32000f;
     private static final long LIGHT_RAMP_STEP_MS = 40L;
+    private static final long LUX_PUSH_MIN_INTERVAL_MS = 1500L;
+    private static final long LUX_PUSH_HEARTBEAT_MS = 8000L;
+    private static final float LUX_PUSH_MIN_REL_CHANGE = 0.12f;
+    private static final float LUX_PUSH_MIN_ABS_CHANGE = 3.0f;
+    private static final long BACK_EXIT_WINDOW_MS = 2000L;
 
     private WebView webView;
     private PCMonitorBridge bridge;
@@ -76,6 +83,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean lightHasAppliedInitial = false;
     private float lightCurrentApplied = -1f;
     private float lightLastRawLux = -1f;
+    private float lastPushedLux = -1f;
+    private long lastLuxPushMs = 0L;
+    private long lastBackPressMs = 0L;
     private float lightPendingTarget = -1f;
     private int lightPendingDir = 0;
     private long lightPendingSinceMs = 0L;
@@ -312,10 +322,43 @@ public class MainActivity extends Activity implements SensorEventListener {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
+        if (webView == null) {
+            handleExitBackPress();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            try {
+                webView.evaluateJavascript(
+                        "(function(){return !!(window.handleAndroidBackButton && window.handleAndroidBackButton());})()",
+                        new ValueCallback<String>() {
+                            @Override
+                            public void onReceiveValue(String value) {
+                                if (isFinishing() || isDestroyed()) return;
+                                if ("true".equals(value)) {
+                                    lastBackPressMs = 0L;
+                                    return;
+                                }
+                                handleExitBackPress();
+                            }
+                        });
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        handleExitBackPress();
+    }
+
+    private void handleExitBackPress() {
+        long now = SystemClock.elapsedRealtime();
+        if (lastBackPressMs > 0L && (now - lastBackPressMs) <= BACK_EXIT_WINDOW_MS) {
+            lastBackPressMs = 0L;
             finish();
+        } else {
+            lastBackPressMs = now;
+            try {
+                Toast.makeText(this, "Tocá Atrás de nuevo para salir", Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -658,6 +701,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         syncProximitySensor();
         syncLightSensor();
+        if (lightLastRawLux >= 0f && !inStandbyBlackout && bridge != null) {
+            maybePushAmbientLuxToPc(lightLastRawLux, true);
+        }
         maybeStartPendingWidgetVoice();
     }
 
@@ -864,6 +910,31 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(lightRampRunnable);
     }
 
+    private void maybePushAmbientLuxToPc(float lux, boolean force) {
+        if (bridge == null || lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean shouldSend = force || lastLuxPushMs == 0L || lastPushedLux < 0f;
+        if (!shouldSend) {
+            long elapsed = now - lastLuxPushMs;
+            if (elapsed >= LUX_PUSH_HEARTBEAT_MS) {
+                shouldSend = true;
+            } else if (elapsed >= LUX_PUSH_MIN_INTERVAL_MS) {
+                float absDelta = Math.abs(lux - lastPushedLux);
+                float relDelta = absDelta / Math.max(1f, lastPushedLux);
+                if (absDelta >= LUX_PUSH_MIN_ABS_CHANGE || relDelta >= LUX_PUSH_MIN_REL_CHANGE) {
+                    shouldSend = true;
+                }
+            }
+        }
+        if (shouldSend) {
+            lastPushedLux = lux;
+            lastLuxPushMs = now;
+            bridge.pushAmbientLuxToPc(lux);
+        }
+    }
+
     private void handleLightEvent(SensorEvent event) {
         if (event.values == null || event.values.length == 0) return;
         float lux = event.values[0];
@@ -873,6 +944,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         long now = SystemClock.elapsedRealtime();
         lightLastRawLux = lux;
+        maybePushAmbientLuxToPc(lux, false);
         float scale = (bridge != null) ? bridge.getAutoBrightnessScale() : 1.0f;
         float target = luxToBrightness(lux, scale);
         if (!lightHasAppliedInitial) {

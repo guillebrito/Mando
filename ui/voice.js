@@ -321,12 +321,18 @@
     }
 
     function scheduleVoiceAcTimer(action, totalMinutes) {
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.setAcTimer !== 'function') {
+      if (!IS_NATIVE_APK || !window.PCMonitorNative) {
+        return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
+      }
+      var nativeFn = (typeof window.PCMonitorNative.scheduleAcTimer === 'function')
+        ? 'scheduleAcTimer'
+        : ((typeof window.PCMonitorNative.setAcTimer === 'function') ? 'setAcTimer' : '');
+      if (!nativeFn) {
         return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
       }
       const mins = clampInt(totalMinutes, 1, 720);
       try {
-        const raw = window.PCMonitorNative.setAcTimer(
+        const raw = window.PCMonitorNative[nativeFn](
           action, mins,
           acState.mode, acState.temp, acState.fan,
           !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
@@ -335,9 +341,11 @@
         if (res && res.ok) {
           if (typeof refreshAcTimerBadge === 'function') refreshAcTimerBadge();
           if (typeof renderAcTimerModal === 'function') renderAcTimerModal();
-          const verb = action === 'on' ? 'Encender' : 'Apagar';
+          const verb = action === 'on' ? 'Prender' : 'Apagar';
           const eta = (typeof fmtAcClock === 'function' && res.triggerAt) ? (' (' + fmtAcClock(res.triggerAt) + ')') : '';
-          return { ok: true, message: 'Timer aire: ' + verb + ' en ' + mins + 'm' + eta };
+          const stNow = (typeof readNativeAcTimerState === 'function') ? readNativeAcTimerState() : null;
+          const cntSuffix = (stNow && stNow.count >= 2) ? (' · ' + stNow.count + ' activos') : '';
+          return { ok: true, message: 'Timer aire: ' + verb + ' en ' + mins + 'm' + eta + cntSuffix };
         }
         return { ok: false, message: (res && res.message) ? res.message : 'No se pudo programar el timer' };
       } catch (e) {
@@ -350,10 +358,14 @@
         return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
       }
       try {
+        const stBefore = (typeof readNativeAcTimerState === 'function') ? readNativeAcTimerState() : null;
         window.PCMonitorNative.cancelAcTimer();
         if (typeof refreshAcTimerBadge === 'function') refreshAcTimerBadge();
         if (typeof renderAcTimerModal === 'function') renderAcTimerModal();
-        return { ok: true, message: 'Temporizador del aire cancelado' };
+        const msg = (stBefore && stBefore.count >= 2)
+          ? ('Timers del aire cancelados (' + stBefore.count + ')')
+          : 'Temporizador del aire cancelado';
+        return { ok: true, message: msg };
       } catch (e) {
         return { ok: false, message: 'No se pudo cancelar el timer' };
       }
@@ -1176,15 +1188,31 @@
       let m = null;
 
       // ---------- CATEGORY 1: AIRE ACONDICIONADO (IR · OFFLINE) ----------
-      if (/\bcancel\w*\s+(el\s+)?(temporizador|timer)(\s+del?\s+aire)?\b/.test(s) || /\b(saca|quita|borra)\w*\s+(el\s+)?(temporizador|timer)\b/.test(s)) {
+      if (/\b(cancel|saca|quita|borra|elimina)\w*\s+(?:todos?\s+)?(?:el\s+|los\s+|las\s+)?(temporizadores|temporizador|timers|timer)(\s+del?\s+aire)?\b/.test(s)) {
         return { matched: true, run: function () { return cancelVoiceAcTimer(); } };
       }
 
-      m = s.match(/\b(apag|prend|encend)\w*\s+(?:el\s+)?aire(?:\s+(?:acondicionado|philco))?\s+en\s+(\d{1,3})\s*(minutos?|min|horas?|hs?|h)\b/);
+      m = s.match(/\b(apag|prend|encend|enciend)\w*\s+(?:el\s+)?(?:aire(?:\s+(?:acondicionado|philco))?|acondicionado|philco)\s+en\s+(\d{1,3})\s*(minutos?|min|horas?|hs?|h)\b/);
       if (m) {
         const act = m[1].indexOf('apag') === 0 ? 'off' : 'on';
         const qty = parseInt(m[2], 10);
         const unit = m[3];
+        const mins = (unit.indexOf('h') === 0) ? qty * 60 : qty;
+        return { matched: true, run: function () { return scheduleVoiceAcTimer(act, mins); } };
+      }
+      m = s.match(/\b(?:timer|temporizador)\s+(?:del?\s+)?aire\s+(?:para\s+)?(apag|prend|encend|enciend)\w*\s+en\s+(\d{1,3})\s*(minutos?|min|horas?|hs?|h)\b/);
+      if (m) {
+        const act = m[1].indexOf('apag') === 0 ? 'off' : 'on';
+        const qty = parseInt(m[2], 10);
+        const unit = m[3];
+        const mins = (unit.indexOf('h') === 0) ? qty * 60 : qty;
+        return { matched: true, run: function () { return scheduleVoiceAcTimer(act, mins); } };
+      }
+      m = s.match(/\ben\s+(\d{1,3})\s*(minutos?|min|horas?|hs?|h)\s+(apag|prend|encend|enciend)\w*\s+(?:el\s+)?(?:aire(?:\s+(?:acondicionado|philco))?|acondicionado|philco)\b/);
+      if (m) {
+        const qty = parseInt(m[1], 10);
+        const unit = m[2];
+        const act = m[3].indexOf('apag') === 0 ? 'off' : 'on';
         const mins = (unit.indexOf('h') === 0) ? qty * 60 : qty;
         return { matched: true, run: function () { return scheduleVoiceAcTimer(act, mins); } };
       }

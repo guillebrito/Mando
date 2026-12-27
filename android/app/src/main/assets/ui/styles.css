@@ -5094,115 +5094,356 @@
       display: none;
       flex-direction: column;
       justify-content: space-between;
-      background: var(--bg-base);
-      padding: 14px 20px;
+      background: #030605;
+      padding: 12px 22px 10px;
       user-select: none;
+      overflow: hidden;
+      --st-home-glow: rgba(77, 179, 136, 0.30);
+      --st-away-glow: rgba(90, 155, 246, 0.30);
       transition: background-color 220ms var(--ease-out);
     }
     .stadium-overlay.open { display: flex; }
     .stadium-overlay.goal-flash {
-      animation: stadiumGoalFlash 900ms var(--ease-out);
+      animation: stadiumGoalFlash 1100ms var(--ease-out);
     }
     @keyframes stadiumGoalFlash {
-      0% { background: var(--status-ok-bg); }
-      100% { background: var(--bg-base); }
+      0% { background: #0c2c1d; }
+      35% { background: #061810; }
+      100% { background: #030605; }
     }
+    .stadium-pitch-bg {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 74% 66% at 50% 54%, rgba(16, 62, 42, 0.42) 0%, rgba(7, 26, 18, 0.24) 48%, rgba(3, 6, 5, 0.0) 80%),
+        radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.02) 0%, transparent 65%),
+        repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.011) 0px, rgba(255, 255, 255, 0.011) 44px, transparent 44px, transparent 88px);
+    }
+    .stadium-pitch-glow {
+      position: absolute;
+      top: 50%;
+      width: 44vw;
+      height: 68vh;
+      transform: translateY(-50%);
+      border-radius: 50%;
+      pointer-events: none;
+      opacity: 0.7;
+    }
+    .stadium-pitch-glow-home {
+      left: -8vw;
+      background: radial-gradient(circle, var(--st-home-glow) 0%, transparent 68%);
+    }
+    .stadium-pitch-glow-away {
+      right: -8vw;
+      background: radial-gradient(circle, var(--st-away-glow) 0%, transparent 68%);
+    }
+    .stadium-pitch-line {
+      position: absolute;
+      top: 8%;
+      bottom: 8%;
+      left: 50%;
+      width: 1px;
+      background: linear-gradient(180deg, transparent 0%, rgba(255, 255, 255, 0.09) 22%, rgba(255, 255, 255, 0.11) 50%, rgba(255, 255, 255, 0.09) 78%, transparent 100%);
+      transform: translateX(-50%);
+    }
+    .stadium-pitch-circle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: min(44vh, 260px);
+      height: min(44vh, 260px);
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      transform: translate(-50%, -50%);
+    }
+    .stadium-pitch-spot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      transform: translate(-50%, -50%);
+    }
+    .stadium-pitch-box {
+      position: absolute;
+      top: 50%;
+      width: min(14vw, 110px);
+      height: min(46vh, 210px);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      transform: translateY(-50%);
+    }
+    .stadium-pitch-box.left { left: 0; border-left: none; border-radius: 0 12px 12px 0; }
+    .stadium-pitch-box.right { right: 0; border-right: none; border-radius: 12px 0 0 12px; }
     .stadium-controls {
+      position: relative;
+      z-index: 2;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
+      padding: 6px 10px;
+      border-radius: var(--radius-pill);
+      background: rgba(12, 16, 20, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.10);
       opacity: 0;
       pointer-events: none;
-      transition: opacity 200ms var(--ease-out);
+      transform: translateY(-6px);
+      transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
     }
     .stadium-overlay.show-controls .stadium-controls {
       opacity: 1;
       pointer-events: auto;
+      transform: translateY(0);
+    }
+    .stadium-league-badge {
+      padding: 4px 12px;
+      border-radius: var(--radius-pill);
+      background: rgba(77, 179, 136, 0.16);
+      border: 1px solid rgba(77, 179, 136, 0.36);
+      color: #8ee5be;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 44vw;
+    }
+    .stadium-ctrl-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .stadium-controls .md-watch-btn,
+    .stadium-controls .stadium-exit-btn {
+      border-radius: var(--radius-pill);
+      padding: 6px 14px;
+      min-height: 32px;
+      font-size: 11.5px;
+      font-weight: 700;
     }
     .stadium-center {
+      position: relative;
+      z-index: 1;
       flex: 1;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 14px;
+      gap: clamp(8px, 3vh, 18px);
       min-height: 0;
+      width: 100%;
     }
     .stadium-clock-pill {
-      padding: 5px 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 16px;
       border-radius: var(--radius-pill);
-      background: var(--status-error-bg);
-      border: 1px solid var(--status-error);
-      color: var(--status-error);
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.58);
+      color: #fecaca;
       font-family: var(--font-mono);
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
+      font-size: clamp(11px, 3.2vh, 14px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      box-shadow: 0 0 22px rgba(239, 68, 68, 0.24);
+    }
+    .stadium-clock-pill.is-live::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ff4d5f;
+      box-shadow: 0 0 10px #ff4d5f;
+      animation: stadiumLivePulse 1.35s ease-in-out infinite;
+    }
+    @keyframes stadiumLivePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.42; transform: scale(0.78); }
     }
     .stadium-clock-pill.post {
-      background: var(--bg-elevated);
-      border-color: var(--border-subtle);
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.16);
       color: var(--text-secondary);
+      box-shadow: none;
     }
     .stadium-clock-pill.pre {
-      background: var(--accent-dim);
-      border-color: var(--accent);
-      color: var(--accent-text);
+      background: rgba(90, 155, 246, 0.14);
+      border-color: rgba(90, 155, 246, 0.45);
+      color: #b7d4ff;
+      box-shadow: 0 0 16px rgba(90, 155, 246, 0.18);
     }
     .stadium-board {
       width: 100%;
+      max-width: 96vw;
       display: grid;
-      grid-template-columns: 1fr auto 1fr;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      gap: 16px;
+      gap: clamp(12px, 3vw, 28px);
     }
     .stadium-team {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
+      gap: clamp(6px, 2.2vh, 12px);
       min-width: 0;
     }
+    .stadium-crest-halo {
+      position: relative;
+      width: clamp(68px, 24vh, 114px);
+      height: clamp(68px, 24vh, 114px);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 60%, transparent 72%);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .stadium-crest-halo.home {
+      box-shadow: 0 0 38px var(--st-home-glow), inset 0 0 22px rgba(255, 255, 255, 0.04);
+    }
+    .stadium-crest-halo.away {
+      box-shadow: 0 0 38px var(--st-away-glow), inset 0 0 22px rgba(255, 255, 255, 0.04);
+    }
     .stadium-team img {
-      width: clamp(54px, 18vh, 92px);
-      height: clamp(54px, 18vh, 92px);
+      width: clamp(50px, 17.5vh, 84px);
+      height: clamp(50px, 17.5vh, 84px);
       object-fit: contain;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65));
     }
     .stadium-team-name {
-      font-size: clamp(16px, 4.6vh, 26px);
-      font-weight: 600;
-      color: var(--text-primary);
+      font-size: clamp(15px, 4.4vh, 25px);
+      font-weight: 700;
+      color: #f4f7fa;
       text-align: center;
-      line-height: 1.1;
+      line-height: 1.12;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+    }
+    .stadium-score-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: clamp(6px, 2vh, 14px) clamp(16px, 3vw, 28px);
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(16, 22, 24, 0.78) 0%, rgba(7, 10, 11, 0.86) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .stadium-score {
+      display: inline-flex;
+      align-items: center;
+      gap: clamp(8px, 1.8vw, 18px);
       font-family: var(--font-mono);
-      font-size: clamp(54px, 24vh, 118px);
-      font-weight: 600;
-      color: var(--text-primary);
+      font-size: clamp(52px, 24vh, 116px);
+      font-weight: 700;
+      color: #ffffff;
       font-variant-numeric: tabular-nums;
-      letter-spacing: 0.04em;
-      line-height: 1;
+      letter-spacing: 0.01em;
+      line-height: 0.96;
       white-space: nowrap;
+      text-shadow: 0 4px 24px rgba(255, 255, 255, 0.10);
+    }
+    .stadium-score-sep {
+      font-size: 0.58em;
+      color: rgba(255, 255, 255, 0.36);
+      font-weight: 500;
     }
     .stadium-events {
+      width: min(92vw, 760px);
+      min-height: 28px;
+      max-height: 22vh;
+      overflow: hidden;
+    }
+    .stadium-ev-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .stadium-ev-col {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .stadium-ev-col.home { justify-content: flex-end; }
+    .stadium-ev-col.away { justify-content: flex-start; }
+    .stadium-ev-wrap {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 8px;
-      min-height: 28px;
-      max-width: 92vw;
+      gap: 6px;
     }
     .stadium-ev-chip {
-      padding: 4px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
       border-radius: var(--radius-pill);
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
+      background: rgba(18, 24, 28, 0.80);
+      border: 1px solid rgba(255, 255, 255, 0.12);
       color: var(--text-primary);
-      font-size: 12px;
+      font-size: clamp(10.5px, 2.8vh, 12px);
       font-weight: 600;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+    .stadium-ev-chip.is-goal {
+      background: rgba(16, 62, 42, 0.62);
+      border-color: rgba(77, 179, 136, 0.56);
+      color: #dcfce7;
+    }
+    .stadium-ev-chip.is-red {
+      background: rgba(76, 22, 28, 0.62);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+    }
+    .stadium-ev-chip.is-yellow {
+      background: rgba(70, 54, 16, 0.52);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fef3c7;
+    }
+    .stadium-ev-min {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 255, 255, 0.72);
+      font-weight: 700;
+    }
+    .stadium-ev-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 170px;
+    }
+    .stadium-hint {
+      position: relative;
+      z-index: 1;
+      text-align: center;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: rgba(230, 232, 237, 0.24);
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+    .stadium-overlay.show-controls .stadium-hint { opacity: 0; }
 
     /* USB Disconnect Standby Curtain & Countdown Toast */
     #standbyCurtain {
@@ -6081,30 +6322,94 @@
 
 .stadium-events-drawer {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(360px, 82vw);
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border-strong);
-  transform: translateX(105%);
-  transition: transform 220ms var(--ease-out);
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: min(372px, 84vw);
+  background: rgba(10, 14, 18, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.65);
+  transform: translateX(110%);
+  transition: transform 240ms var(--ease-out);
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px 12px 10px;
-  z-index: 3;
+  z-index: 4;
 }
 .stadium-events-drawer.open { transform: translateX(0); }
-.sed-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
-.sed-list { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 6px; }
-.sed-ev { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-control); background: var(--bg-elevated); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 400; color: var(--text-primary); flex-shrink: 0; }
-.sed-ev.goal { border-color: var(--status-ok); background: var(--status-ok-bg); }
-.sed-ev.red { border-color: var(--status-error); background: var(--status-error-bg); }
-.sed-min { min-width: 36px; font-family: var(--font-mono); font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.sed-ico { width: 20px; text-align: center; }
-.sed-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sed-team { font-size: 10px; color: var(--text-muted); display: block; }
+.sed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.sed-close-btn {
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  min-height: 30px;
+  font-size: 11px;
+}
+.sed-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scrollbar-width: none;
+}
+.sed-list::-webkit-scrollbar { display: none; }
+.sed-ev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(24, 29, 36, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.sed-ev.goal {
+  border-color: rgba(77, 179, 136, 0.56);
+  background: rgba(16, 62, 42, 0.42);
+}
+.sed-ev.red {
+  border-color: rgba(248, 113, 113, 0.56);
+  background: rgba(76, 22, 28, 0.42);
+}
+.sed-ev.yellow {
+  border-color: rgba(251, 191, 36, 0.46);
+  background: rgba(70, 54, 16, 0.34);
+}
+.sed-min {
+  min-width: 38px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.07);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.sed-ico { width: 20px; text-align: center; flex-shrink: 0; }
+.sed-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.sed-team { font-size: 10px; font-weight: 500; color: var(--text-muted); display: block; margin-top: 1px; }
 
 /* ==================== TEMPERATURE HISTORY MODAL ==================== */
 .temp-hist-box {
@@ -6657,40 +6962,151 @@ body.app-hidden .game-running-pill::before {
   z-index: 91;
 }
 .power-modal-box.ac-timer-box {
-  width: min(92vw, 480px);
-  max-width: 480px;
+  width: min(92vw, 490px);
+  max-width: 490px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  scrollbar-width: none;
   padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+.power-modal-box.ac-timer-box::-webkit-scrollbar { display: none; }
+.ac-timers-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 14px;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 .ac-timer-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: var(--accent-dim);
-  border: 1px solid var(--accent);
-  color: var(--accent-text);
+  padding: 2px 4px;
+  color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   font-variant-numeric: tabular-nums;
 }
 .ac-timer-cancel-btn {
-  min-height: 36px;
-  padding: 4px 10px;
-  border-radius: var(--radius-control);
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--status-error);
   background: var(--status-error-bg);
   color: var(--status-error);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
 }
+.ac-timers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 118px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+.ac-timers-list::-webkit-scrollbar { display: none; }
+.ac-timer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.ac-timer-row.is-on {
+  border-color: rgba(90, 155, 246, 0.42);
+  background: rgba(29, 45, 68, 0.52);
+}
+.ac-timer-row.is-off {
+  border-color: rgba(229, 123, 132, 0.40);
+  background: rgba(46, 27, 30, 0.52);
+}
+.ac-timer-row-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.ac-timer-row-badge.is-on {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  border: 1px solid var(--accent);
+}
+.ac-timer-row-badge.is-off {
+  background: var(--status-error-bg);
+  color: var(--status-error);
+  border: 1px solid var(--status-error);
+}
+.ac-timer-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ac-timer-row-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.ac-timer-row-clock {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.ac-timer-row-cd {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ac-timer-row-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-timer-row-del {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(229, 123, 132, 0.45);
+  background: var(--status-error-bg);
+  color: var(--status-error);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+.ac-timer-row-del:active { background: var(--status-error-hover-bg); }
 .ac-timer-action-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -7322,7 +7738,7 @@ body.app-hidden .game-running-pill::before {
   flex-shrink: 0;
 }
 #hiveEdgeLabel {
-  max-width: 155px;
+  max-width: 225px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7368,6 +7784,11 @@ body.app-hidden .game-running-pill::before {
 .hive-nest.is-leaving {
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.75);
+}
+.hive-nest.is-inactive {
+  opacity: 0.36;
+  transform: translate(-50%, -50%) scale(0.88);
+  filter: none !important;
 }
 
 .hive-nest.is-visible[data-zone="design"]    { filter: drop-shadow(0 0 10px rgba(244, 114, 182, 0.55)); }

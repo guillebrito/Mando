@@ -14,8 +14,46 @@ namespace PCMonitor
         private const int MaxBees = 8;
 
         private static readonly object CacheLock = new object();
+        private static readonly Dictionary<string, TranscriptCacheEntry> TranscriptCache = new Dictionary<string, TranscriptCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private static string CachedLiveJson = "";
         private static DateTime CachedLiveUtc = DateTime.MinValue;
+        private static DateTime LastCachePruneUtc = DateTime.MinValue;
+
+        private const int TokenReadChunkBytes = 65536;
+        private const int CachePruneIntervalSeconds = 60;
+        private const int CacheEntryMaxAgeMinutes = 30;
+
+        private class TranscriptCacheEntry
+        {
+            public long LastOffset = 0;
+            public long InputTokens = 0;
+            public long CacheReadTokens = 0;
+            public long OutputTokens = 0;
+            public bool HasQuota = false;
+            public int QuotaPct = 100;
+            public string QuotaModel = "";
+            public string QuotaResetsAt = "";
+            public DateTime QuotaResetsAtUtc = DateTime.MinValue;
+            public DateTime QuotaSeenUtc = DateTime.MinValue;
+            public DateTime LastTouchedUtc = DateTime.MinValue;
+        }
+
+        private class TokenSummary
+        {
+            public long Input = 0;
+            public long Output = 0;
+            public long Cache = 0;
+            public long Total { get { return Input + Output + Cache; } }
+        }
+
+        private class QuotaSummary
+        {
+            public bool Low = false;
+            public int Pct = 100;
+            public string Model = "";
+            public string ResetsAt = "";
+            public string ResetsLocal = "";
+        }
 
         private class AgentInfo
         {
@@ -111,7 +149,10 @@ namespace PCMonitor
         private static string BuildIdleJson()
         {
             return "{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0,\"updatedAtMs\":" +
-                   UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) + ",\"agents\":[]}";
+                   UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) +
+                   ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\"}" +
+                   ",\"quota\":{\"low\":false,\"pct\":100,\"model\":\"\",\"resetsAt\":\"\",\"resetsLocal\":\"\"}" +
+                   ",\"agents\":[]}";
         }
 
         private static string BuildDemoQueenJson()
@@ -128,7 +169,11 @@ namespace PCMonitor
             q.Project = "PCMonitor";
             q.IsPrimary = true;
             list.Add(q);
-            return SerializePayload("queen", "Colmena Antigravity", list);
+            TokenSummary demoTokens = new TokenSummary();
+            demoTokens.Input = 12400;
+            demoTokens.Output = 3800;
+            demoTokens.Cache = 48200;
+            return SerializePayload("queen", "Colmena Antigravity", list, demoTokens, new QuotaSummary());
         }
 
         private static string BuildDemoSwarmJson()
@@ -191,15 +236,21 @@ namespace PCMonitor
             w4.Project = "PCMonitor";
             list.Add(w4);
 
-            return SerializePayload("swarm", "Colmena Antigravity", list);
+            TokenSummary demoTokens = new TokenSummary();
+            demoTokens.Input = 48200;
+            demoTokens.Output = 15400;
+            demoTokens.Cache = 256400;
+            return SerializePayload("swarm", "Colmena Antigravity", list, demoTokens, new QuotaSummary());
         }
 
-        private static string SerializePayload(string mode, string title, List<AgentInfo> agents)
+        private static string SerializePayload(string mode, string title, List<AgentInfo> agents, TokenSummary tokens, QuotaSummary quota)
         {
             if (agents == null || agents.Count == 0)
             {
                 return BuildIdleJson();
             }
+            if (tokens == null) tokens = new TokenSummary();
+            if (quota == null) quota = new QuotaSummary();
             string topProject = "";
             for (int i = 0; i < agents.Count; i++)
             {
@@ -222,7 +273,10 @@ namespace PCMonitor
                 }
             }
 
-            StringBuilder sb = new StringBuilder(512);
+            long totalTokens = tokens.Total;
+            string tokenLabel = FormatCompactTokens(totalTokens);
+
+            StringBuilder sb = new StringBuilder(640);
             sb.Append("{");
             sb.Append("\"active\":true,");
             sb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
@@ -230,6 +284,20 @@ namespace PCMonitor
             sb.Append("\"project\":\"").Append(Program.Esc(topProject ?? "")).Append("\",");
             sb.Append("\"count\":").Append(agents.Count.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"updatedAtMs\":").Append(UnixTime.NowMs().ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"tokens\":{");
+            sb.Append("\"total\":").Append(totalTokens.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"input\":").Append(tokens.Input.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"output\":").Append(tokens.Output.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"cache\":").Append(tokens.Cache.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"label\":\"").Append(Program.Esc(tokenLabel)).Append("\"");
+            sb.Append("},");
+            sb.Append("\"quota\":{");
+            sb.Append("\"low\":").Append(quota.Low ? "true" : "false").Append(",");
+            sb.Append("\"pct\":").Append(quota.Pct.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"model\":\"").Append(Program.Esc(quota.Model ?? "")).Append("\",");
+            sb.Append("\"resetsAt\":\"").Append(Program.Esc(quota.ResetsAt ?? "")).Append("\",");
+            sb.Append("\"resetsLocal\":\"").Append(Program.Esc(quota.ResetsLocal ?? "")).Append("\"");
+            sb.Append("},");
             sb.Append("\"agents\":[");
             for (int i = 0; i < agents.Count; i++)
             {
@@ -275,6 +343,7 @@ namespace PCMonitor
             HashSet<string> knownSwarmMemberIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<AgentInfo> allActive = new List<AgentInfo>();
             Dictionary<string, string> groupTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, HashSet<string>> groupConvIds = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
             // Pass 1: Swarms (.system_generated\swarm\members.json)
             for (int i = 0; i < dirs.Length; i++)
@@ -306,9 +375,11 @@ namespace PCMonitor
                     if (!string.IsNullOrEmpty(members[m].ConversationId))
                     {
                         knownSwarmMemberIds.Add(members[m].ConversationId);
+                        AddGroupConvId(groupConvIds, convId, members[m].ConversationId);
                     }
                 }
                 knownSwarmMemberIds.Add(convId);
+                AddGroupConvId(groupConvIds, convId, convId);
 
                 if (!membersFresh) continue;
 
@@ -506,6 +577,7 @@ namespace PCMonitor
                     si.IsSwarm = false;
                     allActive.Add(si);
                     knownSwarmMemberIds.Add(subId);
+                    AddGroupConvId(groupConvIds, convId, subId);
                 }
             }
 
@@ -559,6 +631,11 @@ namespace PCMonitor
             List<AgentInfo> selected = SelectPrimaryGroup(allActive);
             if (selected.Count == 0) return BuildIdleJson();
 
+            TokenSummary tokenSummary;
+            QuotaSummary quotaSummary;
+            AggregateGroupTokensAndQuota(brainDir, selected, groupConvIds, nowUtc, out tokenSummary, out quotaSummary);
+            PruneTranscriptCache(nowUtc);
+
             if (selected.Count == 1)
             {
                 AgentInfo solo = selected[0];
@@ -566,7 +643,7 @@ namespace PCMonitor
                 solo.Name = "Abejita Reina";
                 solo.RawName = "coordinator";
                 string title = !string.IsNullOrEmpty(solo.GroupTitle) ? solo.GroupTitle : "Antigravity";
-                return SerializePayload("queen", title, selected);
+                return SerializePayload("queen", title, selected, tokenSummary, quotaSummary);
             }
 
             // 2+ active -> swarm mode, queen first, cap at MaxBees
@@ -603,7 +680,441 @@ namespace PCMonitor
                 selected[0].RawName = "coordinator";
             }
 
-            return SerializePayload("swarm", swarmOutTitle, selected);
+            return SerializePayload("swarm", swarmOutTitle, selected, tokenSummary, quotaSummary);
+        }
+
+        private static void AddGroupConvId(Dictionary<string, HashSet<string>> groupConvIds, string groupId, string convId)
+        {
+            if (string.IsNullOrEmpty(groupId) || string.IsNullOrEmpty(convId)) return;
+            HashSet<string> set;
+            if (!groupConvIds.TryGetValue(groupId, out set))
+            {
+                set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                groupConvIds[groupId] = set;
+            }
+            set.Add(convId);
+        }
+
+        private static void AggregateGroupTokensAndQuota(
+            string brainDir,
+            List<AgentInfo> selected,
+            Dictionary<string, HashSet<string>> groupConvIds,
+            DateTime nowUtc,
+            out TokenSummary tokens,
+            out QuotaSummary quota)
+        {
+            tokens = new TokenSummary();
+            quota = new QuotaSummary();
+            if (selected == null || selected.Count == 0) return;
+
+            HashSet<string> convIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < selected.Count; i++)
+            {
+                AgentInfo a = selected[i];
+                if (!string.IsNullOrEmpty(a.Id)) convIds.Add(a.Id);
+                string gid = string.IsNullOrEmpty(a.GroupId) ? a.Id : a.GroupId;
+                HashSet<string> members;
+                if (!string.IsNullOrEmpty(gid) && groupConvIds.TryGetValue(gid, out members))
+                {
+                    foreach (string mid in members)
+                    {
+                        if (!string.IsNullOrEmpty(mid)) convIds.Add(mid);
+                    }
+                }
+            }
+
+            bool hasLatestQuota = false;
+            DateTime latestQuotaSeenUtc = DateTime.MinValue;
+            int latestQuotaPct = 100;
+            string latestQuotaModel = "";
+            string latestQuotaResetsAt = "";
+            DateTime latestQuotaResetsUtc = DateTime.MinValue;
+
+            foreach (string cid in convIds)
+            {
+                string transPath = GetTranscriptPath(brainDir, cid);
+                TranscriptCacheEntry entry = UpdateTranscriptCache(transPath, nowUtc);
+                if (entry == null) continue;
+
+                tokens.Input += entry.InputTokens;
+                tokens.Cache += entry.CacheReadTokens;
+                tokens.Output += entry.OutputTokens;
+
+                if (entry.HasQuota && (!hasLatestQuota || entry.QuotaSeenUtc >= latestQuotaSeenUtc))
+                {
+                    hasLatestQuota = true;
+                    latestQuotaSeenUtc = entry.QuotaSeenUtc;
+                    latestQuotaPct = entry.QuotaPct;
+                    latestQuotaModel = entry.QuotaModel;
+                    latestQuotaResetsAt = entry.QuotaResetsAt;
+                    latestQuotaResetsUtc = entry.QuotaResetsAtUtc;
+                }
+            }
+
+            if (hasLatestQuota && latestQuotaPct <= 20 && latestQuotaResetsUtc > nowUtc)
+            {
+                quota.Low = true;
+                quota.Pct = latestQuotaPct;
+                quota.Model = latestQuotaModel ?? "";
+                quota.ResetsAt = latestQuotaResetsAt ?? "";
+                quota.ResetsLocal = latestQuotaResetsUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static TranscriptCacheEntry UpdateTranscriptCache(string path, DateTime nowUtc)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            if (!File.Exists(path))
+            {
+                TranscriptCache.Remove(path);
+                return null;
+            }
+
+            TranscriptCacheEntry entry;
+            if (!TranscriptCache.TryGetValue(path, out entry))
+            {
+                entry = new TranscriptCacheEntry();
+                TranscriptCache[path] = entry;
+            }
+            entry.LastTouchedUtc = nowUtc;
+
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long len = fs.Length;
+                    if (len < entry.LastOffset)
+                    {
+                        entry.LastOffset = 0;
+                        entry.InputTokens = 0;
+                        entry.CacheReadTokens = 0;
+                        entry.OutputTokens = 0;
+                        entry.HasQuota = false;
+                        entry.QuotaPct = 100;
+                        entry.QuotaModel = "";
+                        entry.QuotaResetsAt = "";
+                        entry.QuotaResetsAtUtc = DateTime.MinValue;
+                        entry.QuotaSeenUtc = DateTime.MinValue;
+                    }
+
+                    if (len == entry.LastOffset)
+                    {
+                        return entry;
+                    }
+
+                    fs.Seek(entry.LastOffset, SeekOrigin.Begin);
+                    byte[] buf = new byte[TokenReadChunkBytes];
+                    MemoryStream lineBuf = new MemoryStream(4096);
+
+                    while (true)
+                    {
+                        int read = fs.Read(buf, 0, buf.Length);
+                        if (read <= 0) break;
+
+                        int segStart = 0;
+                        for (int i = 0; i < read; i++)
+                        {
+                            if (buf[i] == (byte)'\n')
+                            {
+                                int segLen = i - segStart;
+                                int prevBufLen = (int)lineBuf.Length;
+                                string line;
+                                if (prevBufLen > 0)
+                                {
+                                    if (segLen > 0) lineBuf.Write(buf, segStart, segLen);
+                                    byte[] all = lineBuf.ToArray();
+                                    line = Encoding.UTF8.GetString(all, 0, all.Length);
+                                    lineBuf.SetLength(0);
+                                }
+                                else
+                                {
+                                    line = segLen > 0 ? Encoding.UTF8.GetString(buf, segStart, segLen) : "";
+                                }
+                                entry.LastOffset += prevBufLen + segLen + 1;
+                                segStart = i + 1;
+
+                                if (line.Length > 0)
+                                {
+                                    ProcessTranscriptLine(entry, line, nowUtc);
+                                }
+                            }
+                        }
+
+                        if (segStart < read)
+                        {
+                            lineBuf.Write(buf, segStart, read - segStart);
+                        }
+                    }
+                    // Trailing bytes without '\n' are intentionally not added to LastOffset
+                    // so they will be re-read once the line finishes writing.
+                }
+            }
+            catch
+            {
+                return entry;
+            }
+
+            return entry;
+        }
+
+        private static void ProcessTranscriptLine(TranscriptCacheEntry entry, string rawLine, DateTime nowUtc)
+        {
+            string line = rawLine.Trim();
+            if (line.Length < 2 || line[0] != '{' || line[line.Length - 1] != '}') return;
+
+            bool maybePlanner = line.IndexOf("\"PLANNER_RESPONSE\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                (line.IndexOf("\"input_tokens\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 line.IndexOf("\"output_tokens\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 line.IndexOf("\"cache_read_tokens\"", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            bool maybeQuota = line.IndexOf("\"SYSTEM_MESSAGE\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                              line.IndexOf("[quota] model ", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (!maybePlanner && !maybeQuota) return;
+
+            string lineType = JsonMini.ExtractString(line, "type") ?? "";
+            if (maybePlanner && string.Equals(lineType, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase))
+            {
+                long inp = ExtractTopLevelJsonLong(line, "input_tokens");
+                long cache = ExtractTopLevelJsonLong(line, "cache_read_tokens");
+                long outp = ExtractTopLevelJsonLong(line, "output_tokens");
+                if (inp > 0) entry.InputTokens += inp;
+                if (cache > 0) entry.CacheReadTokens += cache;
+                if (outp > 0) entry.OutputTokens += outp;
+            }
+            else if (maybeQuota && string.Equals(lineType, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
+            {
+                string content = JsonMini.ExtractString(line, "content");
+                string model;
+                int pct;
+                string resetsAtIso;
+                DateTime resetsAtUtc;
+                DateTime seenUtc;
+                if (TryParseQuotaWarning(content, line, nowUtc, out model, out pct, out resetsAtIso, out resetsAtUtc, out seenUtc))
+                {
+                    if (!entry.HasQuota || seenUtc >= entry.QuotaSeenUtc)
+                    {
+                        entry.HasQuota = true;
+                        entry.QuotaModel = model;
+                        entry.QuotaPct = pct;
+                        entry.QuotaResetsAt = resetsAtIso;
+                        entry.QuotaResetsAtUtc = resetsAtUtc;
+                        entry.QuotaSeenUtc = seenUtc;
+                    }
+                }
+            }
+        }
+
+        private static bool TryParseQuotaWarning(
+            string content,
+            string line,
+            DateTime nowUtc,
+            out string model,
+            out int pct,
+            out string resetsAtIso,
+            out DateTime resetsAtUtc,
+            out DateTime seenUtc)
+        {
+            model = "";
+            pct = 100;
+            resetsAtIso = "";
+            resetsAtUtc = DateTime.MinValue;
+            seenUtc = nowUtc;
+
+            if (string.IsNullOrEmpty(content)) return false;
+
+            string[] lines = content.Split(new char[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            bool afterSystemTag = false;
+            const string prefix = "[quota] model ";
+            const string marker = " is low on quota (";
+            const string resetMarker = "resets at ";
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length == 0) continue;
+                if (string.Equals(t, "<SYSTEM_MESSAGE>", StringComparison.OrdinalIgnoreCase))
+                {
+                    afterSystemTag = true;
+                    continue;
+                }
+
+                if (afterSystemTag && t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    int markerIdx = t.IndexOf(marker, prefix.Length, StringComparison.OrdinalIgnoreCase);
+                    if (markerIdx <= prefix.Length)
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+                    string parsedModel = t.Substring(prefix.Length, markerIdx - prefix.Length).Trim();
+                    int pctStart = markerIdx + marker.Length;
+                    int pctEnd = t.IndexOf('%', pctStart);
+                    if (pctEnd <= pctStart)
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+                    int parsedPct;
+                    if (!int.TryParse(t.Substring(pctStart, pctEnd - pctStart).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedPct))
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+                    if (parsedPct < 0) parsedPct = 0;
+                    if (parsedPct > 100) parsedPct = 100;
+
+                    int resetIdx = t.IndexOf(resetMarker, pctEnd, StringComparison.OrdinalIgnoreCase);
+                    if (resetIdx < 0)
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+                    int resetStart = resetIdx + resetMarker.Length;
+                    int resetEnd = resetStart;
+                    while (resetEnd < t.Length)
+                    {
+                        char c = t[resetEnd];
+                        if (c == ')' || c == ' ' || c == '\t' || c == ',') break;
+                        resetEnd++;
+                    }
+                    if (resetEnd <= resetStart)
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+                    string parsedIso = t.Substring(resetStart, resetEnd - resetStart).Trim();
+                    DateTimeOffset dto;
+                    if (!DateTimeOffset.TryParse(parsedIso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out dto))
+                    {
+                        afterSystemTag = false;
+                        continue;
+                    }
+
+                    string createdAtStr = JsonMini.ExtractString(line, "created_at");
+                    DateTimeOffset createdDto;
+                    if (!string.IsNullOrEmpty(createdAtStr) &&
+                        DateTimeOffset.TryParse(createdAtStr, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out createdDto))
+                    {
+                        seenUtc = createdDto.UtcDateTime;
+                    }
+
+                    model = parsedModel;
+                    pct = parsedPct;
+                    resetsAtIso = parsedIso;
+                    resetsAtUtc = dto.UtcDateTime;
+                    return true;
+                }
+
+                afterSystemTag = false;
+            }
+            return false;
+        }
+
+        private static void PruneTranscriptCache(DateTime nowUtc)
+        {
+            if ((nowUtc - LastCachePruneUtc).TotalSeconds < CachePruneIntervalSeconds) return;
+            LastCachePruneUtc = nowUtc;
+            if (TranscriptCache.Count == 0) return;
+
+            List<string> staleKeys = null;
+            foreach (KeyValuePair<string, TranscriptCacheEntry> kv in TranscriptCache)
+            {
+                if ((nowUtc - kv.Value.LastTouchedUtc).TotalMinutes > CacheEntryMaxAgeMinutes)
+                {
+                    if (staleKeys == null) staleKeys = new List<string>();
+                    staleKeys.Add(kv.Key);
+                }
+            }
+            if (staleKeys != null)
+            {
+                for (int i = 0; i < staleKeys.Count; i++)
+                {
+                    TranscriptCache.Remove(staleKeys[i]);
+                }
+            }
+        }
+
+        private static string FormatCompactTokens(long total)
+        {
+            if (total <= 0) return "0";
+            if (total < 1000) return total.ToString(CultureInfo.InvariantCulture);
+            if (total < 1000000)
+            {
+                long k = (long)Math.Round(total / 1000.0);
+                if (k >= 1000) return "1.0M";
+                return k.ToString(CultureInfo.InvariantCulture) + "k";
+            }
+            double m = total / 1000000.0;
+            return m.ToString("0.0", CultureInfo.InvariantCulture) + "M";
+        }
+
+        private static long ExtractTopLevelJsonLong(string jsonObj, string key)
+        {
+            if (string.IsNullOrEmpty(jsonObj) || string.IsNullOrEmpty(key)) return 0;
+            int len = jsonObj.Length;
+            int idx = 0;
+            while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
+            if (idx >= len || jsonObj[idx] != '{') return 0;
+            idx++;
+
+            while (idx < len)
+            {
+                while (idx < len && (char.IsWhiteSpace(jsonObj[idx]) || jsonObj[idx] == ',')) idx++;
+                if (idx >= len || jsonObj[idx] == '}') break;
+                if (jsonObj[idx] != '"') break;
+
+                int endKeyQuote;
+                string k = DecodeJsonStringAt(jsonObj, idx, out endKeyQuote);
+                if (endKeyQuote < 0) break;
+                idx = endKeyQuote + 1;
+
+                while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
+                if (idx >= len || jsonObj[idx] != ':') break;
+                idx++;
+                while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
+                if (idx >= len) break;
+
+                if (string.Equals(k, key, StringComparison.Ordinal))
+                {
+                    int start = idx;
+                    if (jsonObj[idx] == '-') idx++;
+                    while (idx < len && jsonObj[idx] >= '0' && jsonObj[idx] <= '9') idx++;
+                    if (idx == start || (idx == start + 1 && jsonObj[start] == '-')) return 0;
+                    long val;
+                    if (long.TryParse(jsonObj.Substring(start, idx - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out val))
+                    {
+                        return val;
+                    }
+                    return 0;
+                }
+
+                char vc = jsonObj[idx];
+                if (vc == '"')
+                {
+                    int endValQ;
+                    DecodeJsonStringAt(jsonObj, idx, out endValQ);
+                    if (endValQ < 0) break;
+                    idx = endValQ + 1;
+                }
+                else if (vc == '{')
+                {
+                    int endObj = JsonMini.FindBalancedEnd(jsonObj, idx, '{', '}');
+                    if (endObj < 0) break;
+                    idx = endObj + 1;
+                }
+                else if (vc == '[')
+                {
+                    int endArr = JsonMini.FindBalancedEnd(jsonObj, idx, '[', ']');
+                    if (endArr < 0) break;
+                    idx = endArr + 1;
+                }
+                else
+                {
+                    while (idx < len && jsonObj[idx] != ',' && jsonObj[idx] != '}') idx++;
+                }
+            }
+            return 0;
         }
 
         private static List<AgentInfo> SelectPrimaryGroup(List<AgentInfo> allActive)

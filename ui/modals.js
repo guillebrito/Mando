@@ -893,16 +893,152 @@
     }
 
     function readNativeAcTimerState() {
+      var empty = { active: false, count: 0, timers: [], triggerAt: 0, remainingSec: 0, action: 'off' };
       if (!IS_NATIVE_APK || typeof window.PCMonitorNative.getAcTimerState !== 'function') {
-        return { active: false };
+        return empty;
       }
       try {
         const raw = window.PCMonitorNative.getAcTimerState();
         const st = JSON.parse(raw || '{}');
-        return (st && st.active) ? st : { active: false };
+        if (!st || typeof st !== 'object') return empty;
+        const now = Date.now();
+        let timers = [];
+        if (Array.isArray(st.timers)) {
+          for (let i = 0; i < st.timers.length; i++) {
+            const t = st.timers[i];
+            if (!t || typeof t !== 'object') continue;
+            const trig = Number(t.triggerAt) || 0;
+            if (trig <= now) continue;
+            timers.push({
+              id: String(t.id || ('t_' + i + '_' + trig)),
+              reqCode: Number(t.reqCode) || 0,
+              triggerAt: trig,
+              remainingSec: Math.max(0, Math.floor((trig - now) / 1000)),
+              action: (String(t.action || 'off').toLowerCase() === 'on') ? 'on' : 'off',
+              mode: (t.mode !== undefined && t.mode !== null) ? t.mode : 1,
+              temp: (t.temp !== undefined && t.temp !== null) ? Number(t.temp) : 24,
+              fan: (t.fan !== undefined && t.fan !== null) ? t.fan : 0,
+              swing: !!t.swing,
+              turbo: !!t.turbo,
+              light: (t.light !== undefined) ? !!t.light : true,
+              xfan: !!t.xfan
+            });
+          }
+          timers.sort(function (a, b) { return a.triggerAt - b.triggerAt; });
+        } else if (st.active && Number(st.triggerAt) > now) {
+          const trig = Number(st.triggerAt) || 0;
+          timers.push({
+            id: String(st.id || ('legacy_' + trig)),
+            reqCode: Number(st.reqCode) || 0,
+            triggerAt: trig,
+            remainingSec: Math.max(0, Math.floor((trig - now) / 1000)),
+            action: (String(st.action || 'off').toLowerCase() === 'on') ? 'on' : 'off',
+            mode: (st.mode !== undefined && st.mode !== null) ? st.mode : acState.mode,
+            temp: (st.temp !== undefined && st.temp !== null) ? Number(st.temp) : acState.temp,
+            fan: (st.fan !== undefined && st.fan !== null) ? st.fan : acState.fan,
+            swing: !!st.swing,
+            turbo: !!st.turbo,
+            light: (st.light !== undefined) ? !!st.light : true,
+            xfan: !!st.xfan
+          });
+        }
+        if (timers.length === 0) return empty;
+        const soonest = timers[0];
+        return {
+          active: true,
+          count: timers.length,
+          timers: timers,
+          triggerAt: soonest.triggerAt,
+          remainingSec: soonest.remainingSec,
+          action: soonest.action
+        };
       } catch (e) {
-        return { active: false };
+        return empty;
       }
+    }
+
+    function fmtAcTimerModeSummary(t) {
+      if (!t) return '';
+      if (t.action === 'off') return 'Apagar equipo';
+      let modeTxt = '';
+      if (typeof t.mode === 'number' || /^\d+$/.test(String(t.mode))) {
+        modeTxt = AC_MODE_NAMES[Number(t.mode)] || 'Frío';
+      } else {
+        const ms = String(t.mode || '').toLowerCase();
+        if (ms.indexOf('heat') >= 0 || ms.indexOf('calor') >= 0) modeTxt = 'Calor';
+        else if (ms.indexOf('dry') >= 0 || ms.indexOf('seco') >= 0) modeTxt = 'Seco';
+        else if (ms.indexOf('fan') >= 0 || ms.indexOf('vent') >= 0) modeTxt = 'Vent';
+        else if (ms.indexOf('auto') >= 0) modeTxt = 'Auto';
+        else modeTxt = 'Frío';
+      }
+      const tempTxt = (!isNaN(t.temp) && t.temp >= 16 && t.temp <= 30) ? (Math.round(t.temp) + '°C') : '';
+      let fanTxt = '';
+      if (typeof t.fan === 'number' || /^\d+$/.test(String(t.fan))) {
+        const fn = AC_FAN_NAMES[Number(t.fan)];
+        if (fn && Number(t.fan) > 0) fanTxt = ' · ' + fn;
+      }
+      return modeTxt + (tempTxt ? (' · ' + tempTxt) : '') + fanTxt;
+    }
+
+    function renderAcTimersList(st) {
+      const wrap = document.getElementById('acTimersWrap');
+      const banner = document.getElementById('acTimerActiveBanner');
+      const txt = document.getElementById('acTimerActiveText');
+      const cancelAllBtn = document.getElementById('acTimerCancelAllBtn');
+      const list = document.getElementById('acTimersList');
+      if (!wrap && !banner) return;
+
+      const count = st && st.count ? st.count : 0;
+      if (count <= 0) {
+        if (wrap) wrap.style.display = 'none';
+        if (banner && !wrap) banner.style.display = 'none';
+        if (list) list.innerHTML = '';
+        return;
+      }
+
+      if (wrap) wrap.style.display = 'flex';
+      if (banner) banner.style.display = 'flex';
+      if (txt) {
+        txt.textContent = count === 1
+          ? '1 timer programado'
+          : (count + ' timers programados (máx. 6)');
+      }
+      if (cancelAllBtn) {
+        cancelAllBtn.style.display = count >= 2 ? '' : 'none';
+      }
+      if (!list) return;
+
+      const htmlParts = [];
+      for (let i = 0; i < st.timers.length; i++) {
+        const t = st.timers[i];
+        const isOn = t.action === 'on';
+        const actCls = isOn ? 'is-on' : 'is-off';
+        const actLbl = isOn ? 'ON' : 'OFF';
+        const summary = fmtAcTimerModeSummary(t);
+        const safeId = escMd(t.id);
+        htmlParts.push(
+          '<div class="ac-timer-row ' + actCls + '">' +
+            '<span class="ac-timer-row-badge ' + actCls + '">' +
+              '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>' +
+              '<span>' + actLbl + '</span>' +
+            '</span>' +
+            '<div class="ac-timer-row-info">' +
+              '<div class="ac-timer-row-top">' +
+                '<span class="ac-timer-row-clock">' + escMd(fmtAcClock(t.triggerAt)) + '</span>' +
+                '<span class="ac-timer-row-cd">' + escMd(fmtAcTimerCountdown(t.remainingSec)) + '</span>' +
+              '</div>' +
+              '<div class="ac-timer-row-sub">' + escMd(summary) + '</div>' +
+            '</div>' +
+            '<button type="button" class="ac-timer-row-del" data-timer-id="' + safeId + '" aria-label="Cancelar timer" title="Cancelar">&#10005;</button>' +
+          '</div>'
+        );
+      }
+      list.innerHTML = htmlParts.join('');
+      list.querySelectorAll('.ac-timer-row-del[data-timer-id]').forEach(function (delBtn) {
+        delBtn.onclick = function () {
+          cancelAcTimerByIdUi(delBtn.getAttribute('data-timer-id'));
+        };
+      });
     }
 
     function refreshAcTimerBadge() {
@@ -910,27 +1046,23 @@
       const st = readNativeAcTimerState();
       if (btn) {
         btn.classList.remove('is-armed-off', 'is-armed-on');
-        if (st.active) {
+        if (st.active && st.count > 0) {
           const isOff = st.action !== 'on';
           btn.classList.add(isOff ? 'is-armed-off' : 'is-armed-on');
-          const minsLeft = Math.max(1, Math.ceil((st.remainingSec || 0) / 60));
-          const shortLbl = minsLeft >= 60 ? (Math.floor(minsLeft / 60) + 'h' + (minsLeft % 60 > 0 ? (minsLeft % 60) : '')) : (minsLeft + 'm');
-          btn.textContent = (isOff ? 'Off ' : 'On ') + shortLbl;
+          if (st.count >= 2) {
+            btn.textContent = st.count + ' Timers';
+          } else {
+            const minsLeft = Math.max(1, Math.ceil((st.remainingSec || 0) / 60));
+            const shortLbl = minsLeft >= 60
+              ? (Math.floor(minsLeft / 60) + 'h' + (minsLeft % 60 > 0 ? (minsLeft % 60) : ''))
+              : (minsLeft + 'm');
+            btn.textContent = (isOff ? 'Apagar ' : 'Prender ') + shortLbl;
+          }
         } else {
           btn.textContent = 'Timer';
         }
       }
-      const banner = document.getElementById('acTimerActiveBanner');
-      const txt = document.getElementById('acTimerActiveText');
-      if (banner && txt) {
-        if (st.active) {
-          const verb = st.action === 'on' ? 'Encender' : 'Apagar';
-          txt.textContent = verb + ' en ' + fmtAcTimerCountdown(st.remainingSec) + ' · ' + fmtAcClock(st.triggerAt);
-          banner.style.display = 'flex';
-        } else {
-          banner.style.display = 'none';
-        }
-      }
+      renderAcTimersList(st);
     }
 
     function startAcTimerUiTick() {
@@ -969,7 +1101,7 @@
       if (eta) eta.textContent = '→ ' + fmtAcClock(Date.now() + acTimerMinutes * 60000);
       if (confirmBtn) {
         confirmBtn.classList.toggle('is-off', acTimerAction === 'off');
-        confirmBtn.textContent = (acTimerAction === 'off' ? 'Programar apagado (' : 'Programar encendido (') + durTxt + ')';
+        confirmBtn.textContent = (acTimerAction === 'off' ? 'Agregar apagado (' : 'Agregar encendido (') + durTxt + ')';
       }
       refreshAcTimerBadge();
     }
@@ -1006,6 +1138,11 @@
         showToast('Disponible solo en la App Android (IR)');
         return;
       }
+      const curState = readNativeAcTimerState();
+      if (curState.count >= 6) {
+        showToast('Máximo 6 timers simultáneos', 'warn');
+        return;
+      }
       try {
         const raw = window.PCMonitorNative.setAcTimer(
           acTimerAction, acTimerMinutes,
@@ -1017,8 +1154,7 @@
           nativeVibrate('default', [35]);
           const verb = acTimerAction === 'on' ? 'Encender' : 'Apagar';
           showToast('Timer: ' + verb + ' aire a las ' + fmtAcClock(res.triggerAt));
-          closeAcTimerModal();
-          refreshAcTimerBadge();
+          renderAcTimerModal();
         } else {
           showToast((res && res.message) ? res.message : 'No se pudo programar el timer');
         }
@@ -1027,14 +1163,41 @@
       }
     }
 
-    function cancelAcTimerUi() {
+    function cancelAcTimerByIdUi(timerId) {
+      const id = String(timerId || '').trim();
+      if (!id || !IS_NATIVE_APK || !window.PCMonitorNative) return;
+      if (typeof window.PCMonitorNative.cancelAcTimerById !== 'function') {
+        showToast('Actualizá la app para cancelar individualmente');
+        return;
+      }
+      try {
+        const raw = window.PCMonitorNative.cancelAcTimerById(id);
+        let res = null;
+        try { res = JSON.parse(raw || '{}'); } catch (err) {}
+        if (!res || res.ok !== false) {
+          nativeVibrate('default', [22]);
+          showToast('Timer cancelado');
+        } else {
+          showToast(res.message || 'No se pudo cancelar el timer');
+        }
+        renderAcTimerModal();
+      } catch (e) {
+        showToast('Error al cancelar el timer');
+      }
+    }
+
+    function cancelAllAcTimersUi() {
       if (!IS_NATIVE_APK || typeof window.PCMonitorNative.cancelAcTimer !== 'function') return;
       try {
         window.PCMonitorNative.cancelAcTimer();
         nativeVibrate('default', [25]);
-        showToast('Temporizador cancelado');
+        showToast('Todos los timers cancelados');
         renderAcTimerModal();
       } catch (e) {}
+    }
+
+    function cancelAcTimerUi() {
+      cancelAllAcTimersUi();
     }
 
     function openIrRemoteModal() {
@@ -2438,6 +2601,19 @@
       syncStadiumOverlay(lastWidgetsData);
     }
 
+    function stadiumTeamGlowRgba(teamObj, fallbackRgba) {
+      if (!teamObj || !teamObj.color) return fallbackRgba;
+      const hex = String(teamObj.color).trim().replace(/^#/, '');
+      if (!/^[0-9a-f]{6}$/i.test(hex)) return fallbackRgba;
+      const n = parseInt(hex, 16);
+      const r = (n >> 16) & 255;
+      const g = (n >> 8) & 255;
+      const b = n & 255;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum < 32) return fallbackRgba;
+      return 'rgba(' + r + ', ' + g + ', ' + b + ', 0.34)';
+    }
+
     function syncStadiumOverlay(w) {
       const overlay = document.getElementById('stadiumOverlay');
       if (!overlay || !overlay.classList.contains('open') || !stadiumMatchId || !w) return;
@@ -2464,15 +2640,28 @@
       }
       stadiumLastRenderSig = renderSig;
 
+      overlay.classList.toggle('is-live', isLive);
+      overlay.classList.toggle('is-post', isPost);
+      overlay.style.setProperty('--st-home-glow', stadiumTeamGlowRgba(home.team, 'rgba(77, 179, 136, 0.30)'));
+      overlay.style.setProperty('--st-away-glow', stadiumTeamGlowRgba(away.team, 'rgba(90, 155, 246, 0.30)'));
+
       document.getElementById('stadiumTourneyTag').textContent = found.tag || 'PARTIDO';
       document.getElementById('stadiumHomeName').textContent = (home.team && (home.team.shortDisplayName || home.team.displayName)) || 'Local';
       document.getElementById('stadiumAwayName').textContent = (away.team && (away.team.shortDisplayName || away.team.displayName)) || 'Visitante';
-      document.getElementById('stadiumScore').textContent = `${hScore} - ${aScore}`;
+      const scoreEl = document.getElementById('stadiumScore');
+      if (scoreEl) {
+        scoreEl.innerHTML =
+          '<span class="stadium-score-num">' + escMd(hScore) + '</span>' +
+          '<span class="stadium-score-sep">–</span>' +
+          '<span class="stadium-score-num">' + escMd(aScore) + '</span>';
+      }
 
       const hLogo = safeHttpUrl(getCompLogo(home));
       const aLogo = safeHttpUrl(getCompLogo(away));
       const hImg = document.getElementById('stadiumHomeLogo');
       const aImg = document.getElementById('stadiumAwayLogo');
+      const hHalo = document.getElementById('stadiumHomeHalo');
+      const aHalo = document.getElementById('stadiumAwayHalo');
       if (hImg) {
         const nextH = hLogo || '';
         if (hImg.getAttribute('data-src') !== nextH) {
@@ -2481,6 +2670,7 @@
         }
         hImg.style.display = nextH ? 'block' : 'none';
       }
+      if (hHalo) hHalo.classList.toggle('has-logo', !!hLogo);
       if (aImg) {
         const nextA = aLogo || '';
         if (aImg.getAttribute('data-src') !== nextA) {
@@ -2489,12 +2679,13 @@
         }
         aImg.style.display = nextA ? 'block' : 'none';
       }
+      if (aHalo) aHalo.classList.toggle('has-logo', !!aLogo);
 
       const pill = document.getElementById('stadiumClockPill');
       if (pill) {
         if (isLive) {
-          pill.className = 'stadium-clock-pill';
-          pill.textContent = 'EN VIVO · ' + (st.shortDetail || '');
+          pill.className = 'stadium-clock-pill is-live';
+          pill.textContent = 'EN VIVO' + (st.shortDetail ? (' · ' + st.shortDetail) : '');
         } else if (isPost) {
           pill.className = 'stadium-clock-pill post';
           pill.textContent = 'FINAL';
@@ -2512,17 +2703,44 @@
 
       const evStrip = document.getElementById('stadiumEvents');
       if (evStrip) {
-        const details = Array.isArray(comp.details) ? comp.details.slice(-6) : [];
-        evStrip.innerHTML = details.map(dt => {
+        const details = Array.isArray(comp.details) ? comp.details.slice(-8) : [];
+        const homeId = (home.team && home.team.id !== undefined) ? String(home.team.id) : '';
+        const awayId = (away.team && away.team.id !== undefined) ? String(away.team.id) : '';
+        const buildChip = function (dt) {
           const clk = (dt.clock && dt.clock.displayValue) ? dt.clock.displayValue : '';
-          const ath = (dt.athletesInvolved && dt.athletesInvolved[0] && dt.athletesInvolved[0].displayName) || '';
+          const ath = (dt.athletesInvolved && dt.athletesInvolved[0] && (dt.athletesInvolved[0].shortName || dt.athletesInvolved[0].displayName)) || '';
           const typeTxt = (dt.type && dt.type.text) || '';
           let icon = '•';
-          if (dt.scoringPlay) icon = '⚽';
-          else if (dt.redCard || /red/i.test(typeTxt)) icon = '🟥';
-          else if (dt.yellowCard || /yellow/i.test(typeTxt)) icon = '🟨';
-          return `<span class="stadium-ev-chip">${icon} ${escMd(clk)} ${escMd(ath || typeTxt)}</span>`;
-        }).join('');
+          let chipCls = 'stadium-ev-chip';
+          if (dt.scoringPlay || /goal|gol/i.test(typeTxt)) { icon = '⚽'; chipCls += ' is-goal'; }
+          else if (dt.redCard || /red/i.test(typeTxt)) { icon = '🟥'; chipCls += ' is-red'; }
+          else if (dt.yellowCard || /yellow/i.test(typeTxt)) { icon = '🟨'; chipCls += ' is-yellow'; }
+          return '<span class="' + chipCls + '">' +
+            '<span>' + icon + '</span>' +
+            (clk ? ('<span class="stadium-ev-min">' + escMd(clk) + '</span>') : '') +
+            '<span class="stadium-ev-name">' + escMd(ath || typeTxt) + '</span>' +
+          '</span>';
+        };
+        const homeChips = [];
+        const awayChips = [];
+        const unaligned = [];
+        for (let i = 0; i < details.length; i++) {
+          const dt = details[i];
+          const dtTeamId = (dt && dt.team && dt.team.id !== undefined) ? String(dt.team.id) : '';
+          if (homeId && dtTeamId === homeId) homeChips.push(buildChip(dt));
+          else if (awayId && dtTeamId === awayId) awayChips.push(buildChip(dt));
+          else unaligned.push(buildChip(dt));
+        }
+        if (homeChips.length || awayChips.length) {
+          evStrip.innerHTML =
+            '<div class="stadium-ev-grid">' +
+              '<div class="stadium-ev-col home">' + homeChips.join('') + '</div>' +
+              '<div class="stadium-ev-col away">' + awayChips.join('') + '</div>' +
+            '</div>' +
+            (unaligned.length ? ('<div class="stadium-ev-wrap" style="margin-top:6px;">' + unaligned.join('') + '</div>') : '');
+        } else {
+          evStrip.innerHTML = '<div class="stadium-ev-wrap">' + unaligned.join('') + '</div>';
+        }
       }
 
       if (stadiumLastScoreSig && scoreSig !== stadiumLastScoreSig && isLive) {
@@ -2598,7 +2816,10 @@
         return;
       }
       const stick = (list.scrollHeight - list.scrollTop - list.clientHeight) < 40;
-      list.innerHTML = tl.map(x => `<div class="sed-ev ${x.meta.cls}"><span class="sed-min">${escMd(x.clk)}</span><span class="sed-ico">${x.meta.icon}</span><span class="sed-txt">${escMd(x.txt)}${x.team ? `<span class="sed-team">${escMd(x.team)}</span>` : ''}</span></div>`).join('');
+      list.innerHTML = tl.map(x => {
+        const cls = x.meta.cls || (x.meta.label === 'Amarilla' ? 'yellow' : '');
+        return `<div class="sed-ev ${cls}"><span class="sed-min">${escMd(x.clk)}</span><span class="sed-ico">${x.meta.icon}</span><span class="sed-txt">${escMd(x.txt)}${x.team ? `<span class="sed-team">${escMd(x.team)}</span>` : ''}</span></div>`;
+      }).join('');
       if (stick) list.scrollTop = list.scrollHeight;
     }
 

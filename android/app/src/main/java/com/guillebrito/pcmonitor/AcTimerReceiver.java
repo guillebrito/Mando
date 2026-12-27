@@ -7,16 +7,21 @@ import android.content.SharedPreferences;
 import android.hardware.ConsumerIrManager;
 import android.os.PowerManager;
 
+import org.json.JSONObject;
+
+import java.util.List;
+
 /**
  * Fires discrete Kelvinator/Gree 128-bit AC IR bursts even when the phone is locked or in Doze.
  */
 public class AcTimerReceiver extends BroadcastReceiver {
 
     @Override
-    public void onReceive(final Context context, Intent intent) {
+    public void onReceive(final Context context, final Intent intent) {
         if (context == null) return;
         final PendingResult pending = goAsync();
         final Context appCtx = context.getApplicationContext();
+        final String timerId = (intent != null) ? intent.getStringExtra(PCMonitorBridge.EXTRA_TIMER_ID) : null;
 
         new Thread(new Runnable() {
             @Override
@@ -32,21 +37,64 @@ public class AcTimerReceiver extends BroadcastReceiver {
 
                     SharedPreferences prefs = appCtx.getSharedPreferences(
                             PCMonitorBridge.PREFS_NAME, Context.MODE_PRIVATE);
-                    long triggerAt = prefs.getLong(PCMonitorBridge.KEY_AC_TIMER_TRIGGER, 0L);
-                    if (triggerAt <= 0L) {
+
+                    boolean found = false;
+                    boolean powerOn = false;
+                    int mode = 1;
+                    int temp = 24;
+                    int fan = 0;
+                    boolean swing = false;
+                    boolean turbo = false;
+                    boolean light = true;
+                    boolean xfan = false;
+
+                    synchronized (PCMonitorBridge.acTimersLock) {
+                        if (timerId != null && !timerId.isEmpty()) {
+                            List<JSONObject> timers = PCMonitorBridge.loadAcTimersRawLocked(prefs);
+                            boolean removed = false;
+                            for (int i = timers.size() - 1; i >= 0; i--) {
+                                JSONObject obj = timers.get(i);
+                                if (timerId.equals(obj.optString("id", ""))) {
+                                    if (!found) {
+                                        found = true;
+                                        powerOn = "on".equalsIgnoreCase(obj.optString("action", "off"));
+                                        mode = obj.optInt("mode", 1);
+                                        temp = obj.optInt("temp", 24);
+                                        fan = obj.optInt("fan", 0);
+                                        swing = obj.optBoolean("swing", false);
+                                        turbo = obj.optBoolean("turbo", false);
+                                        light = obj.optBoolean("light", true);
+                                        xfan = obj.optBoolean("xfan", false);
+                                    }
+                                    timers.remove(i);
+                                    removed = true;
+                                }
+                            }
+                            if (removed) {
+                                PCMonitorBridge.saveAcTimersLocked(prefs, timers);
+                            }
+                        } else {
+                            // Legacy single-timer fallback
+                            long triggerAt = prefs.getLong(PCMonitorBridge.KEY_AC_TIMER_TRIGGER, 0L);
+                            if (triggerAt > 0L) {
+                                found = true;
+                                String action = prefs.getString(PCMonitorBridge.KEY_AC_TIMER_ACTION, "off");
+                                powerOn = "on".equalsIgnoreCase(action);
+                                mode = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_MODE, 1);
+                                temp = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_TEMP, 24);
+                                fan = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_FAN, 0);
+                                swing = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_SWING, false);
+                                turbo = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_TURBO, false);
+                                light = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_LIGHT, true);
+                                xfan = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_XFAN, false);
+                                PCMonitorBridge.clearLegacyAcTimerKeysLocked(prefs);
+                            }
+                        }
+                    }
+
+                    if (!found) {
                         return;
                     }
-                    String action = prefs.getString(PCMonitorBridge.KEY_AC_TIMER_ACTION, "off");
-                    boolean powerOn = "on".equalsIgnoreCase(action);
-                    int mode = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_MODE, 1);
-                    int temp = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_TEMP, 24);
-                    int fan = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_FAN, 0);
-                    boolean swing = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_SWING, false);
-                    boolean turbo = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_TURBO, false);
-                    boolean light = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_LIGHT, true);
-                    boolean xfan = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_XFAN, false);
-
-                    prefs.edit().putLong(PCMonitorBridge.KEY_AC_TIMER_TRIGGER, 0L).commit();
 
                     ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
                     if (ir != null && ir.hasIrEmitter()) {

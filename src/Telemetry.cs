@@ -897,6 +897,7 @@ namespace PCMonitor
             bool phoneUsbTetherOn = UsbPhoneWatcher.IsUsbTetheringActiveOnWindows();
             bool bluetoothOn = BluetoothManager.GetCachedRadioOn(false);
             List<GameLauncherManager.RunningGameInfo> runningGames = GameLauncherManager.DetectRunningGames(gameCandidateProcs);
+            DisplayBrightnessManager.UpdateRunningGames(runningGames);
             lock (StatsLock)
             {
                 AppSteam = steamOpen;

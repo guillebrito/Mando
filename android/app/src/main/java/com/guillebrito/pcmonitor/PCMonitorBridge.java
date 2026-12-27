@@ -50,9 +50,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
@@ -91,6 +94,21 @@ public class PCMonitorBridge {
     static final String KEY_AC_TIMER_TURBO = "ac_timer_turbo";
     static final String KEY_AC_TIMER_LIGHT = "ac_timer_light";
     static final String KEY_AC_TIMER_XFAN = "ac_timer_xfan";
+    static final String KEY_AC_TIMERS_JSON = "ac_timers_json";
+    static final String EXTRA_TIMER_ID = "ac_timer_id";
+    static final String EXTRA_TIMER_REQ_CODE = "ac_timer_req_code";
+    static final String EXTRA_TIMER_ACTION = "ac_timer_action";
+    static final String EXTRA_TIMER_MODE = "ac_timer_mode";
+    static final String EXTRA_TIMER_TEMP = "ac_timer_temp";
+    static final String EXTRA_TIMER_FAN = "ac_timer_fan";
+    static final String EXTRA_TIMER_SWING = "ac_timer_swing";
+    static final String EXTRA_TIMER_TURBO = "ac_timer_turbo";
+    static final String EXTRA_TIMER_LIGHT = "ac_timer_light";
+    static final String EXTRA_TIMER_XFAN = "ac_timer_xfan";
+    static final int MAX_AC_TIMERS = 6;
+    static final int AC_TIMER_REQ_CODE_MIN = 4100;
+    static final int AC_TIMER_REQ_CODE_MAX = 4199;
+    static final Object acTimersLock = new Object();
     static final String KEY_AC_LAST_POWER = "ac_last_power";
     static final String KEY_AC_LAST_MODE = "ac_last_mode";
     static final String KEY_AC_LAST_TEMP = "ac_last_temp";
@@ -776,6 +794,48 @@ public class PCMonitorBridge {
         return lan192;
     }
 
+    public void pushAmbientLuxToPc(final float lux) {
+        if (destroyed || lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) return;
+        try {
+            httpPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (destroyed) return;
+                    HttpURLConnection conn = null;
+                    try {
+                        String base = getServerUrl();
+                        if (base == null || base.isEmpty()) return;
+                        String luxStr = String.format(Locale.US, "%.1f", lux);
+                        URL url = new URL(base + "/api/display/lux?lux=" + luxStr);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setConnectTimeout(1500);
+                        conn.setReadTimeout(1500);
+                        conn.setDoOutput(false);
+                        conn.setRequestProperty("Content-Length", "0");
+                        conn.setRequestProperty("User-Agent", USER_AGENT);
+                        conn.getResponseCode();
+                        try {
+                            InputStream is = conn.getInputStream();
+                            if (is != null) is.close();
+                        } catch (Exception ignored) {
+                        }
+                    } catch (Exception ignored) {
+                        // Quietly ignore when PC is unreachable
+                    } finally {
+                        if (conn != null) {
+                            try {
+                                conn.disconnect();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
     @JavascriptInterface
     public void httpGetAsync(final String reqId, final String url) {
         if (destroyed) return;
@@ -1347,13 +1407,215 @@ public class PCMonitorBridge {
         }
     }
 
-    private PendingIntent buildAcTimerPendingIntent() {
-        Intent intent = new Intent(appContext, AcTimerReceiver.class);
+    private static PendingIntent buildAcTimerPendingIntentStatic(
+            Context ctx, int reqCode, String timerId, JSONObject timerObj) {
+        Intent intent = new Intent(ctx, AcTimerReceiver.class);
+        if (timerId != null && !timerId.isEmpty()) {
+            intent.putExtra(EXTRA_TIMER_ID, timerId);
+        }
+        intent.putExtra(EXTRA_TIMER_REQ_CODE, reqCode);
+        if (timerObj != null) {
+            intent.putExtra(EXTRA_TIMER_ACTION, timerObj.optString("action", "off"));
+            intent.putExtra(EXTRA_TIMER_MODE, timerObj.optInt("mode", 1));
+            intent.putExtra(EXTRA_TIMER_TEMP, timerObj.optInt("temp", 24));
+            intent.putExtra(EXTRA_TIMER_FAN, timerObj.optInt("fan", 0));
+            intent.putExtra(EXTRA_TIMER_SWING, timerObj.optBoolean("swing", false));
+            intent.putExtra(EXTRA_TIMER_TURBO, timerObj.optBoolean("turbo", false));
+            intent.putExtra(EXTRA_TIMER_LIGHT, timerObj.optBoolean("light", true));
+            intent.putExtra(EXTRA_TIMER_XFAN, timerObj.optBoolean("xfan", false));
+        }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        return PendingIntent.getBroadcast(appContext, AC_TIMER_REQ_CODE, intent, flags);
+        return PendingIntent.getBroadcast(ctx, reqCode, intent, flags);
+    }
+
+    private static PendingIntent buildLegacyAcTimerPendingIntentStatic(Context ctx) {
+        Intent intent = new Intent(ctx, AcTimerReceiver.class);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(ctx, AC_TIMER_REQ_CODE, intent, flags);
+    }
+
+    private static void scheduleAlarmStatic(AlarmManager am, Context ctx, long triggerAt, PendingIntent pi) {
+        try {
+            Intent showIntent = new Intent(ctx, MainActivity.class);
+            int showFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                showFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent showPi = PendingIntent.getActivity(ctx, AC_TIMER_REQ_CODE + 1, showIntent, showFlags);
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showPi), pi);
+        } catch (SecurityException se) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        }
+    }
+
+    private static int pickUnusedAcTimerReqCode(List<JSONObject> timers) {
+        Set<Integer> used = new HashSet<Integer>();
+        for (int i = 0; i < timers.size(); i++) {
+            used.add(timers.get(i).optInt("reqCode", -1));
+        }
+        for (int code = AC_TIMER_REQ_CODE_MIN; code <= AC_TIMER_REQ_CODE_MAX; code++) {
+            if (!used.contains(code)) {
+                return code;
+            }
+        }
+        return AC_TIMER_REQ_CODE_MIN;
+    }
+
+    private static void sortAcTimersAsc(List<JSONObject> timers) {
+        Collections.sort(timers, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject a, JSONObject b) {
+                long ta = a.optLong("triggerAt", 0L);
+                long tb = b.optLong("triggerAt", 0L);
+                if (ta < tb) return -1;
+                if (ta > tb) return 1;
+                return a.optString("id", "").compareTo(b.optString("id", ""));
+            }
+        });
+    }
+
+    static void clearLegacyAcTimerKeysLocked(SharedPreferences sp) {
+        sp.edit()
+                .remove(KEY_AC_TIMER_TRIGGER)
+                .remove(KEY_AC_TIMER_ACTION)
+                .remove(KEY_AC_TIMER_MODE)
+                .remove(KEY_AC_TIMER_TEMP)
+                .remove(KEY_AC_TIMER_FAN)
+                .remove(KEY_AC_TIMER_SWING)
+                .remove(KEY_AC_TIMER_TURBO)
+                .remove(KEY_AC_TIMER_LIGHT)
+                .remove(KEY_AC_TIMER_XFAN)
+                .commit();
+    }
+
+    static List<JSONObject> loadAcTimersRawLocked(SharedPreferences sp) {
+        List<JSONObject> list = new ArrayList<JSONObject>();
+        String raw = sp.getString(KEY_AC_TIMERS_JSON, null);
+        if (raw == null || raw.trim().isEmpty()) {
+            return list;
+        }
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null && obj.optLong("triggerAt", 0L) > 0L) {
+                    list.add(obj);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    static void saveAcTimersLocked(SharedPreferences sp, List<JSONObject> timers) {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < timers.size(); i++) {
+            arr.put(timers.get(i));
+        }
+        sp.edit().putString(KEY_AC_TIMERS_JSON, arr.toString()).commit();
+    }
+
+    private static List<JSONObject> loadPruneAndMigrateAcTimersLocked(Context ctx, SharedPreferences sp, long now) {
+        List<JSONObject> rawList = loadAcTimersRawLocked(sp);
+        List<JSONObject> active = new ArrayList<JSONObject>();
+        boolean dirty = false;
+
+        for (int i = 0; i < rawList.size(); i++) {
+            JSONObject obj = rawList.get(i);
+            long trig = obj.optLong("triggerAt", 0L);
+            if (trig > now) {
+                active.add(obj);
+            } else {
+                dirty = true;
+            }
+        }
+
+        long legacyTrigger = sp.getLong(KEY_AC_TIMER_TRIGGER, 0L);
+        if (legacyTrigger != 0L) {
+            if (legacyTrigger > now && active.size() < MAX_AC_TIMERS) {
+                try {
+                    int reqCode = pickUnusedAcTimerReqCode(active);
+                    String id = "t_" + legacyTrigger + "_" + reqCode;
+                    String act = "on".equalsIgnoreCase(sp.getString(KEY_AC_TIMER_ACTION, "off")) ? "on" : "off";
+                    JSONObject migrated = new JSONObject();
+                    migrated.put("id", id);
+                    migrated.put("reqCode", reqCode);
+                    migrated.put("triggerAt", legacyTrigger);
+                    migrated.put("action", act);
+                    migrated.put("mode", Math.max(0, Math.min(4, sp.getInt(KEY_AC_TIMER_MODE, 1))));
+                    migrated.put("temp", Math.max(16, Math.min(30, sp.getInt(KEY_AC_TIMER_TEMP, 24))));
+                    migrated.put("fan", Math.max(0, Math.min(3, sp.getInt(KEY_AC_TIMER_FAN, 0))));
+                    migrated.put("swing", sp.getBoolean(KEY_AC_TIMER_SWING, false));
+                    migrated.put("turbo", sp.getBoolean(KEY_AC_TIMER_TURBO, false));
+                    migrated.put("light", sp.getBoolean(KEY_AC_TIMER_LIGHT, true));
+                    migrated.put("xfan", sp.getBoolean(KEY_AC_TIMER_XFAN, false));
+
+                    AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+                    if (am != null) {
+                        am.cancel(buildLegacyAcTimerPendingIntentStatic(ctx));
+                        PendingIntent pi = buildAcTimerPendingIntentStatic(ctx, reqCode, id, migrated);
+                        scheduleAlarmStatic(am, ctx, legacyTrigger, pi);
+                    }
+                    active.add(migrated);
+                    dirty = true;
+                } catch (Exception ignored) {
+                }
+            }
+            clearLegacyAcTimerKeysLocked(sp);
+        }
+
+        sortAcTimersAsc(active);
+        if (dirty) {
+            saveAcTimersLocked(sp, active);
+        }
+        return active;
+    }
+
+    private static JSONObject buildAcTimerStateJsonLocked(List<JSONObject> active, long now) {
+        JSONObject root = new JSONObject();
+        JSONArray arr = new JSONArray();
+        try {
+            for (int i = 0; i < active.size(); i++) {
+                JSONObject src = active.get(i);
+                JSONObject copy = new JSONObject(src.toString());
+                long trig = copy.optLong("triggerAt", 0L);
+                long remSec = Math.max(0L, (trig - now) / 1000L);
+                copy.put("remainingSec", remSec);
+                arr.put(copy);
+            }
+            root.put("timers", arr);
+            root.put("count", active.size());
+            if (!active.isEmpty()) {
+                JSONObject soonest = arr.getJSONObject(0);
+                root.put("active", true);
+                root.put("id", soonest.optString("id", ""));
+                root.put("reqCode", soonest.optInt("reqCode", 0));
+                root.put("action", soonest.optString("action", "off"));
+                root.put("triggerAt", soonest.optLong("triggerAt", 0L));
+                root.put("remainingSec", soonest.optLong("remainingSec", 0L));
+                root.put("mode", soonest.optInt("mode", 1));
+                root.put("temp", soonest.optInt("temp", 24));
+                root.put("fan", soonest.optInt("fan", 0));
+                root.put("swing", soonest.optBoolean("swing", false));
+                root.put("turbo", soonest.optBoolean("turbo", false));
+                root.put("light", soonest.optBoolean("light", true));
+                root.put("xfan", soonest.optBoolean("xfan", false));
+            } else {
+                root.put("active", false);
+            }
+        } catch (Exception ignored) {
+        }
+        return root;
     }
 
     @JavascriptInterface
@@ -1370,6 +1632,9 @@ public class PCMonitorBridge {
         try {
             String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
             int mins = Math.max(1, Math.min(720, minutes));
+            int clampedMode = Math.max(0, Math.min(4, mode));
+            int clampedTemp = Math.max(16, Math.min(30, tempC));
+            int clampedFan = Math.max(0, Math.min(3, fan));
             if (!hasIrEmitter()) {
                 return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
             }
@@ -1378,80 +1643,138 @@ public class PCMonitorBridge {
                 return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
             }
 
-            long triggerAt = System.currentTimeMillis() + (mins * 60000L);
-            prefs.edit()
-                    .putLong(KEY_AC_TIMER_TRIGGER, triggerAt)
-                    .putString(KEY_AC_TIMER_ACTION, act)
-                    .putInt(KEY_AC_TIMER_MODE, Math.max(0, Math.min(4, mode)))
-                    .putInt(KEY_AC_TIMER_TEMP, Math.max(16, Math.min(30, tempC)))
-                    .putInt(KEY_AC_TIMER_FAN, Math.max(0, Math.min(3, fan)))
-                    .putBoolean(KEY_AC_TIMER_SWING, swing)
-                    .putBoolean(KEY_AC_TIMER_TURBO, turbo)
-                    .putBoolean(KEY_AC_TIMER_LIGHT, light)
-                    .putBoolean(KEY_AC_TIMER_XFAN, xfan)
-                    .commit();
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                if (active.size() >= MAX_AC_TIMERS) {
+                    JSONObject err = buildAcTimerStateJsonLocked(active, now);
+                    err.put("ok", false);
+                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
+                    return err.toString();
+                }
 
-            PendingIntent pi = buildAcTimerPendingIntent();
-            try {
-                Intent showIntent = new Intent(appContext, MainActivity.class);
-                int showFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    showFlags |= PendingIntent.FLAG_IMMUTABLE;
-                }
-                PendingIntent showPi = PendingIntent.getActivity(appContext, AC_TIMER_REQ_CODE + 1, showIntent, showFlags);
-                am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showPi), pi);
-            } catch (SecurityException se) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                }
+                int reqCode = pickUnusedAcTimerReqCode(active);
+                long triggerAt = now + (mins * 60000L);
+                String id = "t_" + now + "_" + reqCode;
+
+                JSONObject timer = new JSONObject();
+                timer.put("id", id);
+                timer.put("reqCode", reqCode);
+                timer.put("triggerAt", triggerAt);
+                timer.put("action", act);
+                timer.put("mode", clampedMode);
+                timer.put("temp", clampedTemp);
+                timer.put("fan", clampedFan);
+                timer.put("swing", swing);
+                timer.put("turbo", turbo);
+                timer.put("light", light);
+                timer.put("xfan", xfan);
+
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id, timer);
+                scheduleAlarmStatic(am, appContext, triggerAt, pi);
+
+                active.add(timer);
+                sortAcTimersAsc(active);
+                saveAcTimersLocked(prefs, active);
+
+                JSONObject resp = buildAcTimerStateJsonLocked(active, now);
+                resp.put("ok", true);
+                resp.put("id", id);
+                resp.put("reqCode", reqCode);
+                resp.put("action", act);
+                resp.put("triggerAt", triggerAt);
+                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
+                return resp.toString();
             }
-
-            long remSec = Math.max(0L, (triggerAt - System.currentTimeMillis()) / 1000L);
-            return "{\"ok\":true,\"active\":true,\"action\":\"" + act
-                    + "\",\"triggerAt\":" + triggerAt
-                    + ",\"remainingSec\":" + remSec + "}";
         } catch (Exception e) {
-            try {
-                prefs.edit().putLong(KEY_AC_TIMER_TRIGGER, 0L).commit();
-            } catch (Exception ignored) {
-            }
             return "{\"ok\":false,\"message\":\"No se pudo programar el temporizador\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String cancelAcTimerById(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return "{\"ok\":false,\"message\":\"ID inválido\"}";
+        }
+        String targetId = id.trim();
+        try {
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+                boolean removed = false;
+                for (int i = active.size() - 1; i >= 0; i--) {
+                    JSONObject obj = active.get(i);
+                    if (targetId.equals(obj.optString("id", ""))) {
+                        int reqCode = obj.optInt("reqCode", -1);
+                        if (reqCode >= 0) {
+                            PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, targetId, null);
+                            if (am != null) {
+                                am.cancel(pi);
+                            }
+                            try { pi.cancel(); } catch (Exception ignored) {}
+                        }
+                        active.remove(i);
+                        removed = true;
+                    }
+                }
+                if (removed) {
+                    saveAcTimersLocked(prefs, active);
+                }
+                JSONObject resp = buildAcTimerStateJsonLocked(active, now);
+                resp.put("ok", true);
+                resp.put("removed", removed);
+                return resp.toString();
+            }
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"No se pudo cancelar el temporizador\"}";
         }
     }
 
     @JavascriptInterface
     public String cancelAcTimer() {
         try {
-            AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) {
-                am.cancel(buildAcTimerPendingIntent());
+            synchronized (acTimersLock) {
+                AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+                List<JSONObject> all = loadAcTimersRawLocked(prefs);
+                for (int i = 0; i < all.size(); i++) {
+                    JSONObject obj = all.get(i);
+                    int reqCode = obj.optInt("reqCode", -1);
+                    String id = obj.optString("id", "");
+                    if (reqCode >= 0) {
+                        PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id, null);
+                        if (am != null) {
+                            am.cancel(pi);
+                        }
+                        try { pi.cancel(); } catch (Exception ignored) {}
+                    }
+                }
+                PendingIntent legacyPi = buildLegacyAcTimerPendingIntentStatic(appContext);
+                if (am != null) {
+                    am.cancel(legacyPi);
+                }
+                try { legacyPi.cancel(); } catch (Exception ignored) {}
+
+                prefs.edit().remove(KEY_AC_TIMERS_JSON).commit();
+                clearLegacyAcTimerKeysLocked(prefs);
+                return "{\"ok\":true,\"active\":false,\"count\":0,\"timers\":[]}";
             }
-            prefs.edit().putLong(KEY_AC_TIMER_TRIGGER, 0L).commit();
-            return "{\"ok\":true,\"active\":false}";
         } catch (Exception ignored) {
-            return "{\"ok\":false,\"active\":false}";
+            return "{\"ok\":false,\"active\":false,\"count\":0,\"timers\":[]}";
         }
     }
 
     @JavascriptInterface
     public String getAcTimerState() {
         try {
-            long triggerAt = prefs.getLong(KEY_AC_TIMER_TRIGGER, 0L);
-            long now = System.currentTimeMillis();
-            if (triggerAt > now) {
-                String act = prefs.getString(KEY_AC_TIMER_ACTION, "off");
-                long remSec = Math.max(0L, (triggerAt - now) / 1000L);
-                return "{\"active\":true,\"action\":\"" + ("on".equalsIgnoreCase(act) ? "on" : "off")
-                        + "\",\"triggerAt\":" + triggerAt
-                        + ",\"remainingSec\":" + remSec + "}";
-            } else if (triggerAt != 0L) {
-                prefs.edit().putLong(KEY_AC_TIMER_TRIGGER, 0L).apply();
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                return buildAcTimerStateJsonLocked(active, now).toString();
             }
         } catch (Exception ignored) {
+            return "{\"active\":false,\"count\":0,\"timers\":[]}";
         }
-        return "{\"active\":false}";
     }
 
     private static int calcGreeChecksum(int[] b) {

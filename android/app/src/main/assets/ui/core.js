@@ -1902,6 +1902,98 @@
       cancelUsbSleepFromUi();
     }
 
+    window.handleAndroidBackButton = function () {
+      function hasClass(id, cls) {
+        var el = document.getElementById(id);
+        return !!(el && el.classList && el.classList.contains(cls));
+      }
+      function safeCall(fn) {
+        if (typeof fn === 'function') {
+          fn();
+          return true;
+        }
+        return false;
+      }
+
+      if (hasClass('standbyCurtain', 'active')) {
+        if (!safeCall(typeof wakeFromStandbyCurtain === 'function' ? wakeFromStandbyCurtain : null)) {
+          document.getElementById('standbyCurtain').classList.remove('active');
+        }
+        return true;
+      }
+      if (hasClass('voiceOverlay', 'show')) {
+        if (!safeCall(typeof cancelVoiceOverlay === 'function' ? cancelVoiceOverlay : null)) {
+          document.getElementById('voiceOverlay').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('hivePopup', 'show')) {
+        if (!safeCall(window.minimizeHivePopup)) {
+          document.getElementById('hivePopup').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('acTimerModal', 'open')) {
+        if (!safeCall(typeof closeAcTimerModal === 'function' ? closeAcTimerModal : null)) {
+          document.getElementById('acTimerModal').classList.remove('open');
+        }
+        return true;
+      }
+      if (hasClass('stadiumEventsDrawer', 'open')) {
+        if (typeof toggleStadiumEventsDrawer === 'function') {
+          toggleStadiumEventsDrawer(false);
+        } else {
+          document.getElementById('stadiumEventsDrawer').classList.remove('open');
+        }
+        return true;
+      }
+      if (hasClass('stadiumOverlay', 'open')) {
+        if (!safeCall(typeof closeStadiumMode === 'function' ? closeStadiumMode : null)) {
+          document.getElementById('stadiumOverlay').classList.remove('open');
+        }
+        return true;
+      }
+
+      var modalCloseMap = [
+        ['matchDeleteModal', function () { return typeof closeMatchDeleteModal === 'function' ? closeMatchDeleteModal : null; }],
+        ['matchDetailModal', function () { return typeof closeMatchDetailModal === 'function' ? closeMatchDetailModal : null; }],
+        ['audioHubModal', function () { return typeof closeAudioHubModal === 'function' ? closeAudioHubModal : null; }],
+        ['bluetoothModal', function () { return typeof closeBluetoothModal === 'function' ? closeBluetoothModal : null; }],
+        ['gamesModal', function () { return typeof closeGamesModal === 'function' ? closeGamesModal : null; }],
+        ['discordModal', function () { return typeof closeDiscordModal === 'function' ? closeDiscordModal : null; }],
+        ['irRemoteModal', function () { return typeof closeIrRemoteModal === 'function' ? closeIrRemoteModal : null; }],
+        ['powerModal', function () { return typeof closePowerModal === 'function' ? closePowerModal : null; }],
+        ['sessionsModal', function () { return typeof closeSessionsModal === 'function' ? closeSessionsModal : null; }],
+        ['demoModal', function () { return typeof closeDemoModal === 'function' ? closeDemoModal : null; }],
+        ['postGameCard', function () { return typeof closePostGameCard === 'function' ? closePostGameCard : null; }]
+      ];
+
+      for (var i = 0; i < modalCloseMap.length; i++) {
+        var mid = modalCloseMap[i][0];
+        if (hasClass(mid, 'open')) {
+          var closeFn = modalCloseMap[i][1]();
+          if (typeof closeFn === 'function') closeFn();
+          else document.getElementById(mid).classList.remove('open');
+          return true;
+        }
+      }
+
+      var openModals = document.querySelectorAll('.modal-bg.open');
+      if (openModals && openModals.length > 0) {
+        var topModal = openModals[openModals.length - 1];
+        var tid = topModal.id || '';
+        if (tid === 'tempDataModal' && typeof closeTempDataModal === 'function') closeTempDataModal();
+        else if (tid === 'tempHistoryModal' && typeof closeTempHistoryModal === 'function') closeTempHistoryModal();
+        else if (tid === 'hourlyModal' && typeof closeHourlyModal === 'function') closeHourlyModal();
+        else if (tid === 'dayForecastModal' && typeof closeDayForecastModal === 'function') closeDayForecastModal();
+        else if (tid === 'pcIpModal' && typeof closePcIpModal === 'function') closePcIpModal();
+        else topModal.classList.remove('open');
+        return true;
+      }
+
+      return false;
+    };
+
     async function runAction(id, mode) {
       try {
         let url = '/api/action?id=' + encodeURIComponent(id);

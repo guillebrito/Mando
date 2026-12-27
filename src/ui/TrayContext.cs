@@ -36,8 +36,9 @@ namespace PCMonitor
         {
             ActiveInstance = this;
             AppIcon = Program.CreateAppIcon();
-            StatusWin = new StatusForm(AppIcon, this);
             UiSyncCtx = SynchronizationContext.Current;
+            try { DisplayBrightnessManager.InitializeOnUiThread(); } catch { }
+            StatusWin = new StatusForm(AppIcon, this);
             try { Hotkeys = new HotkeyWindow(); } catch { }
 
             UiPalette p = UiPalette.FromTheme(Program.CurrentTheme);
@@ -219,6 +220,7 @@ namespace PCMonitor
                 TrayIcon = null;
             }
             Program.ShutdownAll();
+            try { DisplayBrightnessManager.Shutdown(); } catch { }
             try { if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.Close(); } catch { }
             try { if (Hotkeys != null) { Hotkeys.Dispose(); Hotkeys = null; } } catch { }
             if (openItemFont != null)
@@ -274,6 +276,7 @@ namespace PCMonitor
                     try { Hotkeys.Dispose(); } catch { }
                     Hotkeys = null;
                 }
+                try { DisplayBrightnessManager.Shutdown(); } catch { }
                 if (StatusWin != null)
                 {
                     try { if (!StatusWin.IsDisposed) StatusWin.Dispose(); } catch { }

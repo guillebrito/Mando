@@ -59,6 +59,156 @@ namespace PCMonitor
         public static bool VoiceDoubleTapEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
 
+        // PC auto-brightness (per-screen click-through dimmer overlays driven by phone lux sensor)
+        public static bool PcAutoBrightEnabled = true;
+        public static bool PcAutoBrightIgnoreGamesPrimary = true;
+
+        public class PcDisplayBrightConfig
+        {
+            public string Key;
+            public string FriendlyName;
+            public bool Enabled;
+            public double CurveScale; // 0.25 .. 1.50 (default 1.0)
+            public int MaxDimPct;     // 15 .. 75 (default 65)
+
+            public PcDisplayBrightConfig()
+            {
+                Key = "";
+                FriendlyName = "";
+                Enabled = true;
+                CurveScale = 1.0;
+                MaxDimPct = 65;
+            }
+
+            public PcDisplayBrightConfig(string key, string friendlyName, bool enabled, double curveScale, int maxDimPct)
+            {
+                Key = key ?? "";
+                FriendlyName = friendlyName ?? "";
+                Enabled = enabled;
+                CurveScale = ClampCurveScale(curveScale);
+                MaxDimPct = ClampMaxDimPct(maxDimPct);
+            }
+
+            public static double ClampCurveScale(double v)
+            {
+                if (double.IsNaN(v) || double.IsInfinity(v)) return 1.0;
+                if (v < 0.25) return 0.25;
+                if (v > 1.50) return 1.50;
+                return Math.Round(v, 2);
+            }
+
+            public static int ClampMaxDimPct(int v)
+            {
+                if (v < 15) return 15;
+                if (v > 75) return 75;
+                return v;
+            }
+
+            public PcDisplayBrightConfig Clone()
+            {
+                return new PcDisplayBrightConfig(Key, FriendlyName, Enabled, CurveScale, MaxDimPct);
+            }
+        }
+
+        private static readonly object DisplayConfigsLock = new object();
+        public static List<PcDisplayBrightConfig> PcDisplayConfigs = new List<PcDisplayBrightConfig>();
+
+        public static List<PcDisplayBrightConfig> GetPcDisplayConfigsSnapshot()
+        {
+            lock (DisplayConfigsLock)
+            {
+                List<PcDisplayBrightConfig> copy = new List<PcDisplayBrightConfig>(PcDisplayConfigs.Count);
+                for (int i = 0; i < PcDisplayConfigs.Count; i++)
+                {
+                    if (PcDisplayConfigs[i] != null) copy.Add(PcDisplayConfigs[i].Clone());
+                }
+                return copy;
+            }
+        }
+
+        public static void SetPcDisplayConfigs(List<PcDisplayBrightConfig> list)
+        {
+            lock (DisplayConfigsLock)
+            {
+                List<PcDisplayBrightConfig> copy = new List<PcDisplayBrightConfig>();
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] != null && !string.IsNullOrEmpty(list[i].Key))
+                        {
+                            copy.Add(list[i].Clone());
+                        }
+                    }
+                }
+                PcDisplayConfigs = copy;
+            }
+        }
+
+        public static PcDisplayBrightConfig FindOrCreatePcDisplayConfig(string key, string friendlyName)
+        {
+            string safeKey = key ?? "";
+            string safeName = friendlyName ?? "";
+            lock (DisplayConfigsLock)
+            {
+                for (int i = 0; i < PcDisplayConfigs.Count; i++)
+                {
+                    PcDisplayBrightConfig c = PcDisplayConfigs[i];
+                    if (c != null && string.Equals(c.Key, safeKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!string.IsNullOrEmpty(safeName)) c.FriendlyName = safeName;
+                        return c.Clone();
+                    }
+                }
+                PcDisplayBrightConfig created = new PcDisplayBrightConfig(safeKey, safeName, true, 1.0, 65);
+                if (!string.IsNullOrEmpty(safeKey))
+                {
+                    PcDisplayConfigs.Add(created.Clone());
+                }
+                return created;
+            }
+        }
+
+        public static void UpsertPcDisplayConfig(PcDisplayBrightConfig cfg)
+        {
+            if (cfg == null || string.IsNullOrEmpty(cfg.Key)) return;
+            lock (DisplayConfigsLock)
+            {
+                for (int i = 0; i < PcDisplayConfigs.Count; i++)
+                {
+                    PcDisplayBrightConfig c = PcDisplayConfigs[i];
+                    if (c != null && string.Equals(c.Key, cfg.Key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        c.FriendlyName = cfg.FriendlyName ?? c.FriendlyName ?? "";
+                        c.Enabled = cfg.Enabled;
+                        c.CurveScale = PcDisplayBrightConfig.ClampCurveScale(cfg.CurveScale);
+                        c.MaxDimPct = PcDisplayBrightConfig.ClampMaxDimPct(cfg.MaxDimPct);
+                        return;
+                    }
+                }
+                PcDisplayConfigs.Add(cfg.Clone());
+            }
+        }
+
+        private static List<PcDisplayBrightConfig> ExtractPcDisplayConfigs(string json)
+        {
+            List<string> objs = JsonMini.ExtractArrayObjects(json, "pcDisplayConfigs");
+            if (objs.Count == 0) return new List<PcDisplayBrightConfig>();
+            List<PcDisplayBrightConfig> list = new List<PcDisplayBrightConfig>();
+            for (int i = 0; i < objs.Count; i++)
+            {
+                string obj = objs[i];
+                string key = ExtractJsonString(obj, "key");
+                if (string.IsNullOrEmpty(key)) continue;
+                string name = ExtractJsonString(obj, "friendlyName") ?? key;
+                bool enabled = ExtractJsonBool(obj, "enabled", true);
+                double curve = ExtractJsonDouble(obj, "curveScale", 1.0);
+                int maxDim = ExtractJsonInt(obj, "maxDimPct", 65);
+                list.Add(new PcDisplayBrightConfig(key.Trim(), name.Trim(), enabled, curve, maxDim));
+            }
+            return list;
+        }
+
         // Mobile Stream Deck icon & text size preset: "small" | "medium" | "large"
         public static string DeckIconSize = "medium";
 
@@ -349,6 +499,9 @@ namespace PCMonitor
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
+                PcAutoBrightEnabled = ExtractJsonBool(json, "pcAutoBrightEnabled", true);
+                PcAutoBrightIgnoreGamesPrimary = ExtractJsonBool(json, "pcAutoBrightIgnoreGamesPrimary", true);
+                SetPcDisplayConfigs(ExtractPcDisplayConfigs(json));
                 s = ExtractJsonString(json, "deckIconSize");
                 if (!string.IsNullOrEmpty(s)) DeckIconSize = SanitizeDeckIconSize(s);
 
@@ -421,6 +574,23 @@ namespace PCMonitor
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"pcAutoBrightEnabled\": " + (PcAutoBrightEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"pcAutoBrightIgnoreGamesPrimary\": " + (PcAutoBrightIgnoreGamesPrimary ? "true" : "false") + ",");
+                    sb.AppendLine("  \"pcDisplayConfigs\": [");
+                    List<PcDisplayBrightConfig> dispCfgs = GetPcDisplayConfigsSnapshot();
+                    for (int i = 0; i < dispCfgs.Count; i++)
+                    {
+                        PcDisplayBrightConfig dc = dispCfgs[i];
+                        sb.Append("    {\"key\":\"").Append(Program.Esc(dc.Key))
+                          .Append("\",\"friendlyName\":\"").Append(Program.Esc(dc.FriendlyName))
+                          .Append("\",\"enabled\":").Append(dc.Enabled ? "true" : "false")
+                          .Append(",\"curveScale\":").Append(PcDisplayBrightConfig.ClampCurveScale(dc.CurveScale).ToString("F2", CultureInfo.InvariantCulture))
+                          .Append(",\"maxDimPct\":").Append(PcDisplayBrightConfig.ClampMaxDimPct(dc.MaxDimPct))
+                          .Append("}");
+                        if (i < dispCfgs.Count - 1) sb.Append(",");
+                        sb.AppendLine();
+                    }
+                    sb.AppendLine("  ],");
                     sb.AppendLine("  \"deckIconSize\": \"" + Program.Esc(SanitizeDeckIconSize(DeckIconSize)) + "\",");
                     sb.AppendLine("  \"specialRules\": {");
                     sb.AppendLine("    \"stremioAutoAudio\": " + (StremioAutoAudio ? "true" : "false") + ",");
@@ -607,6 +777,28 @@ namespace PCMonitor
         public static bool ExtractJsonBool(string json, string key, bool defaultValue)
         {
             return JsonMini.ExtractBool(json, key, defaultValue);
+        }
+
+        public static double ExtractJsonDouble(string json, string key, double defaultValue)
+        {
+            int p = JsonMini.FindTopLevelKeyValueStart(json, key);
+            if (p < 0 || p >= json.Length) return defaultValue;
+            int start = p;
+            if (json[p] == '-') p++;
+            bool hasDigits = false;
+            while (p < json.Length && char.IsDigit(json[p])) { p++; hasDigits = true; }
+            if (p < json.Length && json[p] == '.')
+            {
+                p++;
+                while (p < json.Length && char.IsDigit(json[p])) { p++; hasDigits = true; }
+            }
+            if (!hasDigits || p <= start) return defaultValue;
+            double val;
+            if (double.TryParse(json.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+            {
+                if (!double.IsNaN(val) && !double.IsInfinity(val)) return val;
+            }
+            return defaultValue;
         }
     }
 
