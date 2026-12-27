@@ -342,6 +342,12 @@ namespace PCMonitor
         private FlatToggle DisplayGlobalToggle;
         private FlatToggle DisplayIgnoreGamesToggle;
         private Label DisplayIgnoreGamesDescLbl;
+        private Label DisplaySpeedLbl;
+        private FlatButton DisplaySpeedSlowBtn;
+        private FlatButton DisplaySpeedMediumBtn;
+        private FlatButton DisplaySpeedFastBtn;
+        private Label DisplaySpeedHintLbl;
+        private string CurrentDisplayTransitionSpeed = "fast";
         private Panel DisplayGenDiv;
         private CardPanel DisplayLuxBox;
         private Panel DisplayLuxDot;
@@ -520,12 +526,32 @@ namespace PCMonitor
             DisplayGeneralCard.Controls.Add(DisplayIgnoreGamesToggle);
 
             DisplayIgnoreGamesDescLbl = new Label();
-            DisplayIgnoreGamesDescLbl.Text = "Cuando hay un juego activo (salvo Star Wars: Galaxy of Heroes), el monitor principal vuelve a 0% de atenuación. Usa capas negras click-through (DDC/VCP no compatible). Retardo: 4 s para aclarar · 12 s para oscurecer.";
+            DisplayIgnoreGamesDescLbl.Text = "Cuando hay un juego activo (salvo Star Wars: Galaxy of Heroes), el monitor principal vuelve a 0% de atenuación. Usa capas negras click-through (DDC/VCP no compatible).";
             DisplayIgnoreGamesDescLbl.Font = MetaFont;
             DisplayIgnoreGamesDescLbl.ForeColor = Palette.Muted;
             DisplayIgnoreGamesDescLbl.BackColor = Palette.Card;
             DisplayIgnoreGamesDescLbl.AutoSize = false;
             DisplayGeneralCard.Controls.Add(DisplayIgnoreGamesDescLbl);
+
+            DisplaySpeedLbl = new Label();
+            DisplaySpeedLbl.Text = "Velocidad de transición";
+            DisplaySpeedLbl.Font = BodyBoldFont;
+            DisplaySpeedLbl.ForeColor = Palette.Text;
+            DisplaySpeedLbl.BackColor = Palette.Card;
+            DisplaySpeedLbl.AutoSize = false;
+            DisplayGeneralCard.Controls.Add(DisplaySpeedLbl);
+
+            DisplaySpeedSlowBtn = MakeDisplaySpeedButton("Lenta", "slow");
+            DisplaySpeedMediumBtn = MakeDisplaySpeedButton("Media", "medium");
+            DisplaySpeedFastBtn = MakeDisplaySpeedButton("Rápida", "fast");
+
+            DisplaySpeedHintLbl = new Label();
+            DisplaySpeedHintLbl.Text = "";
+            DisplaySpeedHintLbl.Font = MetaFont;
+            DisplaySpeedHintLbl.ForeColor = Palette.Muted;
+            DisplaySpeedHintLbl.BackColor = Palette.Card;
+            DisplaySpeedHintLbl.AutoSize = false;
+            DisplayGeneralCard.Controls.Add(DisplaySpeedHintLbl);
 
             DisplayGenDiv = new Panel();
             DisplayGenDiv.Height = 1;
@@ -853,6 +879,61 @@ namespace PCMonitor
             }
         }
 
+        private FlatButton MakeDisplaySpeedButton(string text, string speedKey)
+        {
+            FlatButton btn = new FlatButton();
+            btn.Text = text;
+            btn.Variant = "segmented";
+            btn.Font = BodyFont;
+            btn.ApplyPalette(Palette);
+            btn.Click += delegate { SetDisplayTransitionSpeed(speedKey); };
+            DisplayGeneralCard.Controls.Add(btn);
+            return btn;
+        }
+
+        private void SetDisplayTransitionSpeed(string speed)
+        {
+            if (SuppressDisplayEvents) return;
+            string norm = AppConfig.NormalizePcBrightTransitionSpeed(speed);
+            CurrentDisplayTransitionSpeed = norm;
+            AppConfig.PcAutoBrightTransitionSpeed = norm;
+            UpdateDisplaySpeedButtons();
+            DisplayBrightnessManager.NotifyTransitionSpeedChanged();
+            AppConfig.Save(Program.BaseDir);
+            LayoutDisplayView();
+            RefreshDisplayLiveStatus();
+        }
+
+        private void UpdateDisplaySpeedButtons()
+        {
+            string s = AppConfig.NormalizePcBrightTransitionSpeed(CurrentDisplayTransitionSpeed);
+            SetSegmentedBtnActive(DisplaySpeedSlowBtn, s == "slow");
+            SetSegmentedBtnActive(DisplaySpeedMediumBtn, s == "medium");
+            SetSegmentedBtnActive(DisplaySpeedFastBtn, s == "fast");
+
+            if (DisplaySpeedHintLbl != null)
+            {
+                double bSec;
+                double dSec;
+                double rMinMs;
+                double rMaxMs;
+                DisplayBrightnessManager.GetTransitionTimings(s, out bSec, out dSec, out rMinMs, out rMaxMs);
+                string prefix;
+                if (s == "slow") prefix = "Lenta: transición muy paulatina";
+                else if (s == "medium") prefix = "Media: transición equilibrada";
+                else prefix = "Rápida: transición ágil";
+                DisplaySpeedHintLbl.Text = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} de {1:0.#}–{2:0.#} s (retardo {3:0.#} s aclarar · {4:0.#} s oscurecer).",
+                    prefix,
+                    rMinMs / 1000.0,
+                    rMaxMs / 1000.0,
+                    bSec,
+                    dSec
+                );
+            }
+        }
+
         private void LoadDisplayUi()
         {
             if (DisplayRootTab == null) return;
@@ -861,6 +942,8 @@ namespace PCMonitor
             {
                 if (DisplayGlobalToggle != null) DisplayGlobalToggle.SetCheckedSilent(AppConfig.PcAutoBrightEnabled);
                 if (DisplayIgnoreGamesToggle != null) DisplayIgnoreGamesToggle.SetCheckedSilent(AppConfig.PcAutoBrightIgnoreGamesPrimary);
+                CurrentDisplayTransitionSpeed = AppConfig.NormalizePcBrightTransitionSpeed(AppConfig.PcAutoBrightTransitionSpeed);
+                UpdateDisplaySpeedButtons();
 
                 DisplayBrightnessManager.ManagerStatusSnapshot snap = DisplayBrightnessManager.GetStatusSnapshot();
                 RebuildDisplayScreenCards(snap.Screens);
@@ -894,6 +977,12 @@ namespace PCMonitor
 
             if (DisplayGlobalToggle != null) DisplayGlobalToggle.SetCheckedSilent(snap.Enabled);
             if (DisplayIgnoreGamesToggle != null) DisplayIgnoreGamesToggle.SetCheckedSilent(snap.IgnoreGamesPrimary);
+            string snapSpeed = AppConfig.NormalizePcBrightTransitionSpeed(snap.TransitionSpeed);
+            if (!string.Equals(CurrentDisplayTransitionSpeed, snapSpeed, StringComparison.Ordinal))
+            {
+                CurrentDisplayTransitionSpeed = snapSpeed;
+                UpdateDisplaySpeedButtons();
+            }
 
             if (DisplayLuxReadoutLbl != null && DisplayLuxAgeLbl != null)
             {
@@ -1009,7 +1098,21 @@ namespace PCMonitor
             int descH = MeasureWrappedHeight(DisplayIgnoreGamesDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
             DisplayIgnoreGamesDescLbl.SetBounds(67, 114, Math.Max(180, innerW - 47), descH);
 
-            int genDivY = 114 + descH + 12;
+            int speedRowY = 114 + descH + 12;
+            DisplaySpeedLbl.SetBounds(20, speedRowY + 5, 190, 22);
+            int btnW = 96;
+            int btnH = 30;
+            int btnGap = 8;
+            int btnX = 216;
+            DisplaySpeedSlowBtn.SetBounds(btnX, speedRowY, btnW, btnH);
+            DisplaySpeedMediumBtn.SetBounds(btnX + btnW + btnGap, speedRowY, btnW, btnH);
+            DisplaySpeedFastBtn.SetBounds(btnX + (btnW + btnGap) * 2, speedRowY, btnW, btnH);
+
+            int speedHintY = speedRowY + 36;
+            int speedHintH = MeasureWrappedHeight(DisplaySpeedHintLbl.Text, MetaFont, Math.Max(180, innerW));
+            DisplaySpeedHintLbl.SetBounds(20, speedHintY, innerW, speedHintH);
+
+            int genDivY = speedHintY + speedHintH + 12;
             DisplayGenDiv.SetBounds(20, genDivY, innerW, 1);
 
             int luxBoxY = genDivY + 14;
@@ -1136,6 +1239,17 @@ namespace PCMonitor
                 DisplayIgnoreGamesDescLbl.ForeColor = Palette.Muted;
                 DisplayIgnoreGamesDescLbl.BackColor = Palette.Card;
             }
+            if (DisplaySpeedLbl != null)
+            {
+                DisplaySpeedLbl.ForeColor = Palette.Text;
+                DisplaySpeedLbl.BackColor = Palette.Card;
+            }
+            if (DisplaySpeedHintLbl != null)
+            {
+                DisplaySpeedHintLbl.ForeColor = Palette.Muted;
+                DisplaySpeedHintLbl.BackColor = Palette.Card;
+            }
+            UpdateDisplaySpeedButtons();
             if (DisplayGenDiv != null) DisplayGenDiv.BackColor = Palette.Border;
 
             if (DisplayLuxBox != null)

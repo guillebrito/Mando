@@ -100,6 +100,15 @@ namespace PCMonitor
         // PC auto-brightness (per-screen click-through dimmer overlays driven by phone lux sensor)
         public static bool PcAutoBrightEnabled = true;
         public static bool PcAutoBrightIgnoreGamesPrimary = true;
+        public static string PcAutoBrightTransitionSpeed = "fast";
+
+        public static string NormalizePcBrightTransitionSpeed(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "fast";
+            string v = s.Trim().ToLowerInvariant();
+            if (v == "slow" || v == "medium" || v == "fast") return v;
+            return "fast";
+        }
 
         public class PcDisplayBrightConfig
         {
@@ -548,6 +557,8 @@ namespace PCMonitor
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
                 PcAutoBrightEnabled = ExtractJsonBool(json, "pcAutoBrightEnabled", true);
                 PcAutoBrightIgnoreGamesPrimary = ExtractJsonBool(json, "pcAutoBrightIgnoreGamesPrimary", true);
+                s = ExtractJsonString(json, "pcAutoBrightTransitionSpeed");
+                if (s != null) PcAutoBrightTransitionSpeed = NormalizePcBrightTransitionSpeed(s);
                 SetPcDisplayConfigs(ExtractPcDisplayConfigs(json));
                 s = ExtractJsonString(json, "deckIconSize");
                 if (!string.IsNullOrEmpty(s)) DeckIconSize = SanitizeDeckIconSize(s);
@@ -630,6 +641,7 @@ namespace PCMonitor
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"pcAutoBrightEnabled\": " + (PcAutoBrightEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"pcAutoBrightIgnoreGamesPrimary\": " + (PcAutoBrightIgnoreGamesPrimary ? "true" : "false") + ",");
+                    sb.AppendLine("  \"pcAutoBrightTransitionSpeed\": \"" + Program.Esc(NormalizePcBrightTransitionSpeed(PcAutoBrightTransitionSpeed)) + "\",");
                     sb.AppendLine("  \"pcDisplayConfigs\": [");
                     List<PcDisplayBrightConfig> dispCfgs = GetPcDisplayConfigsSnapshot();
                     for (int i = 0; i < dispCfgs.Count; i++)

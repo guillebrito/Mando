@@ -37,6 +37,7 @@ namespace PCMonitor
         {
             public bool Enabled = true;
             public bool IgnoreGamesPrimary = true;
+            public string TransitionSpeed = "fast";
             public bool HasLux = false;
             public double Lux = 0.0;
             public DateTime LastLuxUtc = DateTime.MinValue;
@@ -246,14 +247,58 @@ namespace PCMonitor
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
 
-        private const double BrightenDelaySec = 4.0;
-        private const double DimDelaySec = 12.0;
         private const double BrightRoomLux = 250.0;
-        private const double RampMinMs = 4000.0;
-        private const double RampMaxMs = 9000.0;
         private const int RampTimerIntervalMs = 33;
         private const int PendingTimerIntervalMs = 250;
         private const double DeadbandPct = 0.75;
+
+        public static void GetTransitionTimings(string speed, out double brightenDelaySec, out double dimDelaySec, out double rampMinMs, out double rampMaxMs)
+        {
+            string norm = AppConfig.NormalizePcBrightTransitionSpeed(speed);
+            if (norm == "slow")
+            {
+                brightenDelaySec = 10.0;
+                dimDelaySec = 28.0;
+                rampMinMs = 20000.0;
+                rampMaxMs = 40000.0;
+            }
+            else if (norm == "medium")
+            {
+                brightenDelaySec = 6.0;
+                dimDelaySec = 18.0;
+                rampMinMs = 10000.0;
+                rampMaxMs = 20000.0;
+            }
+            else
+            {
+                // "fast": previous default speed
+                brightenDelaySec = 4.0;
+                dimDelaySec = 12.0;
+                rampMinMs = 4000.0;
+                rampMaxMs = 9000.0;
+            }
+        }
+
+        public static void NotifyTransitionSpeedChanged()
+        {
+            if (ShuttingDown || !Initialized) return;
+            DateTime now = DateTime.UtcNow;
+            lock (StateLock)
+            {
+                for (int i = 0; i < ScreenStates.Count; i++)
+                {
+                    ScreenOverlayState st = ScreenStates[i];
+                    if (st == null || !st.Ramping) continue;
+                    double oldDur = st.RampDurationMs > 1.0 ? st.RampDurationMs : 1.0;
+                    double t = (now - st.RampStartUtc).TotalMilliseconds / oldDur;
+                    if (t < 0.0) t = 0.0;
+                    if (t > 1.0) t = 1.0;
+                    double newDur = ComputeRampDurationMs(st.StartDimPct, st.TargetDimPct);
+                    st.RampDurationMs = newDur;
+                    st.RampStartUtc = now.AddMilliseconds(-t * newDur);
+                }
+            }
+        }
 
         private static readonly object StateLock = new object();
         private static readonly List<ScreenOverlayState> ScreenStates = new List<ScreenOverlayState>();
@@ -875,7 +920,12 @@ namespace PCMonitor
             double frac = delta / 65.0;
             if (frac < 0.0) frac = 0.0;
             if (frac > 1.0) frac = 1.0;
-            return RampMinMs + (RampMaxMs - RampMinMs) * frac;
+            double unusedB;
+            double unusedD;
+            double rampMinMs;
+            double rampMaxMs;
+            GetTransitionTimings(AppConfig.PcAutoBrightTransitionSpeed, out unusedB, out unusedD, out rampMinMs, out rampMaxMs);
+            return rampMinMs + (rampMaxMs - rampMinMs) * frac;
         }
 
         private static void RecalculateTargetsOnUiThread(bool immediateBypassHysteresis, double overrideDurationMs)
@@ -973,6 +1023,12 @@ namespace PCMonitor
             bool anyRamping = false;
             List<KeyValuePair<ScreenOverlayState, int>> updates = new List<KeyValuePair<ScreenOverlayState, int>>();
 
+            double brightenDelaySec;
+            double dimDelaySec;
+            double unusedMin;
+            double unusedMax;
+            GetTransitionTimings(AppConfig.PcAutoBrightTransitionSpeed, out brightenDelaySec, out dimDelaySec, out unusedMin, out unusedMax);
+
             lock (StateLock)
             {
                 for (int i = 0; i < ScreenStates.Count; i++)
@@ -982,7 +1038,7 @@ namespace PCMonitor
 
                     if (st.HasPending)
                     {
-                        double delaySec = st.PendingIsDimming ? DimDelaySec : BrightenDelaySec;
+                        double delaySec = st.PendingIsDimming ? dimDelaySec : brightenDelaySec;
                         double waitedSec = (now - st.PendingSinceUtc).TotalSeconds;
                         if (waitedSec >= delaySec)
                         {
@@ -1082,6 +1138,7 @@ namespace PCMonitor
             ManagerStatusSnapshot snap = new ManagerStatusSnapshot();
             snap.Enabled = AppConfig.PcAutoBrightEnabled;
             snap.IgnoreGamesPrimary = AppConfig.PcAutoBrightIgnoreGamesPrimary;
+            snap.TransitionSpeed = AppConfig.NormalizePcBrightTransitionSpeed(AppConfig.PcAutoBrightTransitionSpeed);
 
             Control mc = MarshalControl;
             snap.UiBound = (mc != null && !mc.IsDisposed && mc.IsHandleCreated);
@@ -1145,11 +1202,21 @@ namespace PCMonitor
             ManagerStatusSnapshot snap = GetStatusSnapshot();
             double ageSec = snap.HasLux ? Math.Max(0.0, (DateTime.UtcNow - snap.LastLuxUtc).TotalSeconds) : -1.0;
             string iso = snap.HasLux ? snap.LastLuxUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : "";
+            double brightenDelaySec;
+            double dimDelaySec;
+            double rampMinMs;
+            double rampMaxMs;
+            GetTransitionTimings(snap.TransitionSpeed, out brightenDelaySec, out dimDelaySec, out rampMinMs, out rampMaxMs);
 
             StringBuilder sb = new StringBuilder();
             sb.Append("{\"ok\":true,");
             sb.Append("\"enabled\":").Append(snap.Enabled ? "true" : "false").Append(",");
             sb.Append("\"ignoreGamesPrimary\":").Append(snap.IgnoreGamesPrimary ? "true" : "false").Append(",");
+            sb.Append("\"transitionSpeed\":\"").Append(Program.Esc(snap.TransitionSpeed)).Append("\",");
+            sb.Append("\"brightenDelaySec\":").Append(brightenDelaySec.ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"dimDelaySec\":").Append(dimDelaySec.ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"rampMinSec\":").Append((rampMinMs / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"rampMaxSec\":").Append((rampMaxMs / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"hasLux\":").Append(snap.HasLux ? "true" : "false").Append(",");
             sb.Append("\"lux\":").Append(snap.Lux.ToString("F1", CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"lastLuxUtc\":\"").Append(Program.Esc(iso)).Append("\",");
