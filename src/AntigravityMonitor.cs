@@ -61,7 +61,7 @@ namespace PCMonitor
             public string Name = "";
             public string RawName = "";
             public string Role = "worker";
-            public string Action = "planning";
+            public string Action = "thinking";
             public string Label = "Pensando...";
             public string Model = "Gemini";
             public DateTime LastActivityUtc = DateTime.MinValue;
@@ -88,7 +88,7 @@ namespace PCMonitor
             public bool Exists = false;
             public bool IsActive = false;
             public bool WaitingOnSwarm = false;
-            public string Action = "planning";
+            public string Action = "thinking";
             public string Label = "Pensando...";
             public string Model = "";
             public string Project = "";
@@ -235,6 +235,17 @@ namespace PCMonitor
             w4.Model = "Gemini";
             w4.Project = "PCMonitor";
             list.Add(w4);
+
+            AgentInfo w5 = new AgentInfo();
+            w5.Id = "demo-worker-thinking";
+            w5.Name = "thinking-scout";
+            w5.RawName = "thinking-scout";
+            w5.Role = "worker";
+            w5.Action = "thinking";
+            w5.Label = "Pensando...";
+            w5.Model = "Gemini";
+            w5.Project = "PCMonitor";
+            list.Add(w5);
 
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 48200;
@@ -450,7 +461,7 @@ namespace PCMonitor
                     wi.RawName = mem.Name ?? "";
                     wi.Role = "worker";
                     wi.Model = !string.IsNullOrEmpty(wTs.Model) ? wTs.Model : FormatModelName(mem.Model);
-                    wi.Action = wTs.Exists ? wTs.Action : "planning";
+                    wi.Action = wTs.Exists ? wTs.Action : "thinking";
                     wi.Label = wTs.Exists ? wTs.Label : "Pensando...";
                     wi.LastActivityUtc = wTs.Exists ? wTs.LastWriteUtc : membersWriteUtc;
                     wi.IsPrimary = false;
@@ -568,7 +579,7 @@ namespace PCMonitor
                     si.RawName = subName.Trim();
                     si.Role = "worker";
                     si.Model = !string.IsNullOrEmpty(sTs.Model) ? sTs.Model : FormatModelName(subModel);
-                    si.Action = sTs.Exists ? sTs.Action : "planning";
+                    si.Action = sTs.Exists ? sTs.Action : "thinking";
                     si.Label = sTs.Exists ? sTs.Label : "Pensando...";
                     si.LastActivityUtc = sTs.Exists ? sTs.LastWriteUtc : sfWrite;
                     si.GroupId = convId;
@@ -626,6 +637,8 @@ namespace PCMonitor
                 return BuildIdleJson();
             }
 
+            EnsureQueensForActiveGroups(brainDir, allActive, nowUtc);
+
             // Pick best group if multiple swarms/sessions are active:
             // Prefer largest active swarm, otherwise most recently active agent(s).
             List<AgentInfo> selected = SelectPrimaryGroup(allActive);
@@ -681,6 +694,83 @@ namespace PCMonitor
             }
 
             return SerializePayload("swarm", swarmOutTitle, selected, tokenSummary, quotaSummary);
+        }
+
+        private static void EnsureQueensForActiveGroups(string brainDir, List<AgentInfo> allActive, DateTime nowUtc)
+        {
+            if (allActive == null || allActive.Count == 0) return;
+
+            Dictionary<string, bool> groupHasQueen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, AgentInfo> groupSampleWorker = new Dictionary<string, AgentInfo>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, DateTime> groupLatestUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            List<string> groupOrder = new List<string>();
+
+            for (int i = 0; i < allActive.Count; i++)
+            {
+                AgentInfo a = allActive[i];
+                string gid = string.IsNullOrEmpty(a.GroupId) ? a.Id : a.GroupId;
+                if (string.IsNullOrEmpty(gid)) continue;
+
+                if (!groupHasQueen.ContainsKey(gid))
+                {
+                    groupHasQueen[gid] = false;
+                    groupOrder.Add(gid);
+                    groupLatestUtc[gid] = DateTime.MinValue;
+                }
+
+                bool isQueen = a.IsPrimary || string.Equals(a.Role, "queen", StringComparison.OrdinalIgnoreCase);
+                if (isQueen)
+                {
+                    groupHasQueen[gid] = true;
+                }
+                else
+                {
+                    if (!groupSampleWorker.ContainsKey(gid))
+                    {
+                        groupSampleWorker[gid] = a;
+                    }
+                    if (a.LastActivityUtc > groupLatestUtc[gid])
+                    {
+                        groupLatestUtc[gid] = a.LastActivityUtc;
+                    }
+                }
+            }
+
+            for (int g = 0; g < groupOrder.Count; g++)
+            {
+                string gid = groupOrder[g];
+                if (groupHasQueen[gid]) continue;
+                AgentInfo sample;
+                if (!groupSampleWorker.TryGetValue(gid, out sample) || sample == null) continue;
+
+                string model = "Gemini";
+                string project = sample.Project ?? "";
+                string transPath = GetTranscriptPath(brainDir, gid);
+                if (!string.IsNullOrEmpty(transPath) && File.Exists(transPath))
+                {
+                    TranscriptState pTs = AnalyzeTranscriptTail(transPath, nowUtc, false);
+                    if (!string.IsNullOrEmpty(pTs.Model)) model = pTs.Model;
+                    if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(pTs.Project)) project = pTs.Project;
+                }
+                if (string.IsNullOrEmpty(project)) project = FallbackProjectName(sample.GroupTitle);
+
+                string qId = ContainsAgentId(allActive, gid) ? (gid + "-queen") : gid;
+                AgentInfo queen = new AgentInfo();
+                queen.Id = qId;
+                queen.Name = "Abejita Reina";
+                queen.RawName = "coordinator";
+                queen.Role = "queen";
+                queen.Action = "coordinating";
+                queen.Label = "Coordinando enjambre";
+                queen.Model = model;
+                queen.LastActivityUtc = groupLatestUtc[gid] > DateTime.MinValue ? groupLatestUtc[gid] : nowUtc;
+                queen.IsPrimary = true;
+                queen.GroupId = gid;
+                queen.GroupTitle = !string.IsNullOrEmpty(sample.GroupTitle) ? sample.GroupTitle : "Colmena Antigravity";
+                queen.Project = project;
+                queen.IsSwarm = sample.IsSwarm;
+                allActive.Add(queen);
+            }
         }
 
         private static void AddGroupConvId(Dictionary<string, HashSet<string>> groupConvIds, string groupId, string convId)
@@ -1358,7 +1448,7 @@ namespace PCMonitor
             bool lastActionFound = false;
             bool lastToolWasSwarmWait = false;
             bool lastToolIsPendingRunCommand = false;
-            string bestAction = "planning";
+            string bestAction = "thinking";
             string bestLabel = "Pensando...";
             bool hasAnyToolCall = false;
 
@@ -1443,7 +1533,7 @@ namespace PCMonitor
                     }
                     if (!lastActionFound)
                     {
-                        bestAction = "planning";
+                        bestAction = "thinking";
                         bestLabel = "Pensando...";
                         lastActionFound = true;
                     }
@@ -1461,7 +1551,7 @@ namespace PCMonitor
                         }
                         if (!lastActionFound)
                         {
-                            bestAction = "planning";
+                            bestAction = "thinking";
                             bestLabel = "Pensando...";
                             lastActionFound = true;
                         }
@@ -1504,7 +1594,7 @@ namespace PCMonitor
 
         private static void ExtractActionFromToolCalls(List<string> toolCalls, out string action, out string label, out bool isWaitOnly, out bool lastToolIsSwarmWait, out bool hasRunCommand)
         {
-            action = "planning";
+            action = "thinking";
             label = "Pensando...";
             isWaitOnly = false;
             lastToolIsSwarmWait = false;
@@ -1579,7 +1669,7 @@ namespace PCMonitor
                 }
                 else
                 {
-                    action = "planning";
+                    action = "thinking";
                 }
                 return;
             }
@@ -1626,8 +1716,10 @@ namespace PCMonitor
                 s.Contains("endpoint") || s.Contains("manager") || s.Contains("telemetry") || s.Contains("antigravitymonitor") ||
                 s.Contains(".cs") || s.Contains("c#") || s.Contains("json") || s.Contains("serializ") || s.Contains("clasific"))
                 return "backend";
-            if (s.Contains("plan") || s.Contains("pens") || s.Contains("think") || s.Contains("arquitect") || s.Contains("estrateg"))
+            if (s.Contains("plan") || s.Contains("arquitect") || s.Contains("estrateg"))
                 return "planning";
+            if (s.Contains("pens") || s.Contains("think"))
+                return "thinking";
             return "";
         }
 
@@ -1739,7 +1831,7 @@ namespace PCMonitor
 
         private static void MapToolToAction(string toolName, string argsObj, out string action, out string label)
         {
-            action = "planning";
+            action = "thinking";
             label = "Pensando...";
 
             if (toolName == "edit_file")
@@ -1790,14 +1882,14 @@ namespace PCMonitor
                 action = "coordinating";
                 label = "Coordinando enjambre";
             }
-            else if (toolName == "exit_plan_mode")
+            else if (toolName == "exit_plan_mode" || toolName == "update_steps" || toolName == "ask_question")
             {
                 action = "planning";
                 label = "Planificando";
             }
             else
             {
-                action = "planning";
+                action = "thinking";
                 label = "Pensando...";
             }
         }

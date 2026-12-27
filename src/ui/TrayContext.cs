@@ -36,9 +36,9 @@ namespace PCMonitor
         {
             ActiveInstance = this;
             AppIcon = Program.CreateAppIcon();
+            StatusWin = new StatusForm(AppIcon, this);
             UiSyncCtx = SynchronizationContext.Current;
             try { DisplayBrightnessManager.InitializeOnUiThread(); } catch { }
-            StatusWin = new StatusForm(AppIcon, this);
             try { Hotkeys = new HotkeyWindow(); } catch { }
 
             UiPalette p = UiPalette.FromTheme(Program.CurrentTheme);

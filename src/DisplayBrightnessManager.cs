@@ -28,6 +28,8 @@ namespace PCMonitor
             public bool HasPending = false;
             public bool Ramping = false;
             public bool GameBlocked = false;
+            public bool OverlayVisible = false;
+            public int Alpha = 0;
             public Rectangle Bounds = Rectangle.Empty;
         }
 
@@ -40,6 +42,8 @@ namespace PCMonitor
             public DateTime LastLuxUtc = DateTime.MinValue;
             public bool GameOverridePrimary = false;
             public string RunningGameName = "";
+            public bool UiBound = false;
+            public bool TimerEnabled = false;
             public List<ScreenStatusSnapshot> Screens = new List<ScreenStatusSnapshot>();
         }
 
@@ -89,12 +93,34 @@ namespace PCMonitor
             private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
             private const uint SWP_NOACTIVATE = 0x0010;
             private const uint SWP_SHOWWINDOW = 0x0040;
-            private const uint SWP_HIDEWINDOW = 0x0080;
+            private const uint SWP_NOOWNERZORDER = 0x0200;
+
+            private const int SW_HIDE = 0;
+            private const int SW_SHOWNOACTIVATE = 4;
+            private const uint LWA_ALPHA = 2;
 
             [DllImport("user32.dll", SetLastError = true)]
             private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
             private Rectangle LastAppliedBounds = Rectangle.Empty;
+            private bool IsShown = false;
+            private int _currentAlpha = 0;
+
+            public bool IsOverlayVisible
+            {
+                get { return IsShown && !this.IsDisposed && this.IsHandleCreated; }
+            }
+
+            public int CurrentAlpha
+            {
+                get { return _currentAlpha; }
+            }
 
             public ScreenDimOverlayForm()
             {
@@ -103,7 +129,6 @@ namespace PCMonitor
                 this.StartPosition = FormStartPosition.Manual;
                 this.TopMost = true;
                 this.BackColor = Color.Black;
-                this.Opacity = 0.0;
                 this.TabStop = false;
                 this.CausesValidation = false;
             }
@@ -121,6 +146,11 @@ namespace PCMonitor
                     cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
                     return cp;
                 }
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                e.Graphics.FillRectangle(Brushes.Black, e.ClipRectangle);
             }
 
             protected override void WndProc(ref Message m)
@@ -146,15 +176,16 @@ namespace PCMonitor
 
                 if (alpha == 0)
                 {
-                    if (this.Visible)
+                    _currentAlpha = 0;
+                    if (IsShown || (this.IsHandleCreated && this.Visible))
                     {
-                        try { this.Opacity = 0.0; } catch { }
-                        try { this.Hide(); } catch { }
+                        try { SetLayeredWindowAttributes(this.Handle, 0, 0, LWA_ALPHA); } catch { }
+                        try { ShowWindow(this.Handle, SW_HIDE); } catch { }
                     }
+                    IsShown = false;
                     return;
                 }
 
-                double opacity = alpha / 255.0;
                 bool boundsChanged = (bounds != LastAppliedBounds);
                 if (!this.IsHandleCreated)
                 {
@@ -164,28 +195,30 @@ namespace PCMonitor
                     if (unused == IntPtr.Zero) return;
                 }
 
-                try { this.Opacity = opacity; } catch { }
+                try { SetLayeredWindowAttributes(this.Handle, 0, (byte)alpha, LWA_ALPHA); } catch { }
 
-                if (!this.Visible)
+                if (!IsShown)
                 {
                     LastAppliedBounds = bounds;
-                    this.Bounds = bounds;
-                    try { this.Show(); } catch { }
+                    try { ShowWindow(this.Handle, SW_SHOWNOACTIVATE); } catch { }
                     try
                     {
-                        SetWindowPos(this.Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                        SetWindowPos(this.Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
                     }
                     catch { }
+                    IsShown = true;
                 }
                 else if (boundsChanged)
                 {
                     LastAppliedBounds = bounds;
                     try
                     {
-                        SetWindowPos(this.Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                        SetWindowPos(this.Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
                     }
                     catch { }
                 }
+
+                _currentAlpha = alpha;
             }
         }
 
@@ -224,7 +257,7 @@ namespace PCMonitor
 
         private static readonly object StateLock = new object();
         private static readonly List<ScreenOverlayState> ScreenStates = new List<ScreenOverlayState>();
-        private static SynchronizationContext UiSyncCtx = null;
+        private static Control MarshalControl = null;
         private static System.Windows.Forms.Timer AnimTimer = null;
         private static volatile bool Initialized = false;
         private static volatile bool ShuttingDown = false;
@@ -241,11 +274,34 @@ namespace PCMonitor
         private static Dictionary<string, string> GameTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private static DateTime LastTitleRefreshUtc = DateTime.MinValue;
 
+        private static bool IsOnUiThread()
+        {
+            Control mc = MarshalControl;
+            return mc != null && !mc.IsDisposed && mc.IsHandleCreated && !mc.InvokeRequired;
+        }
+
         public static void InitializeOnUiThread()
         {
             if (Initialized) return;
             ShuttingDown = false;
-            UiSyncCtx = SynchronizationContext.Current;
+
+            if (MarshalControl == null || MarshalControl.IsDisposed)
+            {
+                MarshalControl = new Control();
+                MarshalControl.CreateControl();
+                IntPtr h = MarshalControl.Handle;
+                if (h == IntPtr.Zero)
+                {
+                    AppLogger.LogError("DisplayBrightnessManager.Init", new InvalidOperationException("Failed to create MarshalControl handle."));
+                    return;
+                }
+            }
+            else if (!MarshalControl.IsHandleCreated)
+            {
+                IntPtr h = MarshalControl.Handle;
+                if (h == IntPtr.Zero) return;
+            }
+
             Initialized = true;
 
             if (!DisplayEventsHooked)
@@ -258,7 +314,7 @@ namespace PCMonitor
                 catch { }
             }
 
-            if (AnimTimer == null)
+            if (AnimTimer == null && IsOnUiThread())
             {
                 AnimTimer = new System.Windows.Forms.Timer();
                 AnimTimer.Interval = RampTimerIntervalMs;
@@ -281,12 +337,12 @@ namespace PCMonitor
                 DisplayEventsHooked = false;
             }
 
-            SynchronizationContext ctx = UiSyncCtx;
-            if (ctx != null && SynchronizationContext.Current != ctx)
+            Control mc = MarshalControl;
+            if (mc != null && !mc.IsDisposed && mc.IsHandleCreated && mc.InvokeRequired)
             {
                 try
                 {
-                    ctx.Send(delegate { CleanupUiResources(); }, null);
+                    mc.Invoke((MethodInvoker)delegate { CleanupUiResources(); });
                     return;
                 }
                 catch { }
@@ -310,13 +366,20 @@ namespace PCMonitor
                     ScreenOverlayState st = ScreenStates[i];
                     if (st != null && st.Overlay != null)
                     {
-                        try { st.Overlay.Hide(); } catch { }
+                        try { st.Overlay.ApplyAlphaAndBounds(0, Rectangle.Empty); } catch { }
                         try { st.Overlay.Close(); } catch { }
                         try { st.Overlay.Dispose(); } catch { }
                         st.Overlay = null;
                     }
                 }
                 ScreenStates.Clear();
+            }
+
+            Control mc = MarshalControl;
+            MarshalControl = null;
+            if (mc != null && !mc.IsDisposed)
+            {
+                try { mc.Dispose(); } catch { }
             }
         }
 
@@ -334,27 +397,111 @@ namespace PCMonitor
         private static void PostToUi(Action action)
         {
             if (action == null || ShuttingDown) return;
-            SynchronizationContext ctx = UiSyncCtx;
-            if (ctx == null)
+            Control mc = MarshalControl;
+            if (mc == null || mc.IsDisposed || !mc.IsHandleCreated)
             {
                 return;
             }
-            if (SynchronizationContext.Current == ctx)
+            if (!mc.InvokeRequired)
             {
                 action();
                 return;
             }
             try
             {
-                ctx.Post(delegate
+                mc.BeginInvoke((MethodInvoker)delegate
                 {
                     if (!ShuttingDown && Initialized)
                     {
                         try { action(); } catch (Exception ex) { AppLogger.LogError("DisplayBrightnessManager.UI", ex); }
                     }
-                }, null);
+                });
             }
             catch { }
+        }
+
+        public static void ForceApplyNow(bool reEnumerateHardware)
+        {
+            if (ShuttingDown || !Initialized) return;
+            Control mc = MarshalControl;
+            if (mc == null || mc.IsDisposed || !mc.IsHandleCreated) return;
+            if (!mc.InvokeRequired)
+            {
+                ForceApplyNowOnUiThread(reEnumerateHardware);
+                return;
+            }
+            try
+            {
+                mc.Invoke((MethodInvoker)delegate
+                {
+                    if (ShuttingDown || !Initialized) return;
+                    ForceApplyNowOnUiThread(reEnumerateHardware);
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("DisplayBrightnessManager.ForceApplyNow", ex);
+            }
+        }
+
+        private static void ForceApplyNowOnUiThread(bool reEnumerateHardware)
+        {
+            if (ShuttingDown || !Initialized) return;
+            SyncScreensOnUiThread(reEnumerateHardware);
+
+            bool globalEnabled = AppConfig.PcAutoBrightEnabled;
+            bool ignoreGamesPrimary = AppConfig.PcAutoBrightIgnoreGamesPrimary;
+
+            List<KeyValuePair<ScreenOverlayState, int>> updates = new List<KeyValuePair<ScreenOverlayState, int>>();
+
+            lock (StateLock)
+            {
+                bool hasLux = HasPhoneLux;
+                double lux = LastPhoneLux;
+                bool gameOverride = GameOverridePrimary;
+
+                for (int i = 0; i < ScreenStates.Count; i++)
+                {
+                    ScreenOverlayState st = ScreenStates[i];
+                    if (st == null) continue;
+
+                    bool blockedByGame = (st.Primary && ignoreGamesPrimary && gameOverride);
+                    st.GameBlocked = blockedByGame;
+
+                    double desired;
+                    if (!globalEnabled || !st.Enabled || blockedByGame || !hasLux)
+                    {
+                        desired = 0.0;
+                    }
+                    else
+                    {
+                        desired = ComputeRawTargetDimPct(lux, st.CurveScale, st.MaxDimPct);
+                    }
+
+                    st.HasPending = false;
+                    st.PendingDimPct = desired;
+                    st.Ramping = false;
+                    st.CurrentDimPct = desired;
+                    st.StartDimPct = desired;
+                    st.TargetDimPct = desired;
+
+                    int alpha = ComputeAlphaFromDimPct(desired);
+                    st.LastAlpha = alpha;
+                    updates.Add(new KeyValuePair<ScreenOverlayState, int>(st, alpha));
+                }
+            }
+
+            for (int i = 0; i < updates.Count; i++)
+            {
+                ScreenOverlayState st = updates[i].Key;
+                int alpha = updates[i].Value;
+                if (st != null && st.Overlay != null && !st.Overlay.IsDisposed)
+                {
+                    st.Overlay.ApplyAlphaAndBounds(alpha, st.Bounds);
+                }
+            }
+
+            UpdateTimerStateOnUiThread(false, false);
         }
 
         public static void RefreshFromConfig()
@@ -713,6 +860,15 @@ namespace PCMonitor
             return Math.Round(dim, 2);
         }
 
+        private static int ComputeAlphaFromDimPct(double dimPct)
+        {
+            if (dimPct <= 0.01) return 0;
+            int alpha = (int)Math.Round(dimPct / 100.0 * 255.0);
+            if (alpha < 0) alpha = 0;
+            if (alpha > 217) alpha = 217;
+            return alpha;
+        }
+
         private static double ComputeRampDurationMs(double fromPct, double toPct)
         {
             double delta = Math.Abs(toPct - fromPct);
@@ -865,10 +1021,7 @@ namespace PCMonitor
                             needTimer = true;
                         }
 
-                        int alpha = (int)Math.Round(st.CurrentDimPct / 100.0 * 255.0);
-                        if (alpha < 0) alpha = 0;
-                        if (alpha > 217) alpha = 217;
-                        if (st.CurrentDimPct <= 0.01) alpha = 0;
+                        int alpha = ComputeAlphaFromDimPct(st.CurrentDimPct);
                         if (alpha != st.LastAlpha)
                         {
                             st.LastAlpha = alpha;
@@ -893,7 +1046,18 @@ namespace PCMonitor
 
         private static void UpdateTimerStateOnUiThread(bool needTimer, bool anyRamping)
         {
-            if (AnimTimer == null || ShuttingDown) return;
+            if (ShuttingDown || !Initialized) return;
+            if (!IsOnUiThread())
+            {
+                PostToUi(delegate { UpdateTimerStateOnUiThread(needTimer, anyRamping); });
+                return;
+            }
+            if (AnimTimer == null)
+            {
+                AnimTimer = new System.Windows.Forms.Timer();
+                AnimTimer.Interval = RampTimerIntervalMs;
+                AnimTimer.Tick += OnAnimTimerTick;
+            }
             if (!needTimer)
             {
                 if (AnimTimer.Enabled)
@@ -918,6 +1082,11 @@ namespace PCMonitor
             ManagerStatusSnapshot snap = new ManagerStatusSnapshot();
             snap.Enabled = AppConfig.PcAutoBrightEnabled;
             snap.IgnoreGamesPrimary = AppConfig.PcAutoBrightIgnoreGamesPrimary;
+
+            Control mc = MarshalControl;
+            snap.UiBound = (mc != null && !mc.IsDisposed && mc.IsHandleCreated);
+            System.Windows.Forms.Timer t = AnimTimer;
+            try { snap.TimerEnabled = (t != null && t.Enabled); } catch { snap.TimerEnabled = false; }
 
             lock (StateLock)
             {
@@ -946,6 +1115,25 @@ namespace PCMonitor
                     s.Ramping = st.Ramping;
                     s.GameBlocked = st.GameBlocked;
                     s.Bounds = st.Bounds;
+                    ScreenDimOverlayForm ov = st.Overlay;
+                    if (ov != null && !ov.IsDisposed)
+                    {
+                        try
+                        {
+                            s.OverlayVisible = ov.IsOverlayVisible;
+                            s.Alpha = ov.CurrentAlpha;
+                        }
+                        catch
+                        {
+                            s.OverlayVisible = false;
+                            s.Alpha = st.LastAlpha;
+                        }
+                    }
+                    else
+                    {
+                        s.OverlayVisible = false;
+                        s.Alpha = 0;
+                    }
                     snap.Screens.Add(s);
                 }
             }
@@ -968,6 +1156,8 @@ namespace PCMonitor
             sb.Append("\"lastLuxAgeSec\":").Append(ageSec.ToString("F1", CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"gameOverridePrimary\":").Append(snap.GameOverridePrimary ? "true" : "false").Append(",");
             sb.Append("\"runningGameName\":\"").Append(Program.Esc(snap.RunningGameName)).Append("\",");
+            sb.Append("\"uiBound\":").Append(snap.UiBound ? "true" : "false").Append(",");
+            sb.Append("\"timerEnabled\":").Append(snap.TimerEnabled ? "true" : "false").Append(",");
             sb.Append("\"screens\":[");
             for (int i = 0; i < snap.Screens.Count; i++)
             {
@@ -987,6 +1177,8 @@ namespace PCMonitor
                 sb.Append("\"hasPending\":").Append(s.HasPending ? "true" : "false").Append(",");
                 sb.Append("\"ramping\":").Append(s.Ramping ? "true" : "false").Append(",");
                 sb.Append("\"gameBlocked\":").Append(s.GameBlocked ? "true" : "false").Append(",");
+                sb.Append("\"overlayVisible\":").Append(s.OverlayVisible ? "true" : "false").Append(",");
+                sb.Append("\"alpha\":").Append(s.Alpha).Append(",");
                 sb.Append("\"bounds\":{\"x\":").Append(s.Bounds.X)
                   .Append(",\"y\":").Append(s.Bounds.Y)
                   .Append(",\"w\":").Append(s.Bounds.Width)

@@ -2488,7 +2488,7 @@ namespace PCMonitor
                    path == "/api/demo/event" || path == "/api/sessions/clear" ||
                    path == "/api/sessions/delete" ||
                    path == "/api/temps/sample" || path == "/api/temps/clear" ||
-                   path == "/api/display/lux" ||
+                   path == "/api/display/lux" || path == "/api/display/apply" ||
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
@@ -3206,6 +3206,12 @@ namespace PCMonitor
                                     string resp = DisplayBrightnessManager.GetStatusJson();
                                     SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
                                 }
+                            }
+                            else if (path == "/api/display/apply")
+                            {
+                                DisplayBrightnessManager.ForceApplyNow(true);
+                                string resp = DisplayBrightnessManager.GetStatusJson();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                         }
                         else if (path == "/" || path == "/index.html")

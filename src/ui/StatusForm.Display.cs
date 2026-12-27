@@ -486,7 +486,7 @@ namespace PCMonitor
             DisplayRefreshScreensBtn.ApplyPalette(Palette);
             DisplayRefreshScreensBtn.Click += delegate
             {
-                DisplayBrightnessManager.RefreshFromConfig();
+                DisplayBrightnessManager.ForceApplyNow(true);
                 LoadDisplayUi();
             };
             DisplayGeneralCard.Controls.Add(DisplayRefreshScreensBtn);
@@ -500,7 +500,7 @@ namespace PCMonitor
                 if (SuppressDisplayEvents) return;
                 AppConfig.PcAutoBrightEnabled = DisplayGlobalToggle.Checked;
                 AppConfig.Save(Program.BaseDir);
-                DisplayBrightnessManager.RefreshFromConfig();
+                DisplayBrightnessManager.ForceApplyNow(false);
                 RefreshDisplayLiveStatus();
             };
             DisplayGeneralCard.Controls.Add(DisplayGlobalToggle);
@@ -514,7 +514,7 @@ namespace PCMonitor
                 if (SuppressDisplayEvents) return;
                 AppConfig.PcAutoBrightIgnoreGamesPrimary = DisplayIgnoreGamesToggle.Checked;
                 AppConfig.Save(Program.BaseDir);
-                DisplayBrightnessManager.RefreshFromConfig();
+                DisplayBrightnessManager.ForceApplyNow(false);
                 RefreshDisplayLiveStatus();
             };
             DisplayGeneralCard.Controls.Add(DisplayIgnoreGamesToggle);
@@ -769,7 +769,7 @@ namespace PCMonitor
                     cfg.Enabled = enToggle.Checked;
                     AppConfig.UpsertPcDisplayConfig(cfg);
                     AppConfig.Save(Program.BaseDir);
-                    DisplayBrightnessManager.RefreshFromConfig();
+                    DisplayBrightnessManager.ForceApplyNow(false);
                     RefreshDisplayLiveStatus();
                 };
                 card.Controls.Add(enToggle);
@@ -814,7 +814,7 @@ namespace PCMonitor
                     AppConfig.PcDisplayBrightConfig cfg = AppConfig.FindOrCreatePcDisplayConfig(screenKey, screenFriendly);
                     cfg.CurveScale = scale;
                     AppConfig.UpsertPcDisplayConfig(cfg);
-                    DisplayBrightnessManager.RefreshFromConfig();
+                    DisplayBrightnessManager.ForceApplyNow(false);
                     ScheduleDisplayConfigSave();
                 };
                 card.Controls.Add(curveSlider);
@@ -843,7 +843,7 @@ namespace PCMonitor
                     AppConfig.PcDisplayBrightConfig cfg = AppConfig.FindOrCreatePcDisplayConfig(screenKey, screenFriendly);
                     cfg.MaxDimPct = maxDim;
                     AppConfig.UpsertPcDisplayConfig(cfg);
-                    DisplayBrightnessManager.RefreshFromConfig();
+                    DisplayBrightnessManager.ForceApplyNow(false);
                     ScheduleDisplayConfigSave();
                 };
                 card.Controls.Add(maxSlider);

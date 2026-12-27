@@ -7766,8 +7766,56 @@ body.app-hidden .game-running-pill::before {
   overflow: hidden;
 }
 
+.hive-home {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -50%) scale(0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 420ms var(--ease-out), transform 460ms cubic-bezier(0.22, 1.15, 0.36, 1), filter 320ms var(--ease-out);
+}
+.hive-home.is-visible {
+  opacity: 0.98;
+  transform: translate(-50%, -50%) scale(1);
+  filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.62));
+}
+.hive-home.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.62);
+  filter: none;
+  transition: opacity 460ms var(--ease-out), transform 460ms var(--ease-out);
+}
+.hive-home-canvas {
+  display: block;
+  width: 52px;
+  height: 56px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.hive-home-label {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(24, 18, 5, 0.78);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.60);
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
 .hive-nest {
   position: absolute;
+  z-index: 1;
   transform: translate(-50%, -50%) scale(0.72);
   display: flex;
   flex-direction: column;
@@ -7783,12 +7831,17 @@ body.app-hidden .game-running-pill::before {
 }
 .hive-nest.is-leaving {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.75);
+  transform: translate(-50%, -50%) scale(0.72);
 }
 .hive-nest.is-inactive {
   opacity: 0.36;
   transform: translate(-50%, -50%) scale(0.88);
   filter: none !important;
+}
+
+@keyframes hiveFlowerSway {
+  0%, 100% { transform: rotate(-2.4deg); }
+  50% { transform: rotate(2.4deg); }
 }
 
 .hive-nest.is-visible[data-zone="design"]    { filter: drop-shadow(0 0 10px rgba(244, 114, 182, 0.55)); }
@@ -7803,10 +7856,16 @@ body.app-hidden .game-running-pill::before {
 
 .hive-nest-canvas {
   display: block;
-  width: 42px;
-  height: 46px;
+  width: 46px;
+  height: 50px;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  transform-origin: 50% 92%;
+  animation: hiveFlowerSway 4.2s ease-in-out infinite;
+}
+.hive-nest.is-inactive .hive-nest-canvas,
+.hive-nest.is-leaving .hive-nest-canvas {
+  animation-play-state: paused;
 }
 
 .hive-nest-label {
@@ -7865,6 +7924,9 @@ body.app-hidden .game-running-pill::before {
   height: 42px;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 320ms var(--ease-out), transform 340ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
 }
 .hive-bee.is-queen .hive-bee-canvas {
   width: 66px;
@@ -7881,6 +7943,7 @@ body.app-hidden .game-running-pill::before {
   line-height: 1.25;
   text-align: center;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  transition: opacity 260ms var(--ease-out);
 }
 .hive-bee-name {
   max-width: 132px;
@@ -7906,13 +7969,31 @@ body.app-hidden .game-running-pill::before {
   font-size: 9.5px;
   font-weight: 600;
 }
+.hive-bee.is-entering .hive-bee-canvas {
+  opacity: 0;
+  transform: scale(0.35);
+}
+.hive-bee.is-entering .hive-bee-name,
+.hive-bee.is-entering .hive-bee-task {
+  opacity: 0;
+}
+.hive-bee.is-returning .hive-bee-canvas {
+  opacity: 0.25;
+  transform: scale(0.38);
+  transition: opacity 420ms var(--ease-out), transform 420ms var(--ease-out);
+}
+.hive-bee.is-returning .hive-bee-name,
+.hive-bee.is-returning .hive-bee-task {
+  opacity: 0.15;
+}
 .hive-bee.is-leaving .hive-bee-name,
 .hive-bee.is-leaving .hive-bee-task {
   opacity: 0.45;
-  transition: opacity 260ms var(--ease-out);
 }
 
 body.app-hidden .hive-edge-dot,
-body.standby-blackout .hive-edge-dot {
+body.standby-blackout .hive-edge-dot,
+body.app-hidden .hive-nest-canvas,
+body.standby-blackout .hive-nest-canvas {
   animation-play-state: paused !important;
 }
