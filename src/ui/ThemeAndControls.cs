@@ -1483,6 +1483,20 @@ namespace PCMonitor
                     g.DrawLine(pen, r.X + 8, r.Y + 12, r.X + 8, r.Y + 14);
                     g.DrawLine(pen, r.X + 5, r.Y + 14, r.X + 11, r.Y + 14);
                 }
+                else if (k == "agents")
+                {
+                    // Clean rounded bee icon (oval body + wings + stripes + antennae)
+                    using (GraphicsPath body = ThemeHelper.CreateRoundedRect(new Rectangle(r.X + 5, r.Y + 5, 6, 9), 3))
+                    {
+                        g.DrawPath(pen, body);
+                    }
+                    g.DrawEllipse(pen, r.X + 1, r.Y + 5, 4, 4);
+                    g.DrawEllipse(pen, r.X + 11, r.Y + 5, 4, 4);
+                    g.DrawLine(pen, r.X + 5.5f, r.Y + 8.5f, r.X + 10.5f, r.Y + 8.5f);
+                    g.DrawLine(pen, r.X + 5.5f, r.Y + 11.2f, r.X + 10.5f, r.Y + 11.2f);
+                    g.DrawLine(pen, r.X + 6.5f, r.Y + 5f, r.X + 5f, r.Y + 2.5f);
+                    g.DrawLine(pen, r.X + 9.5f, r.Y + 5f, r.X + 11f, r.Y + 2.5f);
+                }
                 else if (k == "demo")
                 {
                     g.DrawEllipse(pen, r.X + 1, r.Y + 1, 14, 14);

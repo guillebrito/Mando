@@ -122,6 +122,7 @@ namespace PCMonitor
             BuildTabDemo(TopTabPanels[4]);
             BuildVoiceTab(TopTabPanels[5]);
             BuildDisplayTab(TopTabPanels[6]);
+            BuildAgentsTab(TopTabPanels[7]);
 
             LoadButtonsFromConfig();
             LoadRulesFromConfig();
@@ -129,6 +130,7 @@ namespace PCMonitor
             LoadHwAlertsUi();
             LoadVoiceUi();
             LoadDisplayUi();
+            LoadAgentsUi();
 
             SelectTopTab(0);
             ApplyFormTheme(Program.CurrentTheme);
@@ -143,6 +145,7 @@ namespace PCMonitor
                     RefreshInfo();
                     SyncDemoUi();
                     if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
+                    if (ActiveTopTab == 7) RefreshAgentsLiveStatus();
                 }
             };
             RefreshTimer.Start();
@@ -161,6 +164,7 @@ namespace PCMonitor
                     e.Cancel = true;
                     this.Hide();
                     SyncDisplayLiveTimerState();
+                    SyncAgentsLiveTimerState();
                 }
             };
 
@@ -208,6 +212,11 @@ namespace PCMonitor
             if (keyData == (Keys.Control | Keys.D7) || keyData == (Keys.Control | Keys.NumPad7))
             {
                 SelectTopTab(6);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.D8) || keyData == (Keys.Control | Keys.NumPad8))
+            {
+                SelectTopTab(7);
                 return true;
             }
             if (keyData == (Keys.Control | Keys.S))
@@ -292,6 +301,7 @@ namespace PCMonitor
                 try { IconRefreshTimer.Stop(); } catch { }
             }
             StopDisplayTimersForShutdown();
+            StopAgentsTimersForShutdown();
         }
 
         protected override void Dispose(bool disposing)
@@ -320,6 +330,7 @@ namespace PCMonitor
                     IconRefreshTimer = null;
                 }
                 DisposeDisplayTimers();
+                DisposeAgentsTimers();
             }
             base.Dispose(disposing);
             if (disposing)
@@ -398,14 +409,14 @@ namespace PCMonitor
             SidebarPanel.Controls.Add(SidebarTopDivider);
             DividerPanels.Add(SidebarTopDivider);
 
-            // 7 navigation items (36px tall, 8px gap)
-            string[] labels = new string[] { "Estado", "Botonera", "Clima y Fútbol", "Alertas HW", "Simulador Demo", "Voz", "Brillo PC" };
-            string[] icons = new string[] { "status", "deck", "weather", "alerts", "demo", "voice", "display" };
-            NavItems = new NavItemButton[7];
-            TopTabPanels = new Panel[7];
+            // 8 navigation items (36px tall, 6px gap)
+            string[] labels = new string[] { "Estado", "Botonera", "Clima y Fútbol", "Alertas HW", "Simulador Demo", "Voz", "Brillo PC", "Agentes IA" };
+            string[] icons = new string[] { "status", "deck", "weather", "alerts", "demo", "voice", "display", "agents" };
+            NavItems = new NavItemButton[8];
+            TopTabPanels = new Panel[8];
 
-            int navY = 110;
-            for (int i = 0; i < 7; i++)
+            int navY = 104;
+            for (int i = 0; i < 8; i++)
             {
                 int idx = i;
                 NavItemButton item = new NavItemButton();
@@ -417,7 +428,7 @@ namespace PCMonitor
                 item.ItemClick += delegate { SelectTopTab(idx); };
                 SidebarPanel.Controls.Add(item);
                 NavItems[i] = item;
-                navY += 44; // 36 + 8 gap
+                navY += 42; // 36 + 6 gap
 
                 Panel page = new Panel();
                 page.Dock = DockStyle.Fill;
@@ -480,7 +491,9 @@ namespace PCMonitor
             }
             UpdateNavColors();
             if (index == 6) RefreshDisplayLiveStatus();
+            if (index == 7) RefreshAgentsLiveStatus();
             SyncDisplayLiveTimerState();
+            SyncAgentsLiveTimerState();
         }
 
         private void UpdateNavColors()
@@ -963,6 +976,7 @@ namespace PCMonitor
             ApplyDemoTheme();
             ApplyVoiceTheme();
             ApplyDisplayTheme();
+            ApplyAgentsTheme();
 
             if (Ctx != null) Ctx.SyncMenuTheme(Palette.Id);
             this.Invalidate(true);

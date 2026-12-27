@@ -20,7 +20,8 @@
     building:  { label: 'Compilando',   flower: 'tulip',        hue: 26 },
     verifying: { label: 'Verificando',  flower: 'lavender',     hue: 268 },
     docs:      { label: 'Docs / Git',   flower: 'orchid',       hue: 174 },
-    planning:  { label: 'Planificando', flower: 'sunflower',    hue: 44 }
+    planning:  { label: 'Planificando', flower: 'sunflower',    hue: 44 },
+    secret:    { label: 'Otras cosas giga secretas', flower: 'secret', hue: 292 }
   };
 
   var HIVE_ACTION_ZONE_MAP = {
@@ -37,7 +38,10 @@
     terminal: 'verifying',
     docs: 'docs',
     planning: 'planning',
+    secret: 'secret',
     thinking: 'roam',
+    waiting: 'waiting',
+    error: 'error',
     coordinating: 'center',
     center: 'center'
   };
@@ -52,6 +56,8 @@
   var HIVE_NEST_REMOVE_MS = 440;
   var HIVE_MAX_INACTIVE_NESTS = 2;
   var HIVE_WING_MS = 110;
+  var HIVE_WAIT_WING_MS = 62;
+  var HIVE_RECOVER_MS = 350;
   var HIVE_ROAM_NEAR_DIST = 52;
   var HIVE_ROAM_MIN_MS = 4500;
   var HIVE_ROAM_MAX_MS = 7000;
@@ -95,6 +101,57 @@
   var hiveLastQuotaAlertKey = '';
   var hiveInactiveSeq = 0;
 
+  var hiveConfig = {
+    showTokens: true,
+    quotaAlertEnabled: true,
+    quotaAlertPct: 20,
+    maxInactiveFlowers: HIVE_MAX_INACTIVE_NESTS,
+    flightSpeed: 'normal',
+    showTaskLabels: true
+  };
+
+  function getFlightSpeedMult() {
+    var sp = hiveConfig.flightSpeed;
+    if (sp === 'slow') return 0.65;
+    if (sp === 'fast') return 1.45;
+    return 1.0;
+  }
+
+  function updateHiveConfig(cfg) {
+    var prevShowTaskLabels = hiveConfig.showTaskLabels;
+    if (cfg && typeof cfg === 'object') {
+      if (typeof cfg.showTokens === 'boolean') {
+        hiveConfig.showTokens = cfg.showTokens;
+      }
+      if (typeof cfg.quotaAlertEnabled === 'boolean') {
+        hiveConfig.quotaAlertEnabled = cfg.quotaAlertEnabled;
+      }
+      if (typeof cfg.quotaAlertPct === 'number' && !isNaN(cfg.quotaAlertPct) && isFinite(cfg.quotaAlertPct)) {
+        hiveConfig.quotaAlertPct = clamp(Math.round(cfg.quotaAlertPct), 1, 100);
+      }
+      if (typeof cfg.maxInactiveFlowers === 'number' && !isNaN(cfg.maxInactiveFlowers) && isFinite(cfg.maxInactiveFlowers)) {
+        hiveConfig.maxInactiveFlowers = clamp(Math.round(cfg.maxInactiveFlowers), 0, 5);
+      }
+      if (typeof cfg.flightSpeed === 'string') {
+        var fs = cfg.flightSpeed.toLowerCase().trim();
+        if (fs === 'slow' || fs === 'normal' || fs === 'fast') {
+          hiveConfig.flightSpeed = fs;
+        }
+      }
+      if (typeof cfg.showTaskLabels === 'boolean') {
+        hiveConfig.showTaskLabels = cfg.showTaskLabels;
+      }
+    }
+    if (prevShowTaskLabels !== hiveConfig.showTaskLabels) {
+      for (var i = 0; i < hiveBeeOrder.length; i++) {
+        var b = hiveBeesMap[hiveBeeOrder[i]];
+        if (b && b.taskEl) {
+          b.taskEl.style.display = (hiveConfig.showTaskLabels && b.label) ? '' : 'none';
+        }
+      }
+    }
+  }
+
   var hiveHandlersBound = false;
   var hiveLastTapTs = 0;
   var hiveLastTapX = 0;
@@ -106,19 +163,41 @@
   }
 
   function getZoneForAction(action) {
-    if (action) {
-      if (Object.prototype.hasOwnProperty.call(HIVE_ACTION_ZONE_MAP, action)) {
-        return HIVE_ACTION_ZONE_MAP[action];
-      }
-      if (Object.prototype.hasOwnProperty.call(HIVE_NEST_SPECS, action)) {
-        return action;
-      }
+    var act = String(action || '').trim();
+    if (!act) return 'roam';
+    var lower = act.toLowerCase();
+    if (lower === 'waiting') return 'waiting';
+    if (lower === 'error') return 'error';
+    if (lower === 'thinking') return 'roam';
+    if (lower === 'coordinating' || lower === 'center') return 'center';
+    if (Object.prototype.hasOwnProperty.call(HIVE_ACTION_ZONE_MAP, lower)) {
+      return HIVE_ACTION_ZONE_MAP[lower];
     }
-    return 'roam';
+    if (Object.prototype.hasOwnProperty.call(HIVE_NEST_SPECS, lower)) {
+      return lower;
+    }
+    return 'secret';
+  }
+
+  function isWaitingAction(action) {
+    return String(action || '').toLowerCase().trim() === 'waiting';
+  }
+
+  function isWaitingBee(bee) {
+    return !!(bee && isWaitingAction(bee.action));
+  }
+
+  function isErrorAction(action) {
+    return String(action || '').toLowerCase().trim() === 'error';
+  }
+
+  function isErrorBee(bee) {
+    return !!(bee && isErrorAction(bee.action));
   }
 
   function isRoamingAction(action, label, isQueen) {
-    var act = String(action || '');
+    var act = String(action || '').toLowerCase().trim();
+    if (act === 'waiting' || act === 'error') return false;
     if (act === 'thinking') return true;
     if (act === 'planning' && label && String(label).toLowerCase().indexOf('pensando') >= 0) return true;
     if (isQueen && (act === 'coordinating' || act === 'center')) return true;
@@ -306,7 +385,7 @@
     }
   }
 
-  function renderBeeOffscreen(seedName, isQueen, frame) {
+  function renderBeeOffscreen(seedName, isQueen, frame, isError) {
     var cv = document.createElement('canvas');
     cv.width = BEE_W;
     cv.height = BEE_H;
@@ -376,12 +455,27 @@
       }
     }
 
-    c.fillStyle = '#FFFFFF';
-    c.fillRect(6, 9, 1, 1);
-    c.fillStyle = '#181214';
-    c.fillRect(7, 9, 1, 1);
-    c.fillRect(6, 10, 1, 1);
-    c.fillRect(7, 10, 1, 1);
+    if (isError) {
+      // Dizzy pixel X eye
+      c.fillStyle = '#FEE2E2';
+      c.fillRect(6, 8, 1, 1);
+      c.fillRect(5, 9, 1, 1);
+      c.fillRect(7, 9, 1, 1);
+      c.fillRect(6, 10, 1, 1);
+      c.fillStyle = '#181214';
+      c.fillRect(5, 8, 1, 1);
+      c.fillRect(7, 8, 1, 1);
+      c.fillRect(6, 9, 1, 1);
+      c.fillRect(5, 10, 1, 1);
+      c.fillRect(7, 10, 1, 1);
+    } else {
+      c.fillStyle = '#FFFFFF';
+      c.fillRect(6, 9, 1, 1);
+      c.fillStyle = '#181214';
+      c.fillRect(7, 9, 1, 1);
+      c.fillRect(6, 10, 1, 1);
+      c.fillRect(7, 10, 1, 1);
+    }
 
     c.fillStyle = '#F48FA5';
     c.fillRect(4, 11, 2, 1);
@@ -429,14 +523,15 @@
     return cv;
   }
 
-  function drawPixelBee(cv, colorKey, isQueen, frame) {
+  function drawPixelBee(cv, colorKey, isQueen, frame, isError) {
     if (!cv) return;
     var f = frame ? 1 : 0;
+    var errFlag = isError ? 1 : 0;
     var resolvedKey = isQueen ? 'coordinator' : String(colorKey || '');
-    var key = resolvedKey + '|' + (isQueen ? 'Q' : 'W') + '|' + f;
+    var key = resolvedKey + '|' + (isQueen ? 'Q' : 'W') + '|' + f + '|' + (errFlag ? 'E' : 'N');
     var sprite = beeSpriteCache[key];
     if (!sprite) {
-      sprite = renderBeeOffscreen(resolvedKey, isQueen, f);
+      sprite = renderBeeOffscreen(resolvedKey, isQueen, f, !!errFlag);
       beeSpriteCache[key] = sprite;
     }
     if (cv.width !== BEE_W) cv.width = BEE_W;
@@ -873,6 +968,12 @@
       p.set(11, 12, '#0F766E');
       outlineCol = '#06201E';
 
+    } else if (kind === 'secret') {
+      // Cosmic Night-Bloom ("Otras cosas giga secretas"):
+      // dark-emerald stem & leaves + deep-indigo & neon-magenta star petals + cyan/gold core + sparkles
+      drawSecretFlower(p);
+      outlineCol = '#160726';
+
     } else {
       // Golden Sunflower (planning): bold ring of amber-yellow petals + dark textured seed disk
       p.rect(10, 14, 2, 8, stDark);
@@ -908,7 +1009,68 @@
     }
 
     p.flush(c, outlineCol);
+    if (kind === 'secret') {
+      // Floating cosmic sparkle pixels (drawn without black outline)
+      c.fillStyle = '#67E8F9';
+      c.fillRect(3, 3, 1, 1);
+      c.fillRect(19, 6, 1, 1);
+      c.fillStyle = '#F0ABFC';
+      c.fillRect(2, 11, 1, 1);
+      c.fillRect(17, 2, 1, 1);
+      c.fillStyle = '#FEF08A';
+      c.fillRect(18, 2, 1, 1);
+      c.fillRect(4, 13, 1, 1);
+      c.fillStyle = '#FFFFFF';
+      c.fillRect(18, 12, 1, 1);
+    }
     return cv;
+  }
+
+  function drawSecretFlower(p) {
+    // Dark-emerald stem & leaves
+    p.rect(10, 14, 2, 8, '#065F46');
+    p.rect(10, 14, 1, 8, '#047857');
+    p.set(10, 16, '#10B981');
+    p.list([[5,18],[6,17],[7,17],[8,17],[9,18],[6,18],[7,18],[8,19]], '#064E3B');
+    p.list([[6,17],[7,17],[8,18]], '#047857');
+    p.set(7, 17, '#10B981');
+    p.list([[12,18],[13,17],[14,17],[15,17],[16,18],[13,19],[14,19],[15,18]], '#064E3B');
+    p.list([[13,17],[14,17],[13,18]], '#047857');
+    p.set(14, 17, '#10B981');
+
+    // Deep-indigo outer star-shaped rays
+    p.list([[10,2],[11,2],[9,3],[10,3],[11,3],[12,3],[10,4],[11,4]], '#312E81'); // N
+    p.list([[9,13],[10,13],[11,13],[12,13],[10,14],[11,14],[10,15],[11,15]], '#312E81'); // S
+    p.list([[3,7],[4,7],[2,8],[3,8],[4,8],[5,8],[3,9],[4,9],[5,9]], '#312E81'); // W
+    p.list([[17,7],[18,7],[16,8],[17,8],[18,8],[19,8],[16,9],[17,9],[18,9]], '#312E81'); // E
+    // Diagonal cosmic indigo points
+    p.list([[5,3],[6,4],[7,5],[4,4],[5,5],[6,6]], '#4338CA'); // NW
+    p.list([[16,3],[15,4],[14,5],[17,4],[16,5],[15,6]], '#4338CA'); // NE
+    p.list([[5,13],[6,12],[7,11],[4,12],[5,11],[6,10]], '#4338CA'); // SW
+    p.list([[16,13],[15,12],[14,11],[17,12],[16,11],[15,10]], '#4338CA'); // SE
+
+    // Star ray glowing indigo highlights
+    p.list([[10,2],[11,2],[3,8],[18,8],[5,3],[16,3],[5,13],[16,13]], '#6366F1');
+
+    // Neon-magenta layered star petals
+    p.rect(7, 5, 8, 7, '#A21CAF');
+    p.rect(8, 4, 6, 9, '#C026D3');
+    p.rect(5, 7, 12, 3, '#C026D3');
+    p.list([[10,3],[11,3],[9,4],[12,4],[4,8],[17,8],[10,13],[11,13]], '#D946EF');
+    p.list([[6,5],[15,5],[6,11],[15,11],[7,6],[14,6],[7,10],[14,10]], '#D946EF');
+    p.list([[10,4],[11,4],[6,8],[15,8],[10,12],[11,12],[8,6],[13,6],[8,10],[13,10]], '#E879F9');
+    p.list([[10,5],[11,5],[7,8],[14,8],[10,11],[11,11]], '#F0ABFC');
+
+    // Bright cyan & gold glowing core
+    p.rect(9, 7, 4, 3, '#06B6D4');
+    p.rect(10, 6, 2, 5, '#22D3EE');
+    p.rect(9, 8, 4, 1, '#67E8F9');
+    p.set(10, 7, '#FDE047');
+    p.set(11, 7, '#FACC15');
+    p.set(10, 8, '#FEF9C3');
+    p.set(11, 8, '#FDE047');
+    p.set(10, 9, '#FDE047');
+    p.set(11, 9, '#67E8F9');
   }
 
   function drawPixelNest(cv, zoneKey, isBusy) {
@@ -965,17 +1127,19 @@
   }
 
   function pickScatteredFlowerPosition() {
+    var bounds = getViewportBounds();
     var existingKeys = Object.keys(activeNestsMap);
     var visiblePoints = [];
     var i;
     for (i = 0; i < existingKeys.length; i++) {
       var n = activeNestsMap[existingKeys[i]];
       if (n && !n.leaving) {
-        visiblePoints.push({ x: n.nx, y: n.ny, weight: 1.0 });
+        visiblePoints.push({ x: n.nx * bounds.w, y: n.ny * bounds.h, weight: 1.0, isHome: false });
       }
     }
-    if (homeHive) {
-      visiblePoints.push({ x: homeHive.nx, y: homeHive.ny, weight: 1.35 });
+    var homePx = homeHive ? { x: homeHive.nx * bounds.w, y: homeHive.ny * bounds.h } : null;
+    if (homePx) {
+      visiblePoints.push({ x: homePx.x, y: homePx.y, weight: 1.32, isHome: true });
     }
 
     var bestX = 0.24 + Math.random() * 0.52;
@@ -983,25 +1147,33 @@
     var bestScore = -1;
     var tries = 0;
 
-    while (tries < 36) {
+    while (tries < 64) {
       tries++;
-      var cx = 0.12 + Math.random() * 0.76;
-      var cy = 0.19 + Math.random() * 0.63;
+      var cx = 0.09 + Math.random() * 0.82;
+      var cy = 0.18 + Math.random() * 0.66;
 
-      if (cx > 0.30 && cx < 0.70 && cy < 0.22) continue;
-      if (cx > 0.32 && cx < 0.68 && cy > 0.84) continue;
+      if (cx > 0.28 && cx < 0.72 && cy < 0.23) continue;
+      if (cx > 0.30 && cx < 0.70 && cy > 0.84) continue;
 
-      var minDist = 999;
+      var px = cx * bounds.w;
+      var py = cy * bounds.h;
+      if (homePx && tries < 50) {
+        var hdx = px - homePx.x;
+        var hdy = py - homePx.y;
+        if (Math.sqrt(hdx * hdx + hdy * hdy) < 92) continue;
+      }
+
+      var minDist = 9999;
       for (i = 0; i < visiblePoints.length; i++) {
-        var dx = cx - visiblePoints[i].x;
-        var dy = cy - visiblePoints[i].y;
+        var dx = px - visiblePoints[i].x;
+        var dy = py - visiblePoints[i].y;
         var dist = Math.sqrt(dx * dx + dy * dy) / visiblePoints[i].weight;
         if (dist < minDist) minDist = dist;
       }
 
       var score = (visiblePoints.length === 0)
-        ? (0.5 + Math.random() * 0.5)
-        : (minDist + (Math.random() - 0.5) * 0.11);
+        ? (100 + Math.random() * 100)
+        : (minDist + (Math.random() - 0.5) * 14);
 
       if (score > bestScore) {
         bestScore = score;
@@ -1059,17 +1231,32 @@
   }
 
   // ==================== HOME COLMENA DOM MANAGEMENT ====================
-  function formatHomeHiveLabel() {
+  function formatHiveStatusLabel() {
     var p = String(hiveProject || '').trim();
-    if (p.length > 0 && p.toLowerCase() !== 'antigravity') {
-      return p;
+    var hasCustomProject = p.length > 0 && p.toLowerCase() !== 'antigravity';
+    var tok = String(hiveTokensLabel || '').trim();
+    var hasTokens = hiveConfig.showTokens && tok.length > 0 && tok !== '0';
+    var parts = [];
+    if (hasCustomProject) {
+      parts.push(p);
     }
-    return 'COLMENA';
+    if (hasTokens) {
+      parts.push(tok);
+    }
+    if (hasCustomProject || hasTokens) {
+      parts.push(hiveCount === 1 ? 'Reina' : (hiveCount + ' IA'));
+      return parts.join(' · ');
+    }
+    return hiveCount === 1 ? 'REINA' : (hiveCount + ' IA');
+  }
+
+  function formatHomeHiveLabel() {
+    return formatHiveStatusLabel();
   }
 
   function updateHomeHiveLabel() {
     if (!homeHive || !homeHive.labelEl) return;
-    homeHive.labelEl.textContent = formatHomeHiveLabel();
+    homeHive.labelEl.textContent = formatHiveStatusLabel();
   }
 
   function ensureHomeHiveVisible() {
@@ -1303,8 +1490,9 @@
       }
     }
 
-    // LRU eviction: keep at most HIVE_MAX_INACTIVE_NESTS inactive flowers visible
-    while (keepInactive && inactiveList.length > HIVE_MAX_INACTIVE_NESTS) {
+    // LRU eviction: keep at most hiveConfig.maxInactiveFlowers inactive flowers visible
+    var maxInactive = clamp(hiveConfig.maxInactiveFlowers, 0, 5);
+    while (keepInactive && inactiveList.length > maxInactive) {
       var oldestIdx = 0;
       for (var j = 1; j < inactiveList.length; j++) {
         var curN = inactiveList[j].nest;
@@ -1362,14 +1550,15 @@
     return { w: w, h: h, minX: minX, maxX: maxX, minY: minY, maxY: maxY };
   }
 
-  function applyBeeTransform(bee, renderX, renderY, facing, tiltDeg) {
+  function applyBeeTransform(bee, renderX, renderY, facing, tiltDeg, isFlipped) {
     if (!bee || !bee.el) return;
     bee.el.style.transform =
       'translate3d(' + renderX.toFixed(1) + 'px,' + renderY.toFixed(1) + 'px,0) translate(-50%,-50%)';
     if (bee.spriteEl) {
       // Pixel art faces LEFT by default: scaleX(-1) faces RIGHT, scaleX(1) faces LEFT
       var sx = facing > 0 ? '-1' : '1';
-      bee.spriteEl.style.transform = 'scaleX(' + sx + ') rotate(' + tiltDeg.toFixed(1) + 'deg)';
+      var sy = isFlipped ? '-1' : '1';
+      bee.spriteEl.style.transform = 'scaleX(' + sx + ') scaleY(' + sy + ') rotate(' + tiltDeg.toFixed(1) + 'deg)';
     }
   }
 
@@ -1417,6 +1606,61 @@
     });
   }
 
+  function clearBeeRecoverTimer(bee) {
+    if (bee && bee.recoverTimer !== null && bee.recoverTimer !== undefined) {
+      clearTimeout(bee.recoverTimer);
+      bee.recoverTimer = null;
+    }
+  }
+
+  function enterBeeErrorState(bee) {
+    if (!bee || bee.returning) return;
+    clearBeeRecoverTimer(bee);
+    if (bee.el) {
+      bee.el.classList.remove('is-waiting');
+      bee.el.classList.remove('is-recovering');
+      bee.el.classList.add('is-error');
+    }
+    if (!bee.isError) {
+      bee.isError = true;
+      bee.fallen = false;
+      bee.fallVy = 0;
+      bee.hasBounced = false;
+      if (bee.el) bee.el.classList.remove('is-fallen');
+      var colorKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
+      drawPixelBee(bee.canvasEl, colorKey, bee.isQueen, bee.frame, true);
+    }
+  }
+
+  function exitBeeErrorState(bee, withRecoverAnim, bounds) {
+    if (!bee) return;
+    var wasError = bee.isError;
+    bee.isError = false;
+    bee.fallen = false;
+    bee.fallVy = 0;
+    bee.hasBounced = false;
+    if (bee.el) {
+      bee.el.classList.remove('is-error');
+      bee.el.classList.remove('is-fallen');
+    }
+    if (wasError) {
+      var b = bounds || getViewportBounds();
+      bee.y = clamp(bee.y - 10, b.minY, b.maxY);
+      var colorKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
+      drawPixelBee(bee.canvasEl, colorKey, bee.isQueen, bee.frame, false);
+      if (withRecoverAnim && bee.el) {
+        clearBeeRecoverTimer(bee);
+        bee.el.classList.add('is-recovering');
+        bee.recoverTimer = setTimeout(function () {
+          if (bee) {
+            bee.recoverTimer = null;
+            if (bee.el) bee.el.classList.remove('is-recovering');
+          }
+        }, HIVE_RECOVER_MS);
+      }
+    }
+  }
+
   function createBeeEntry(agent, bounds) {
     var id = agent.id || ('bee-' + Math.random().toString(36).slice(2, 8));
     var isQueen = (agent.role === 'queen');
@@ -1425,9 +1669,11 @@
     var rawName = agent.rawName || '';
     var label = agent.label || '';
     var colorKey = getBeeColorKey(rawName, name, isQueen);
+    var waitingInit = isWaitingAction(action);
+    var errorInit = isErrorAction(action);
 
     var el = document.createElement('div');
-    el.className = 'hive-bee is-entering' + (isQueen ? ' is-queen' : '');
+    el.className = 'hive-bee is-entering' + (isQueen ? ' is-queen' : '') + (waitingInit ? ' is-waiting' : '') + (errorInit ? ' is-error' : '');
     el.setAttribute('data-bee-id', id);
 
     var spriteEl = document.createElement('div');
@@ -1447,7 +1693,7 @@
     var taskEl = document.createElement('div');
     taskEl.className = 'hive-bee-task';
     taskEl.textContent = label;
-    if (!label) taskEl.style.display = 'none';
+    if (!hiveConfig.showTaskLabels || !label) taskEl.style.display = 'none';
 
     el.appendChild(spriteEl);
     el.appendChild(nameEl);
@@ -1463,7 +1709,7 @@
     var startY = homePx.y;
     var initFrame = seed % 2;
 
-    drawPixelBee(canvasEl, colorKey, isQueen, initFrame);
+    drawPixelBee(canvasEl, colorKey, isQueen, initFrame, errorInit);
 
     var bee = {
       id: id,
@@ -1489,18 +1735,25 @@
       roamInit: false,
       roamNextChangeMs: 0,
       phase: phase,
+      waitRx: 56 + (seed % 19),
+      waitRy: 38 + ((seed >>> 4) % 15),
       facing: isQueen ? -1 : ((seed % 2 === 0) ? 1 : -1),
       tilt: 0,
       frame: initFrame,
       wingAccMs: (seed % HIVE_WING_MS),
-      returning: false
+      returning: false,
+      isError: errorInit,
+      fallen: false,
+      fallVy: 0,
+      hasBounced: false,
+      recoverTimer: null
     };
 
     if (isRoamingBee(bee)) {
       pickNextRoamWaypoint(bee, bounds);
     }
 
-    applyBeeTransform(bee, startX, startY, bee.facing, 0);
+    applyBeeTransform(bee, startX, startY, bee.facing, 0, errorInit);
     return bee;
   }
 
@@ -1522,6 +1775,21 @@
 
     bee.action = action;
 
+    var nowError = isErrorAction(action);
+    var nowWaiting = !nowError && isWaitingAction(action);
+    if (bee.el) {
+      bee.el.classList.toggle('is-waiting', nowWaiting);
+    }
+    if (nowError && !bee.returning) {
+      if (!bee.isError) {
+        enterBeeErrorState(bee);
+        needsRedraw = false;
+      }
+    } else if (bee.isError) {
+      exitBeeErrorState(bee, !bee.returning, bounds);
+      needsRedraw = false;
+    }
+
     if (bee.rawName !== rawName) {
       bee.rawName = rawName;
       needsRedraw = true;
@@ -1535,11 +1803,11 @@
     if (bee.label !== label) {
       bee.label = label;
       bee.taskEl.textContent = label;
-      bee.taskEl.style.display = label ? '' : 'none';
     }
+    bee.taskEl.style.display = (hiveConfig.showTaskLabels && bee.label) ? '' : 'none';
     if (needsRedraw) {
       var colorKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
-      drawPixelBee(bee.canvasEl, colorKey, bee.isQueen, bee.frame);
+      drawPixelBee(bee.canvasEl, colorKey, bee.isQueen, bee.frame, bee.isError);
     }
     if (!wasRoaming && isRoamingBee(bee) && bounds) {
       pickNextRoamWaypoint(bee, bounds);
@@ -1580,28 +1848,18 @@
   }
 
   function updateEdgeLabel() {
+    var labelText = formatHiveStatusLabel();
     var edgeLabelEl = getEl('hiveEdgeLabel');
-    if (!edgeLabelEl) return;
-    var p = String(hiveProject || '').trim();
-    var hasCustomProject = p.length > 0 && p.toLowerCase() !== 'antigravity';
-    var tok = String(hiveTokensLabel || '').trim();
-    var hasTokens = tok.length > 0 && tok !== '0';
-    var parts = [];
-    if (hasCustomProject) {
-      parts.push(p);
+    if (edgeLabelEl) {
+      edgeLabelEl.textContent = labelText;
     }
-    if (hasTokens) {
-      parts.push(tok);
-    }
-    if (hasCustomProject || hasTokens) {
-      parts.push(hiveCount === 1 ? 'Reina' : (hiveCount + ' IA'));
-      edgeLabelEl.textContent = parts.join(' · ');
-    } else {
-      edgeLabelEl.textContent = hiveCount === 1 ? 'REINA' : (hiveCount + ' IA');
+    if (homeHive && homeHive.labelEl) {
+      homeHive.labelEl.textContent = labelText;
     }
   }
 
   function checkAntigravityQuotaAlert(quota) {
+    if (!hiveConfig.quotaAlertEnabled) return;
     if (!quota || quota.low !== true) return;
     var model = (typeof quota.model === 'string') ? quota.model.trim() : '';
     var resetsAt = (typeof quota.resetsAt === 'string') ? quota.resetsAt.trim() : '';
@@ -1625,6 +1883,9 @@
 
   function startBeeReturnToHive(bee) {
     if (!bee || bee.returning) return;
+    if (bee.isError) {
+      exitBeeErrorState(bee, false);
+    }
     bee.returning = true;
     var bounds = getViewportBounds();
     var homePx = getHomeHivePx(bounds);
@@ -1632,6 +1893,7 @@
     bee.ty = homePx.y;
     if (bee.el) {
       bee.el.classList.remove('is-entering');
+      bee.el.classList.remove('is-waiting');
       bee.el.classList.add('is-returning');
     }
   }
@@ -1692,9 +1954,10 @@
     for (var i = 0; i < agents.length; i++) {
       var a = agents[i];
       if (!a) continue;
+      if (isWaitingAction(a.action) || isErrorAction(a.action)) continue;
       if (isRoamingAction(a.action, a.label, a.role === 'queen')) continue;
       var z = getZoneForAction(a.action);
-      if (z && z !== 'center' && z !== 'roam') {
+      if (z && z !== 'center' && z !== 'roam' && z !== 'waiting' && z !== 'error' && HIVE_NEST_SPECS[z]) {
         busyZones[z] = true;
       }
     }
@@ -1773,9 +2036,10 @@
                 }
               }
               if (!latest || hiveBeesMap[workerId]) return;
-              if (!isRoamingAction(latest.action, latest.label, latest.role === 'queen')) {
+              if (!isWaitingAction(latest.action) && !isErrorAction(latest.action) &&
+                  !isRoamingAction(latest.action, latest.label, latest.role === 'queen')) {
                 var lz = getZoneForAction(latest.action);
-                if (lz && lz !== 'center' && lz !== 'roam') {
+                if (lz && lz !== 'center' && lz !== 'roam' && lz !== 'waiting' && lz !== 'error' && HIVE_NEST_SPECS[lz]) {
                   ensureNestVisible(lz);
                 }
               }
@@ -1842,9 +2106,10 @@
     }
 
     var queenAgent = pickQueenAgent(normalized);
-    if (!isRoamingAction(queenAgent.action, queenAgent.label, true)) {
+    if (!isWaitingAction(queenAgent.action) && !isErrorAction(queenAgent.action) &&
+        !isRoamingAction(queenAgent.action, queenAgent.label, true)) {
       var qz = getZoneForAction(queenAgent.action);
-      if (qz && qz !== 'center' && qz !== 'roam') {
+      if (qz && qz !== 'center' && qz !== 'roam' && qz !== 'waiting' && qz !== 'error' && HIVE_NEST_SPECS[qz]) {
         ensureNestVisible(qz);
       }
     }
@@ -1890,6 +2155,10 @@
 
   function clearAllBees() {
     clearAllWorkerSpawnTimers();
+    var keys = Object.keys(hiveBeesMap);
+    for (var i = 0; i < keys.length; i++) {
+      clearBeeRecoverTimer(hiveBeesMap[keys[i]]);
+    }
     var layer = getEl('hiveBeesLayer');
     if (layer) {
       while (layer.firstChild) {
@@ -1914,6 +2183,8 @@
     var viewW = bounds.w;
     var viewH = bounds.h;
     var homePx = getHomeHivePx(bounds);
+    var floorY = bounds.maxY - 6;
+    var speedMult = getFlightSpeedMult();
     var zoneBuckets = {};
     var activeCount = 0;
     var nowMs = Date.now();
@@ -1923,9 +2194,9 @@
       b = hiveBeesMap[hiveBeeOrder[i]];
       if (!b || b.returning) continue;
       activeCount++;
-      if (b.isQueen || isRoamingBee(b)) continue;
+      if (b.isQueen || b.isError || isWaitingBee(b) || isRoamingBee(b)) continue;
       var zKey = getZoneForAction(b.action);
-      if (zKey && zKey !== 'center' && zKey !== 'roam') {
+      if (zKey && zKey !== 'center' && zKey !== 'roam' && zKey !== 'waiting' && zKey !== 'error' && HIVE_NEST_SPECS[zKey]) {
         if (!zoneBuckets[zKey]) zoneBuckets[zKey] = [];
         zoneBuckets[zKey].push(b.id);
       }
@@ -1935,6 +2206,10 @@
     for (j = 0; j < hiveBeeOrder.length; j++) {
       bee = hiveBeesMap[hiveBeeOrder[j]];
       if (!bee) continue;
+
+      if (bee.isError && !bee.returning) {
+        continue;
+      }
 
       if (bee.returning) {
         bee.tx = homePx.x;
@@ -1947,6 +2222,17 @@
         var qWaitT = hiveClock * 0.65 + bee.phase;
         bee.tx = clamp(homePx.x + Math.sin(qWaitT) * 44, bounds.minX, bounds.maxX);
         bee.ty = clamp(homePx.y - 34 + Math.cos(qWaitT * 1.4) * 16, bounds.minY, bounds.maxY);
+        continue;
+      }
+
+      if (isWaitingBee(bee)) {
+        // Impatient tight oval / figure-8 orbit right around the Colmena
+        var wt = hiveClock * 3.1 + bee.phase;
+        var wRx = bee.waitRx || 64;
+        var wRy = bee.waitRy || 44;
+        var wJitterX = Math.sin(hiveClock * 9.3 + bee.phase * 1.7) * 2.5;
+        bee.tx = clamp(homePx.x + Math.cos(wt) * wRx + wJitterX, bounds.minX, bounds.maxX);
+        bee.ty = clamp(homePx.y + Math.sin(wt) * wRy + Math.sin(wt * 2.0) * (wRy * 0.28), bounds.minY, bounds.maxY);
         continue;
       }
 
@@ -1967,7 +2253,7 @@
       var nx = 0.50;
       var ny = 0.48;
       var zone = getZoneForAction(bee.action);
-      var activeNest = (zone !== 'center' && zone !== 'roam') ? activeNestsMap[zone] : null;
+      var activeNest = (zone !== 'center' && zone !== 'roam' && zone !== 'waiting' && zone !== 'error' && HIVE_NEST_SPECS[zone]) ? activeNestsMap[zone] : null;
 
       if (bee.isQueen) {
         if (activeNest && !activeNest.leaving) {
@@ -2016,10 +2302,10 @@
       var minSepY = 78;
       for (i = 0; i < count; i++) {
         var bA = hiveBeesMap[hiveBeeOrder[i]];
-        if (!bA || bA.returning) continue;
+        if (!bA || bA.returning || bA.isError || isWaitingBee(bA)) continue;
         for (j = i + 1; j < count; j++) {
           var bB = hiveBeesMap[hiveBeeOrder[j]];
-          if (!bB || bB.returning) continue;
+          if (!bB || bB.returning || bB.isError || isWaitingBee(bB)) continue;
           var dx = bA.tx - bB.tx;
           var dy = bA.ty - bB.ty;
           if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
@@ -2046,17 +2332,47 @@
       bee = hiveBeesMap[hiveBeeOrder[i]];
       if (!bee) continue;
 
+      // Error / stuck belly-up fall physics: no wing flap, gravity to floor, 1 tiny bounce, then motionless
+      if (bee.isError && !bee.returning) {
+        if (!bee.fallen) {
+          bee.fallVy = Math.min(480, bee.fallVy + 560 * dt);
+          bee.y += bee.fallVy * dt;
+          if (bee.y >= floorY) {
+            bee.y = floorY;
+            if (!bee.hasBounced && bee.fallVy > 110) {
+              bee.hasBounced = true;
+              bee.fallVy = -bee.fallVy * 0.24;
+            } else {
+              bee.fallVy = 0;
+              bee.fallen = true;
+              if (bee.el) bee.el.classList.add('is-fallen');
+            }
+          }
+          bee.tilt = 0;
+        } else {
+          bee.y = floorY;
+          bee.fallVy = 0;
+          bee.tilt = 0;
+        }
+        var errRx = clamp(bee.x, bounds.minX, bounds.maxX);
+        var errRy = clamp(bee.y, bounds.minY, floorY);
+        applyBeeTransform(bee, errRx, errRy, bee.facing, 0, true);
+        remainingOrder.push(bee.id);
+        continue;
+      }
+
       var prevX = bee.x;
       var prevY = bee.y;
+      var waitingNow = isWaitingBee(bee);
 
       var speed;
       if (bee.returning) {
-        speed = 2.65;
+        speed = 2.65 * speedMult;
         var hdx = bee.tx - prevX;
         var hdy = bee.ty - prevY;
         var hDist = Math.sqrt(hdx * hdx + hdy * hdy);
         if (hDist > 0.5) {
-          var stepLen = Math.min(hDist, Math.max(hDist * (1 - Math.exp(-dt * speed)), 135 * dt));
+          var stepLen = Math.min(hDist, Math.max(hDist * (1 - Math.exp(-dt * speed)), 135 * speedMult * dt));
           bee.x = prevX + (hdx / hDist) * stepLen;
           bee.y = prevY + (hdy / hDist) * stepLen;
         } else {
@@ -2064,9 +2380,12 @@
           bee.y = bee.ty;
         }
       } else {
-        speed = isRoamingBee(bee)
-          ? (bee.isQueen ? 0.62 : 0.72)
-          : ((hiveMode === 'queen' || activeCount === 1) ? 0.96 : (bee.isQueen ? 1.05 : 1.28));
+        var baseSpeed = waitingNow
+          ? 3.2
+          : (isRoamingBee(bee)
+              ? (bee.isQueen ? 0.62 : 0.72)
+              : ((hiveMode === 'queen' || activeCount === 1) ? 0.96 : (bee.isQueen ? 1.05 : 1.28)));
+        speed = baseSpeed * speedMult;
         var lerpK = 1 - Math.exp(-dt * speed);
         bee.x = prevX + (bee.tx - prevX) * lerpK;
         bee.y = prevY + (bee.ty - prevY) * lerpK;
@@ -2086,17 +2405,19 @@
 
       var bobY = bee.returning
         ? Math.sin(hiveClock * 3.0 + bee.phase) * 1.4
-        : Math.sin(hiveClock * 2.6 + bee.phase) * 2.8;
+        : (waitingNow
+            ? Math.sin(hiveClock * 11.5 + bee.phase * 2.3) * 2.4
+            : Math.sin(hiveClock * 2.6 + bee.phase) * 2.8);
       var rx = clamp(bee.x, bounds.minX, bounds.maxX);
       var ry = clamp(bee.y + bobY, bounds.minY, bounds.maxY);
 
-      var wingMs = bee.returning ? HIVE_EXIT_WING_MS : HIVE_WING_MS;
+      var wingMs = bee.returning ? HIVE_EXIT_WING_MS : (waitingNow ? HIVE_WAIT_WING_MS : HIVE_WING_MS);
       bee.wingAccMs += dtMs;
       if (bee.wingAccMs >= wingMs) {
         bee.wingAccMs = bee.wingAccMs % wingMs;
         bee.frame = bee.frame ? 0 : 1;
         var drawKey = getBeeColorKey(bee.rawName, bee.name, bee.isQueen);
-        drawPixelBee(bee.canvasEl, drawKey, bee.isQueen, bee.frame);
+        drawPixelBee(bee.canvasEl, drawKey, bee.isQueen, bee.frame, false);
       }
 
       // Remove returning bees once they slip inside the Colmena entrance
@@ -2104,6 +2425,7 @@
         var edx = bee.x - homePx.x;
         var edy = bee.y - homePx.y;
         if (Math.sqrt(edx * edx + edy * edy) < HIVE_HOME_ENTER_DIST) {
+          clearBeeRecoverTimer(bee);
           if (bee.el && bee.el.parentNode) {
             bee.el.parentNode.removeChild(bee.el);
           }
@@ -2112,7 +2434,7 @@
         }
       }
 
-      applyBeeTransform(bee, rx, ry, bee.facing, bee.tilt);
+      applyBeeTransform(bee, rx, ry, bee.facing, bee.tilt, false);
       remainingOrder.push(bee.id);
     }
 
@@ -2265,10 +2587,16 @@
   function onHiveResize() {
     if (!isHiveAnimating() || hiveMinimized) return;
     var bounds = getViewportBounds();
+    var floorY = bounds.maxY - 6;
     for (var i = 0; i < hiveBeeOrder.length; i++) {
       var bee = hiveBeesMap[hiveBeeOrder[i]];
       if (!bee || bee.returning) continue;
       bee.x = clamp(bee.x, bounds.minX, bounds.maxX);
+      if (bee.isError && bee.fallen) {
+        bee.y = floorY;
+        applyBeeTransform(bee, bee.x, bee.y, bee.facing, 0, true);
+        continue;
+      }
       bee.y = clamp(bee.y, bounds.minY, bounds.maxY);
       bee.tx = clamp(bee.tx, bounds.minX, bounds.maxX);
       bee.ty = clamp(bee.ty, bounds.minY, bounds.maxY);
@@ -2276,7 +2604,7 @@
         bee.roamX = clamp(bee.roamX, bounds.minX, bounds.maxX);
         bee.roamY = clamp(bee.roamY, bounds.minY, bounds.maxY);
       }
-      applyBeeTransform(bee, bee.x, bee.y, bee.facing, bee.tilt);
+      applyBeeTransform(bee, bee.x, bee.y, bee.facing, bee.tilt, bee.isError);
     }
   }
 
@@ -2292,13 +2620,17 @@
   function applyHivePayload(data) {
     bindHiveHandlers();
 
+    if (data && data.config) {
+      updateHiveConfig(data.config);
+    }
+
     var hasActiveAgents =
       !!(data && data.active === true && Array.isArray(data.agents) && data.agents.length > 0);
     if (!hiveDemoLock && isPcOffline()) {
       hasActiveAgents = false;
     }
 
-    if (data && data.quota && (!(!hiveDemoLock && isPcOffline()))) {
+    if (hiveConfig.quotaAlertEnabled && data && data.quota && (!(!hiveDemoLock && isPcOffline()))) {
       checkAntigravityQuotaAlert(data.quota);
     }
 
@@ -2420,7 +2752,7 @@
       return Promise.resolve(false);
     }
 
-    var safeMode = (mode === 'swarm') ? 'swarm' : 'queen';
+    var safeMode = (mode === 'swarm' || mode === 'flowers') ? mode : 'queen';
     hiveDemoLock = true;
     var path = '/api/agents?demo=' + encodeURIComponent(safeMode);
     var reqPromise = (typeof apiFetch === 'function')

@@ -37,6 +37,44 @@ namespace PCMonitor
         public static bool SwgohHideEaApp = true;
         // Antigravity Bees live visualizer en el celular
         public static bool AntigravityBeesEnabled = true;
+        public static string AntigravityQueenName = "Abejita Reina";
+        public static bool AntigravityShowTokens = true;
+        public static bool AntigravityQuotaAlertEnabled = true;
+        public static int AntigravityQuotaAlertPct = 20;
+        public static int AntigravityMaxInactiveFlowers = 2;
+        public static string AntigravityFlightSpeed = "normal";
+        public static bool AntigravityShowTaskLabels = true;
+
+        public static int ClampQuotaAlertPct(int v)
+        {
+            if (v < 5) return 5;
+            if (v > 50) return 50;
+            return v;
+        }
+
+        public static int ClampMaxInactiveFlowers(int v)
+        {
+            if (v < 0) return 0;
+            if (v > 5) return 5;
+            return v;
+        }
+
+        public static string NormalizeFlightSpeed(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "normal";
+            string v = s.Trim().ToLowerInvariant();
+            if (v == "slow" || v == "fast") return v;
+            return "normal";
+        }
+
+        public static string NormalizeQueenName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "Abejita Reina";
+            string v = s.Trim();
+            if (v.Length == 0) return "Abejita Reina";
+            if (v.Length > 24) v = v.Substring(0, 24).TrimEnd();
+            return v.Length == 0 ? "Abejita Reina" : v;
+        }
 
         // 15-feature round preferences & hardware alerts
         public static bool AutoStadiumFavorites = false;
@@ -476,6 +514,15 @@ namespace PCMonitor
                 StremioMonitor2Fullscreen = ExtractJsonBool(specialRulesObj, "stremioMonitor2Fullscreen", StremioMonitor2Fullscreen);
                 SwgohHideEaApp = ExtractJsonBool(specialRulesObj, "swgohHideEaApp", SwgohHideEaApp);
                 AntigravityBeesEnabled = ExtractJsonBool(json, "antigravityBeesEnabled", true);
+                s = ExtractJsonString(json, "antigravityQueenName");
+                if (s != null) AntigravityQueenName = NormalizeQueenName(s);
+                AntigravityShowTokens = ExtractJsonBool(json, "antigravityShowTokens", true);
+                AntigravityQuotaAlertEnabled = ExtractJsonBool(json, "antigravityQuotaAlertEnabled", true);
+                AntigravityQuotaAlertPct = ClampQuotaAlertPct(ExtractJsonInt(json, "antigravityQuotaAlertPct", AntigravityQuotaAlertPct));
+                AntigravityMaxInactiveFlowers = ClampMaxInactiveFlowers(ExtractJsonInt(json, "antigravityMaxInactiveFlowers", AntigravityMaxInactiveFlowers));
+                s = ExtractJsonString(json, "antigravityFlightSpeed");
+                if (s != null) AntigravityFlightSpeed = NormalizeFlightSpeed(s);
+                AntigravityShowTaskLabels = ExtractJsonBool(json, "antigravityShowTaskLabels", true);
 
                 string favRulesObj = JsonMini.ExtractObject(json, "favFootballRules") ?? json;
                 AutoStadiumFavorites = ExtractJsonBool(json, "autoStadiumFavorites", AutoStadiumFavorites);
@@ -554,6 +601,13 @@ namespace PCMonitor
                     sb.AppendLine("  \"disconnectSleepSeconds\": " + DisconnectSleepSeconds + ",");
                     sb.AppendLine("  \"demoMode\": " + (DemoMode ? "true" : "false") + ",");
                     sb.AppendLine("  \"antigravityBeesEnabled\": " + (AntigravityBeesEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"antigravityQueenName\": \"" + Program.Esc(NormalizeQueenName(AntigravityQueenName)) + "\",");
+                    sb.AppendLine("  \"antigravityShowTokens\": " + (AntigravityShowTokens ? "true" : "false") + ",");
+                    sb.AppendLine("  \"antigravityQuotaAlertEnabled\": " + (AntigravityQuotaAlertEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"antigravityQuotaAlertPct\": " + ClampQuotaAlertPct(AntigravityQuotaAlertPct) + ",");
+                    sb.AppendLine("  \"antigravityMaxInactiveFlowers\": " + ClampMaxInactiveFlowers(AntigravityMaxInactiveFlowers) + ",");
+                    sb.AppendLine("  \"antigravityFlightSpeed\": \"" + Program.Esc(NormalizeFlightSpeed(AntigravityFlightSpeed)) + "\",");
+                    sb.AppendLine("  \"antigravityShowTaskLabels\": " + (AntigravityShowTaskLabels ? "true" : "false") + ",");
                     sb.AppendLine("  \"autoStadiumFavorites\": " + (AutoStadiumFavorites ? "true" : "false") + ",");
                     sb.AppendLine("  \"alertTeams\": \"" + Program.Esc(FavoriteTeams) + "\",");
                     sb.AppendLine("  \"favFootballRules\": {");

@@ -18,6 +18,120 @@ namespace PCMonitor
         private static string CachedLiveJson = "";
         private static DateTime CachedLiveUtc = DateTime.MinValue;
         private static DateTime LastCachePruneUtc = DateTime.MinValue;
+        private static string RemoteDemoMode = "";
+        private static LiveSummary LastLiveSummary = CreateEmptyLiveSummary();
+        private static DateTime LastLiveSummaryUtc = DateTime.MinValue;
+
+        public class LiveSummary
+        {
+            public bool Active;
+            public string Mode;
+            public string Project;
+            public int Count;
+            public string TokensLabel;
+            public bool QuotaLow;
+            public int QuotaPct;
+            public string QuotaResetsLocal;
+            public string RemoteDemoMode;
+        }
+
+        private static LiveSummary CreateEmptyLiveSummary()
+        {
+            LiveSummary s = new LiveSummary();
+            s.Active = false;
+            s.Mode = "idle";
+            s.Project = "";
+            s.Count = 0;
+            s.TokensLabel = "0";
+            s.QuotaLow = false;
+            s.QuotaPct = 100;
+            s.QuotaResetsLocal = "";
+            s.RemoteDemoMode = "";
+            return s;
+        }
+
+        private static LiveSummary CloneLiveSummary(LiveSummary src, string remoteDemoMode)
+        {
+            LiveSummary copy = CreateEmptyLiveSummary();
+            if (src != null)
+            {
+                copy.Active = src.Active;
+                copy.Mode = src.Mode ?? "idle";
+                copy.Project = src.Project ?? "";
+                copy.Count = src.Count;
+                copy.TokensLabel = src.TokensLabel ?? "0";
+                copy.QuotaLow = src.QuotaLow;
+                copy.QuotaPct = src.QuotaPct;
+                copy.QuotaResetsLocal = src.QuotaResetsLocal ?? "";
+            }
+            copy.RemoteDemoMode = remoteDemoMode ?? "";
+            return copy;
+        }
+
+        private static string NormalizeDemoMode(string mode)
+        {
+            string dm = (mode ?? "").Trim().ToLowerInvariant();
+            if (dm == "queen" || dm == "swarm" || dm == "states" || dm == "flowers") return dm;
+            return "";
+        }
+
+        private static string GetQueenDisplayName()
+        {
+            return AppConfig.NormalizeQueenName(AppConfig.AntigravityQueenName);
+        }
+
+        public static void SetRemoteDemoMode(string mode)
+        {
+            lock (CacheLock)
+            {
+                RemoteDemoMode = NormalizeDemoMode(mode);
+                CachedLiveJson = "";
+                CachedLiveUtc = DateTime.MinValue;
+            }
+        }
+
+        public static string GetRemoteDemoMode()
+        {
+            lock (CacheLock)
+            {
+                return RemoteDemoMode;
+            }
+        }
+
+        public static LiveSummary GetLiveSummary()
+        {
+            try
+            {
+                lock (CacheLock)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if (!AppConfig.AntigravityBeesEnabled)
+                    {
+                        LastLiveSummary = CreateEmptyLiveSummary();
+                        LastLiveSummaryUtc = now;
+                    }
+                    else if (LastLiveSummaryUtc == DateTime.MinValue || (now - LastLiveSummaryUtc).TotalMilliseconds >= 1500)
+                    {
+                        string fresh;
+                        try
+                        {
+                            fresh = ScanLiveAgentsJson();
+                        }
+                        catch
+                        {
+                            fresh = BuildIdleJson(true);
+                        }
+                        CachedLiveJson = fresh;
+                        CachedLiveUtc = now;
+                    }
+                    return CloneLiveSummary(LastLiveSummary, RemoteDemoMode);
+                }
+            }
+            catch
+            {
+                return CreateEmptyLiveSummary();
+            }
+        }
 
         private const int TokenReadChunkBytes = 65536;
         private const int CachePruneIntervalSeconds = 60;
@@ -96,6 +210,8 @@ namespace PCMonitor
             public string LastLineType = "";
             public bool LastPlannerHasContentNoTools = false;
             public bool HasAnyToolCall = false;
+            public bool HasError = false;
+            public string ErrorLabel = "";
         }
 
         public static void InvalidateCache()
@@ -104,12 +220,18 @@ namespace PCMonitor
             {
                 CachedLiveJson = "";
                 CachedLiveUtc = DateTime.MinValue;
+                LastLiveSummaryUtc = DateTime.MinValue;
             }
         }
 
         public static string GetAgentsJson(string demoMode)
         {
-            string dm = (demoMode ?? "").Trim().ToLowerInvariant();
+            string dm = NormalizeDemoMode(demoMode);
+            if (string.IsNullOrEmpty(dm))
+            {
+                string remote = GetRemoteDemoMode();
+                if (!string.IsNullOrEmpty(remote)) dm = remote;
+            }
             if (dm == "queen")
             {
                 return BuildDemoQueenJson();
@@ -118,9 +240,20 @@ namespace PCMonitor
             {
                 return BuildDemoSwarmJson();
             }
-            if (string.IsNullOrEmpty(dm) && !AppConfig.AntigravityBeesEnabled)
+            if (dm == "states")
             {
-                return BuildIdleJson();
+                return BuildDemoStatesJson();
+            }
+            if (dm == "flowers")
+            {
+                return BuildDemoFlowersJson();
+            }
+            if (!AppConfig.AntigravityBeesEnabled)
+            {
+                lock (CacheLock)
+                {
+                    return BuildIdleJson(true);
+                }
             }
 
             lock (CacheLock)
@@ -138,7 +271,7 @@ namespace PCMonitor
                 }
                 catch
                 {
-                    fresh = BuildIdleJson();
+                    fresh = BuildIdleJson(true);
                 }
                 CachedLiveJson = fresh;
                 CachedLiveUtc = now;
@@ -146,119 +279,133 @@ namespace PCMonitor
             }
         }
 
+        private static string BuildConfigJson()
+        {
+            string queen = GetQueenDisplayName();
+            string speed = AppConfig.NormalizeFlightSpeed(AppConfig.AntigravityFlightSpeed);
+            int quotaPct = AppConfig.ClampQuotaAlertPct(AppConfig.AntigravityQuotaAlertPct);
+            int maxInactive = AppConfig.ClampMaxInactiveFlowers(AppConfig.AntigravityMaxInactiveFlowers);
+            return "\"config\":{\"enabled\":" + (AppConfig.AntigravityBeesEnabled ? "true" : "false") +
+                   ",\"queenName\":\"" + Program.Esc(queen) + "\"" +
+                   ",\"showTokens\":" + (AppConfig.AntigravityShowTokens ? "true" : "false") +
+                   ",\"quotaAlertEnabled\":" + (AppConfig.AntigravityQuotaAlertEnabled ? "true" : "false") +
+                   ",\"quotaAlertPct\":" + quotaPct.ToString(CultureInfo.InvariantCulture) +
+                   ",\"maxInactiveFlowers\":" + maxInactive.ToString(CultureInfo.InvariantCulture) +
+                   ",\"flightSpeed\":\"" + Program.Esc(speed) + "\"" +
+                   ",\"showTaskLabels\":" + (AppConfig.AntigravityShowTaskLabels ? "true" : "false") + "}";
+        }
+
         private static string BuildIdleJson()
         {
+            return BuildIdleJson(false);
+        }
+
+        private static string BuildIdleJson(bool updateSummary)
+        {
+            if (updateSummary)
+            {
+                LastLiveSummary = CreateEmptyLiveSummary();
+                LastLiveSummaryUtc = DateTime.UtcNow;
+            }
             return "{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0,\"updatedAtMs\":" +
                    UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) +
                    ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\"}" +
                    ",\"quota\":{\"low\":false,\"pct\":100,\"model\":\"\",\"resetsAt\":\"\",\"resetsLocal\":\"\"}" +
+                   "," + BuildConfigJson() +
                    ",\"agents\":[]}";
+        }
+
+        private static AgentInfo MakeDemoAgent(string id, string name, string rawName, string role, string action, string label, string project, bool isPrimary)
+        {
+            AgentInfo a = new AgentInfo();
+            a.Id = id;
+            a.Name = name;
+            a.RawName = rawName;
+            a.Role = role;
+            a.Action = action;
+            a.Label = label;
+            a.Model = "Gemini";
+            a.Project = project;
+            a.IsPrimary = isPrimary;
+            return a;
         }
 
         private static string BuildDemoQueenJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-            AgentInfo q = new AgentInfo();
-            q.Id = "demo-queen";
-            q.Name = "Abejita Reina";
-            q.RawName = "coordinator";
-            q.Role = "queen";
-            q.Action = "design";
-            q.Label = "Editando styles.css";
-            q.Model = "Gemini";
-            q.Project = "PCMonitor";
-            q.IsPrimary = true;
-            list.Add(q);
+            list.Add(MakeDemoAgent("demo-queen", GetQueenDisplayName(), "coordinator", "queen", "design", "Editando styles.css", "PCMonitor", true));
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 12400;
             demoTokens.Output = 3800;
             demoTokens.Cache = 48200;
-            return SerializePayload("queen", "Colmena Antigravity", list, demoTokens, new QuotaSummary());
+            return SerializePayload("queen", "Colmena Antigravity", list, demoTokens, new QuotaSummary(), false);
         }
 
         private static string BuildDemoSwarmJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-
-            AgentInfo q = new AgentInfo();
-            q.Id = "demo-coordinator";
-            q.Name = "Abejita Reina";
-            q.RawName = "coordinator";
-            q.Role = "queen";
-            q.Action = "coordinating";
-            q.Label = "Coordinando enjambre";
-            q.Model = "Gemini";
-            q.Project = "PCMonitor";
-            q.IsPrimary = true;
-            list.Add(q);
-
-            AgentInfo w1 = new AgentInfo();
-            w1.Id = "demo-worker-design";
-            w1.Name = "hive-dynamic-ui";
-            w1.RawName = "hive-dynamic-ui";
-            w1.Role = "worker";
-            w1.Action = "design";
-            w1.Label = "Editando styles.css";
-            w1.Model = "Gemini";
-            w1.Project = "PCMonitor";
-            list.Add(w1);
-
-            AgentInfo w2 = new AgentInfo();
-            w2.Id = "demo-worker-backend";
-            w2.Name = "hive-roles-backend";
-            w2.RawName = "hive-roles-backend";
-            w2.Role = "worker";
-            w2.Action = "backend";
-            w2.Label = "Editando AntigravityMonitor.cs";
-            w2.Model = "Gemini";
-            w2.Project = "PCMonitor";
-            list.Add(w2);
-
-            AgentInfo w3 = new AgentInfo();
-            w3.Id = "demo-worker-android";
-            w3.Name = "android-bridge";
-            w3.RawName = "android-bridge";
-            w3.Role = "worker";
-            w3.Action = "android";
-            w3.Label = "Editando MainActivity.java";
-            w3.Model = "Gemini";
-            w3.Project = "PCMonitor";
-            list.Add(w3);
-
-            AgentInfo w4 = new AgentInfo();
-            w4.Id = "demo-worker-verify";
-            w4.Name = "verifier-round";
-            w4.RawName = "verifier-round";
-            w4.Role = "worker";
-            w4.Action = "verifying";
-            w4.Label = "Verificando endpoints";
-            w4.Model = "Gemini";
-            w4.Project = "PCMonitor";
-            list.Add(w4);
-
-            AgentInfo w5 = new AgentInfo();
-            w5.Id = "demo-worker-thinking";
-            w5.Name = "thinking-scout";
-            w5.RawName = "thinking-scout";
-            w5.Role = "worker";
-            w5.Action = "thinking";
-            w5.Label = "Pensando...";
-            w5.Model = "Gemini";
-            w5.Project = "PCMonitor";
-            list.Add(w5);
+            list.Add(MakeDemoAgent("demo-coordinator", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "PCMonitor", true));
+            list.Add(MakeDemoAgent("demo-worker-design", "hive-dynamic-ui", "hive-dynamic-ui", "worker", "design", "Editando styles.css", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-worker-backend", "hive-roles-backend", "hive-roles-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-worker-android", "android-bridge", "android-bridge", "worker", "android", "Editando MainActivity.java", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-worker-verify", "verifier-round", "verifier-round", "worker", "verifying", "Verificando endpoints", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-worker-thinking", "thinking-scout", "thinking-scout", "worker", "thinking", "Pensando...", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-worker-secret", "secret-ops", "secret-ops", "worker", "secret", "Tarea secreta", "PCMonitor", false));
 
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 48200;
             demoTokens.Output = 15400;
             demoTokens.Cache = 256400;
-            return SerializePayload("swarm", "Colmena Antigravity", list, demoTokens, new QuotaSummary());
+            return SerializePayload("swarm", "Colmena Antigravity", list, demoTokens, new QuotaSummary(), false);
+        }
+
+        private static string BuildDemoStatesJson()
+        {
+            List<AgentInfo> list = new List<AgentInfo>();
+            list.Add(MakeDemoAgent("demo-states-queen", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "PCMonitor", true));
+            list.Add(MakeDemoAgent("demo-states-error", "worker-error", "worker-error", "worker", "error", "Error / trabada", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-states-thinking", "worker-thinking", "worker-thinking", "worker", "thinking", "Pensando...", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-states-secret", "worker-secret", "worker-secret", "worker", "secret", "Tarea secreta", "PCMonitor", false));
+
+            TokenSummary demoTokens = new TokenSummary();
+            demoTokens.Input = 29100;
+            demoTokens.Output = 8400;
+            demoTokens.Cache = 142500;
+            return SerializePayload("swarm", "Estados de Colmena", list, demoTokens, new QuotaSummary(), false);
+        }
+
+        private static string BuildDemoFlowersJson()
+        {
+            List<AgentInfo> list = new List<AgentInfo>();
+            list.Add(MakeDemoAgent("demo-flowers-queen", GetQueenDisplayName(), "coordinator", "queen", "coordinating", "Coordinando enjambre", "PCMonitor", true));
+            list.Add(MakeDemoAgent("demo-fl-design", "flor-design", "flor-design", "worker", "design", "Editando styles.css", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-backend", "flor-backend", "flor-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-frontend", "flor-frontend", "flor-frontend", "worker", "frontend", "Editando hive.js", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-android", "flor-android", "flor-android", "worker", "android", "Editando MainActivity.java", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-research", "flor-research", "flor-research", "worker", "research", "Leyendo código", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-building", "flor-building", "flor-building", "worker", "building", "Compilando proyecto", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-verifying", "flor-verifying", "flor-verifying", "worker", "verifying", "Verificando endpoints", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-docs", "flor-docs", "flor-docs", "worker", "docs", "Editando README.md", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-planning", "flor-planning", "flor-planning", "worker", "planning", "Planificando", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-fl-secret", "flor-secret", "flor-secret", "worker", "secret", "Tarea secreta", "PCMonitor", false));
+
+            TokenSummary demoTokens = new TokenSummary();
+            demoTokens.Input = 84500;
+            demoTokens.Output = 22300;
+            demoTokens.Cache = 412000;
+            return SerializePayload("swarm", "Todas las flores", list, demoTokens, new QuotaSummary(), false);
         }
 
         private static string SerializePayload(string mode, string title, List<AgentInfo> agents, TokenSummary tokens, QuotaSummary quota)
         {
+            return SerializePayload(mode, title, agents, tokens, quota, false);
+        }
+
+        private static string SerializePayload(string mode, string title, List<AgentInfo> agents, TokenSummary tokens, QuotaSummary quota, bool updateSummary)
+        {
             if (agents == null || agents.Count == 0)
             {
-                return BuildIdleJson();
+                return BuildIdleJson(updateSummary);
             }
             if (tokens == null) tokens = new TokenSummary();
             if (quota == null) quota = new QuotaSummary();
@@ -287,7 +434,23 @@ namespace PCMonitor
             long totalTokens = tokens.Total;
             string tokenLabel = FormatCompactTokens(totalTokens);
 
-            StringBuilder sb = new StringBuilder(640);
+            if (updateSummary)
+            {
+                LiveSummary s = new LiveSummary();
+                s.Active = true;
+                s.Mode = mode ?? "queen";
+                s.Project = topProject ?? "";
+                s.Count = agents.Count;
+                s.TokensLabel = tokenLabel ?? "0";
+                s.QuotaLow = quota.Low;
+                s.QuotaPct = quota.Pct;
+                s.QuotaResetsLocal = quota.ResetsLocal ?? "";
+                s.RemoteDemoMode = "";
+                LastLiveSummary = s;
+                LastLiveSummaryUtc = DateTime.UtcNow;
+            }
+
+            StringBuilder sb = new StringBuilder(768);
             sb.Append("{");
             sb.Append("\"active\":true,");
             sb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
@@ -309,6 +472,7 @@ namespace PCMonitor
             sb.Append("\"resetsAt\":\"").Append(Program.Esc(quota.ResetsAt ?? "")).Append("\",");
             sb.Append("\"resetsLocal\":\"").Append(Program.Esc(quota.ResetsLocal ?? "")).Append("\"");
             sb.Append("},");
+            sb.Append(BuildConfigJson()).Append(",");
             sb.Append("\"agents\":[");
             for (int i = 0; i < agents.Count; i++)
             {
@@ -334,9 +498,9 @@ namespace PCMonitor
         private static string ScanLiveAgentsJson()
         {
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (string.IsNullOrEmpty(userProfile)) return BuildIdleJson();
+            if (string.IsNullOrEmpty(userProfile)) return BuildIdleJson(true);
             string brainDir = Path.Combine(Path.Combine(Path.Combine(userProfile, ".gemini"), "antigravity"), "brain");
-            if (!Directory.Exists(brainDir)) return BuildIdleJson();
+            if (!Directory.Exists(brainDir)) return BuildIdleJson(true);
 
             DateTime nowUtc = DateTime.UtcNow;
             DateTime scanCutoff = nowUtc.AddMinutes(-ScanWindowMinutes);
@@ -348,9 +512,10 @@ namespace PCMonitor
             }
             catch
             {
-                return BuildIdleJson();
+                return BuildIdleJson(true);
             }
 
+            string queenDisplayName = GetQueenDisplayName();
             HashSet<string> knownSwarmMemberIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<AgentInfo> allActive = new List<AgentInfo>();
             Dictionary<string, string> groupTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -372,6 +537,7 @@ namespace PCMonitor
 
                 bool membersFresh = (membersWriteUtc >= scanCutoff);
                 bool membersRecent45 = ((nowUtc - membersWriteUtc).TotalSeconds <= 45.0);
+                bool membersRecent90 = ((nowUtc - membersWriteUtc).TotalSeconds <= 90.0);
 
                 string json;
                 try { json = ReadFileShared(membersPath, 131072); }
@@ -405,6 +571,7 @@ namespace PCMonitor
                 TranscriptState coordTs = null;
                 bool coordKilled = true;
                 bool coordPhaseRunning = false;
+                bool coordPhaseError = false;
                 string coordModel = "Gemini";
 
                 for (int m = 0; m < members.Count; m++)
@@ -415,10 +582,14 @@ namespace PCMonitor
                     bool isCoord = string.Equals(mem.Role, "coordinator", StringComparison.OrdinalIgnoreCase) ||
                                    string.Equals(mem.Name, "coordinator", StringComparison.OrdinalIgnoreCase);
 
+                    string phaseUpper = (mem.Phase ?? "").ToUpperInvariant();
+                    bool memPhaseError = phaseUpper.Contains("ERROR") || phaseUpper.Contains("FAILED");
+
                     if (isCoord)
                     {
                         coordKilled = mem.Killed;
                         coordPhaseRunning = string.Equals(mem.Phase, "RUNNING", StringComparison.OrdinalIgnoreCase);
+                        coordPhaseError = memPhaseError && membersRecent90;
                         if (!string.IsNullOrEmpty(mem.Model)) coordModel = FormatModelName(mem.Model);
 
                         string cTransPath = GetTranscriptPath(brainDir, mem.ConversationId);
@@ -426,12 +597,25 @@ namespace PCMonitor
 
                         coordCandidate = new AgentInfo();
                         coordCandidate.Id = mem.ConversationId;
-                        coordCandidate.Name = "Abejita Reina";
+                        coordCandidate.Name = queenDisplayName;
                         coordCandidate.RawName = "coordinator";
                         coordCandidate.Role = "queen";
                         coordCandidate.Model = !string.IsNullOrEmpty(coordTs.Model) ? coordTs.Model : coordModel;
-                        coordCandidate.Action = coordTs.Exists ? coordTs.Action : "coordinating";
-                        coordCandidate.Label = coordTs.Exists ? coordTs.Label : "Coordinando enjambre";
+                        if (coordTs.HasError)
+                        {
+                            coordCandidate.Action = "error";
+                            coordCandidate.Label = coordTs.ErrorLabel;
+                        }
+                        else if (coordPhaseError)
+                        {
+                            coordCandidate.Action = "error";
+                            coordCandidate.Label = "Error / trabada";
+                        }
+                        else
+                        {
+                            coordCandidate.Action = coordTs.Exists ? coordTs.Action : "coordinating";
+                            coordCandidate.Label = coordTs.Exists ? coordTs.Label : "Coordinando enjambre";
+                        }
                         coordCandidate.LastActivityUtc = coordTs.LastWriteUtc > membersWriteUtc ? coordTs.LastWriteUtc : membersWriteUtc;
                         coordCandidate.IsPrimary = true;
                         coordCandidate.GroupId = convId;
@@ -442,6 +626,33 @@ namespace PCMonitor
                     }
 
                     if (mem.Killed) continue;
+                    bool isMonitor = string.Equals(mem.Name, "monitor", StringComparison.OrdinalIgnoreCase);
+                    if (memPhaseError && !isMonitor && membersRecent90)
+                    {
+                        string eTransPath = GetTranscriptPath(brainDir, mem.ConversationId);
+                        TranscriptState eTs = AnalyzeTranscriptTail(eTransPath, nowUtc, false);
+                        AgentInfo ei = new AgentInfo();
+                        ei.Id = mem.ConversationId;
+                        ei.Name = CleanDisplayName(mem.Name);
+                        ei.RawName = mem.Name ?? "";
+                        ei.Role = "worker";
+                        ei.Model = !string.IsNullOrEmpty(eTs.Model) ? eTs.Model : FormatModelName(mem.Model);
+                        ei.Action = "error";
+                        ei.Label = eTs.HasError && !string.IsNullOrEmpty(eTs.ErrorLabel) ? eTs.ErrorLabel : "Error / trabada";
+                        ei.LastActivityUtc = eTs.Exists && eTs.LastWriteUtc > membersWriteUtc ? eTs.LastWriteUtc : membersWriteUtc;
+                        ei.IsPrimary = false;
+                        ei.GroupId = convId;
+                        ei.GroupTitle = swarmTitle;
+                        ei.Project = !string.IsNullOrEmpty(swarmProjectFromUris) ? swarmProjectFromUris : eTs.Project;
+                        if (string.IsNullOrEmpty(swarmWorkerProjectFallback) && !string.IsNullOrEmpty(eTs.Project))
+                        {
+                            swarmWorkerProjectFallback = eTs.Project;
+                        }
+                        ei.IsSwarm = true;
+                        swarmActiveWorkers.Add(ei);
+                        continue;
+                    }
+
                     if (!string.Equals(mem.Phase, "RUNNING", StringComparison.OrdinalIgnoreCase)) continue;
 
                     if (string.Equals(mem.WakeMode, "waiting", StringComparison.OrdinalIgnoreCase) ||
@@ -505,10 +716,11 @@ namespace PCMonitor
                 {
                     if (coordCandidate != null && !coordKilled)
                     {
-                        if (!coordTs.Exists || coordTs.WaitingOnSwarm || !coordTs.IsActive)
+                        if (!coordTs.HasError && !coordPhaseError &&
+                            (!coordTs.Exists || coordTs.WaitingOnSwarm || !coordTs.IsActive))
                         {
-                            coordCandidate.Action = "coordinating";
-                            coordCandidate.Label = "Coordinando enjambre";
+                            coordCandidate.Action = "waiting";
+                            coordCandidate.Label = "Esperando obreras...";
                         }
                         allActive.Add(coordCandidate);
                     }
@@ -517,7 +729,10 @@ namespace PCMonitor
                         allActive.Add(swarmActiveWorkers[w]);
                     }
                 }
-                else if (coordCandidate != null && !coordKilled && coordPhaseRunning && coordTs != null && coordTs.Exists && coordTs.IsActive && !coordTs.WaitingOnSwarm)
+                else if (coordCandidate != null && !coordKilled &&
+                         ((coordPhaseRunning && coordTs != null && coordTs.Exists && coordTs.IsActive && !coordTs.WaitingOnSwarm) ||
+                          coordPhaseError ||
+                          (coordTs != null && coordTs.HasError)))
                 {
                     allActive.Add(coordCandidate);
                 }
@@ -617,7 +832,7 @@ namespace PCMonitor
 
                 AgentInfo ai = new AgentInfo();
                 ai.Id = convId;
-                ai.Name = "Abejita Reina";
+                ai.Name = queenDisplayName;
                 ai.RawName = "coordinator";
                 ai.Role = "queen";
                 ai.Model = !string.IsNullOrEmpty(ts.Model) ? ts.Model : "Gemini";
@@ -634,7 +849,7 @@ namespace PCMonitor
 
             if (allActive.Count == 0)
             {
-                return BuildIdleJson();
+                return BuildIdleJson(true);
             }
 
             EnsureQueensForActiveGroups(brainDir, allActive, nowUtc);
@@ -642,7 +857,7 @@ namespace PCMonitor
             // Pick best group if multiple swarms/sessions are active:
             // Prefer largest active swarm, otherwise most recently active agent(s).
             List<AgentInfo> selected = SelectPrimaryGroup(allActive);
-            if (selected.Count == 0) return BuildIdleJson();
+            if (selected.Count == 0) return BuildIdleJson(true);
 
             TokenSummary tokenSummary;
             QuotaSummary quotaSummary;
@@ -653,10 +868,10 @@ namespace PCMonitor
             {
                 AgentInfo solo = selected[0];
                 solo.Role = "queen";
-                solo.Name = "Abejita Reina";
+                solo.Name = queenDisplayName;
                 solo.RawName = "coordinator";
                 string title = !string.IsNullOrEmpty(solo.GroupTitle) ? solo.GroupTitle : "Antigravity";
-                return SerializePayload("queen", title, selected, tokenSummary, quotaSummary);
+                return SerializePayload("queen", title, selected, tokenSummary, quotaSummary, true);
             }
 
             // 2+ active -> swarm mode, queen first, cap at MaxBees
@@ -677,7 +892,7 @@ namespace PCMonitor
                 if (i == 0)
                 {
                     selected[i].Role = "queen";
-                    selected[i].Name = "Abejita Reina";
+                    selected[i].Name = queenDisplayName;
                     selected[i].RawName = "coordinator";
                     hasQueen = true;
                 }
@@ -689,11 +904,11 @@ namespace PCMonitor
             if (!hasQueen && selected.Count > 0)
             {
                 selected[0].Role = "queen";
-                selected[0].Name = "Abejita Reina";
+                selected[0].Name = queenDisplayName;
                 selected[0].RawName = "coordinator";
             }
 
-            return SerializePayload("swarm", swarmOutTitle, selected, tokenSummary, quotaSummary);
+            return SerializePayload("swarm", swarmOutTitle, selected, tokenSummary, quotaSummary, true);
         }
 
         private static void EnsureQueensForActiveGroups(string brainDir, List<AgentInfo> allActive, DateTime nowUtc)
@@ -757,11 +972,11 @@ namespace PCMonitor
                 string qId = ContainsAgentId(allActive, gid) ? (gid + "-queen") : gid;
                 AgentInfo queen = new AgentInfo();
                 queen.Id = qId;
-                queen.Name = "Abejita Reina";
+                queen.Name = GetQueenDisplayName();
                 queen.RawName = "coordinator";
                 queen.Role = "queen";
-                queen.Action = "coordinating";
-                queen.Label = "Coordinando enjambre";
+                queen.Action = "waiting";
+                queen.Label = sample.IsSwarm ? "Esperando obreras..." : "Esperando agente...";
                 queen.Model = model;
                 queen.LastActivityUtc = groupLatestUtc[gid] > DateTime.MinValue ? groupLatestUtc[gid] : nowUtc;
                 queen.IsPrimary = true;
@@ -841,9 +1056,10 @@ namespace PCMonitor
                 }
             }
 
-            if (hasLatestQuota && latestQuotaPct <= 20 && latestQuotaResetsUtc > nowUtc)
+            if (hasLatestQuota && latestQuotaResetsUtc > nowUtc)
             {
-                quota.Low = true;
+                int threshold = AppConfig.ClampQuotaAlertPct(AppConfig.AntigravityQuotaAlertPct);
+                quota.Low = AppConfig.AntigravityQuotaAlertEnabled && latestQuotaPct <= threshold;
                 quota.Pct = latestQuotaPct;
                 quota.Model = latestQuotaModel ?? "";
                 quota.ResetsAt = latestQuotaResetsAt ?? "";
@@ -1448,6 +1664,8 @@ namespace PCMonitor
             bool lastActionFound = false;
             bool lastToolWasSwarmWait = false;
             bool lastToolIsPendingRunCommand = false;
+            bool hasError = false;
+            string errorLabel = "";
             string bestAction = "thinking";
             string bestLabel = "Pensando...";
             bool hasAnyToolCall = false;
@@ -1540,9 +1758,24 @@ namespace PCMonitor
                 }
                 else if (string.Equals(lineType, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
                 {
+                    string sysContent = JsonMini.ExtractString(line, "content") ?? "";
+                    if (!seenMostRecentPlanner && !hasError && fileAgeSec <= 90.0)
+                    {
+                        string detectedErr;
+                        if (TryDetectSystemError(sysContent, out detectedErr))
+                        {
+                            hasError = true;
+                            errorLabel = detectedErr;
+                            if (!lastActionFound)
+                            {
+                                bestAction = "error";
+                                bestLabel = detectedErr;
+                                lastActionFound = true;
+                            }
+                        }
+                    }
                     // Ignore passive system notifications ([quota], [board], etc.) so they do not
                     // wake/keep alive an agent after a text-only PLANNER_RESPONSE or swarm_wait.
-                    string sysContent = JsonMini.ExtractString(line, "content") ?? "";
                     if (sysContent.IndexOf("[Message] timestamp=", StringComparison.Ordinal) >= 0)
                     {
                         if (!seenMostRecentPlanner)
@@ -1560,7 +1793,28 @@ namespace PCMonitor
                 else if (string.Equals(lineType, "GENERIC", StringComparison.OrdinalIgnoreCase))
                 {
                     seenAnyGeneric = true;
+                    if (!seenMostRecentPlanner && !hasError && fileAgeSec <= 45.0)
+                    {
+                        string genErr;
+                        if (TryDetectGenericError(line, out genErr))
+                        {
+                            hasError = true;
+                            errorLabel = genErr;
+                            if (!lastActionFound)
+                            {
+                                bestAction = "error";
+                                bestLabel = genErr;
+                                lastActionFound = true;
+                            }
+                        }
+                    }
                 }
+            }
+
+            if (!hasError && lastToolIsPendingRunCommand && fileAgeSec > 55.0 && fileAgeSec <= 90.0)
+            {
+                hasError = true;
+                errorLabel = "Comando trabado";
             }
 
             st.Model = !string.IsNullOrEmpty(latestModel) ? latestModel : "Gemini";
@@ -1568,6 +1822,18 @@ namespace PCMonitor
             st.LastLineType = lastLineType;
             st.LastPlannerHasContentNoTools = lastPlannerHasContentNoTools;
             st.HasAnyToolCall = hasAnyToolCall;
+
+            if (hasError && fileAgeSec <= 90.0)
+            {
+                st.HasError = true;
+                st.ErrorLabel = TrimLabel(errorLabel.Length > 0 ? errorLabel : "Error / trabada");
+                st.WaitingOnSwarm = false;
+                st.Action = "error";
+                st.Label = st.ErrorLabel;
+                st.IsActive = true;
+                return st;
+            }
+
             st.WaitingOnSwarm = lastToolWasSwarmWait;
             st.Action = bestAction;
             st.Label = TrimLabel(bestLabel);
@@ -1590,6 +1856,88 @@ namespace PCMonitor
             }
 
             return st;
+        }
+
+        private static bool TryDetectSystemError(string content, out string errorLabel)
+        {
+            errorLabel = "";
+            if (string.IsNullOrEmpty(content)) return false;
+            string lower = content.ToLowerInvariant();
+            if (lower.Contains("resource_exhausted") || lower.Contains("code 429") || lower.Contains("quota exhausted"))
+            {
+                errorLabel = "Cuota agotada";
+                return true;
+            }
+            if (lower.Contains("[stall]"))
+            {
+                errorLabel = "Error / trabada";
+                return true;
+            }
+            if (lower.Contains("fatal error"))
+            {
+                errorLabel = "Error fatal";
+                return true;
+            }
+            if (lower.Contains("encountered an error") && !lower.Contains("the subagent "))
+            {
+                errorLabel = "Error / trabada";
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryDetectGenericError(string line, out string errorLabel)
+        {
+            errorLabel = "";
+            if (string.IsNullOrEmpty(line)) return false;
+
+            if (JsonMini.ExtractBool(line, "is_error", false))
+            {
+                errorLabel = "Error en herramienta";
+                return true;
+            }
+
+            string content = JsonMini.ExtractString(line, "content");
+            if (!string.IsNullOrEmpty(content) && HasNonZeroCommandExit(content))
+            {
+                errorLabel = "Error de comando";
+                return true;
+            }
+            return false;
+        }
+
+        private static bool HasNonZeroCommandExit(string content)
+        {
+            const string marker = "Command exited with code ";
+            int idx = 0;
+            while (idx <= content.Length - marker.Length)
+            {
+                int found = content.IndexOf(marker, idx, StringComparison.Ordinal);
+                if (found < 0) return false;
+                bool startOfLine = (found == 0 || content[found - 1] == '\n' || content[found - 1] == '\r');
+                int numStart = found + marker.Length;
+                if (startOfLine && numStart < content.Length)
+                {
+                    int p = numStart;
+                    if (content[p] == '-') p++;
+                    int digitStart = p;
+                    while (p < content.Length && content[p] >= '0' && content[p] <= '9') p++;
+                    if (p > digitStart)
+                    {
+                        bool endOk = (p >= content.Length || content[p] == '\r' || content[p] == '\n' || content[p] == '.' || content[p] == ':' || content[p] == ' ');
+                        if (endOk)
+                        {
+                            int code;
+                            if (int.TryParse(content.Substring(numStart, p - numStart), NumberStyles.Integer, CultureInfo.InvariantCulture, out code))
+                            {
+                                if (code != 0) return true;
+                            }
+                        }
+                    }
+                }
+                idx = found + marker.Length;
+            }
+            return false;
         }
 
         private static void ExtractActionFromToolCalls(List<string> toolCalls, out string action, out string label, out bool isWaitOnly, out bool lastToolIsSwarmWait, out bool hasRunCommand)
@@ -1669,7 +2017,7 @@ namespace PCMonitor
                 }
                 else
                 {
-                    action = "thinking";
+                    action = "secret";
                 }
                 return;
             }
@@ -1759,7 +2107,7 @@ namespace PCMonitor
 
         private static string ClassifyPathRole(string path)
         {
-            if (string.IsNullOrEmpty(path)) return "backend";
+            if (string.IsNullOrEmpty(path)) return "secret";
             string p = path.Replace('/', '\\').Trim().ToLowerInvariant();
             string baseName = GetSafeBaseName(p).ToLowerInvariant();
 
@@ -1787,7 +2135,7 @@ namespace PCMonitor
             if (p.EndsWith(".cs"))
                 return "backend";
 
-            return "backend";
+            return "secret";
         }
 
         private static string ClassifyCommandRole(string cmdLine, string summary)
@@ -1886,6 +2234,24 @@ namespace PCMonitor
             {
                 action = "planning";
                 label = "Planificando";
+            }
+            else if (toolName == "schedule" || toolName == "wait" || toolName == "swarm_wait")
+            {
+                action = "waiting";
+                label = "Esperando agente...";
+            }
+            else if (!string.IsNullOrEmpty(toolName))
+            {
+                action = "secret";
+                string cleanedTool = toolName.Replace('_', ' ').Replace('-', ' ').Trim();
+                if (cleanedTool.Length == 0 || cleanedTool.Length > 26)
+                {
+                    label = "Tarea secreta";
+                }
+                else
+                {
+                    label = "Usando " + cleanedTool;
+                }
             }
             else
             {

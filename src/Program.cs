@@ -2489,6 +2489,7 @@ namespace PCMonitor
                    path == "/api/sessions/delete" ||
                    path == "/api/temps/sample" || path == "/api/temps/clear" ||
                    path == "/api/display/lux" || path == "/api/display/apply" ||
+                   path == "/api/agents/demo" ||
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
@@ -3211,6 +3212,13 @@ namespace PCMonitor
                             {
                                 DisplayBrightnessManager.ForceApplyNow(true);
                                 string resp = DisplayBrightnessManager.GetStatusJson();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/agents/demo")
+                            {
+                                string mode = GetQueryParam(query, "mode");
+                                AntigravityMonitor.SetRemoteDemoMode(mode);
+                                string resp = AntigravityMonitor.GetAgentsJson("");
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                         }

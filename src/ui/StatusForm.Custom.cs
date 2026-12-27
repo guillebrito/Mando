@@ -72,7 +72,6 @@ namespace PCMonitor
         private FlatToggle RuleStremioAudioToggle;
         private FlatToggle RuleStremioMon2Toggle;
         private FlatToggle RuleSwgohEaToggle;
-        private FlatToggle RuleAntigravityBeesToggle;
         private Label RulesFeedbackLbl;
 
         private List<AppConfig.CustomButtonConfig> WorkingButtons = new List<AppConfig.CustomButtonConfig>();
@@ -537,7 +536,7 @@ namespace PCMonitor
             UpdateDeckSizeButtons();
 
             // Automatic rules card below split (single FlatToggle per rule)
-            RulesCard = MakeCard(panel, 28, 524, 760, 152, "Reglas automáticas", false);
+            RulesCard = MakeCard(panel, 28, 524, 760, 132, "Reglas automáticas", false);
             RulesFeedbackLbl = MakeMutedLabel(RulesCard, "", 420, 17, 320, 18);
             RulesFeedbackLbl.TextAlign = ContentAlignment.MiddleRight;
 
@@ -577,27 +576,6 @@ namespace PCMonitor
                 SaveRules("EA Desktop SWGoH: " + (AppConfig.SwgohHideEaApp ? "activo" : "inactivo"));
             };
 
-            RuleAntigravityBeesToggle = MakeFlatToggle(
-                RulesCard,
-                "Antigravity: mostrar abejitas en vivo en el celular",
-                20, 122, 720, 24
-            );
-            RuleAntigravityBeesToggle.CheckedChanged += delegate
-            {
-                if (SuppressRuleEvents) return;
-                AppConfig.AntigravityBeesEnabled = RuleAntigravityBeesToggle.Checked;
-                AppConfig.Save(Program.BaseDir);
-                AppConfig.InvalidateClientConfigCache();
-                AntigravityMonitor.InvalidateCache();
-                Program.InvalidateStatsCache();
-                if (RulesFeedbackLbl != null)
-                {
-                    RulesFeedbackLbl.Text = AppConfig.AntigravityBeesEnabled
-                        ? "Abejitas Antigravity activadas"
-                        : "Abejitas Antigravity desactivadas";
-                }
-            };
-
             panel.Resize += delegate { LayoutDeckView(panel); };
             LayoutDeckView(panel);
         }
@@ -621,7 +599,7 @@ namespace PCMonitor
             int inspectorW = 286;
             int canvasW = Math.Max(340, totalW - inspectorW - gap);
             int sizeH = 58;
-            int rulesH = 156;
+            int rulesH = 132;
             int splitH = Math.Max(360, totalH - 126 - sizeH - rulesH - 46);
             int canvasH = Math.Max(332, splitH - 28);
 
@@ -652,7 +630,6 @@ namespace PCMonitor
             RuleStremioAudioToggle.SetBounds(20, 46, rw, 24);
             RuleStremioMon2Toggle.SetBounds(20, 72, rw, 24);
             RuleSwgohEaToggle.SetBounds(20, 98, rw, 24);
-            if (RuleAntigravityBeesToggle != null) RuleAntigravityBeesToggle.SetBounds(20, 124, rw, 24);
         }
 
         private void SetDeckIconSize(string size)
@@ -1430,7 +1407,6 @@ namespace PCMonitor
                 RuleStremioAudioToggle.SetCheckedSilent(AppConfig.StremioAutoAudio);
                 RuleStremioMon2Toggle.SetCheckedSilent(AppConfig.StremioMonitor2Fullscreen);
                 RuleSwgohEaToggle.SetCheckedSilent(AppConfig.SwgohHideEaApp);
-                if (RuleAntigravityBeesToggle != null) RuleAntigravityBeesToggle.SetCheckedSilent(AppConfig.AntigravityBeesEnabled);
             }
             finally { SuppressRuleEvents = false; }
         }

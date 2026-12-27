@@ -32,7 +32,7 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, resultados en vi
 - **Monitor de agentes de IA en vivo** con actividad en tiempo real, consumo de tokens y alertas de cuota.
 
 ### Panel de control para Windows
-Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, alertas, voz o el modo Demo desde un solo lugar.
+Administrá la conexión USB/Wi-Fi, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz o el modo Demo desde un solo lugar.
 
 ![Panel de control en Windows](docs/screenshots/pc-dashboard.png)
 
