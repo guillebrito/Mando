@@ -143,6 +143,16 @@ namespace PCMonitor
             public long InputTokens = 0;
             public long CacheReadTokens = 0;
             public long OutputTokens = 0;
+            public long LastStepInput = 0;
+            public long LastStepCacheRead = 0;
+            public long LastStepOutput = 0;
+            public int PlannerSteps = 0;
+            public long RoundInputTokens = 0;
+            public long RoundOutputTokens = 0;
+            public long RoundCacheReadTokens = 0;
+            public int RoundSteps = 0;
+            public DateTime RoundStartedUtc = DateTime.MinValue;
+            public DateTime LastStepUtc = DateTime.MinValue;
             public bool HasQuota = false;
             public int QuotaPct = 100;
             public string QuotaModel = "";
@@ -158,6 +168,22 @@ namespace PCMonitor
             public long Output = 0;
             public long Cache = 0;
             public long Total { get { return Input + Output + Cache; } }
+            public long Context = 0;
+            public long RoundInput = 0;
+            public long RoundOutput = 0;
+            public long RoundCache = 0;
+            public long RoundTotal { get { return RoundInput + RoundOutput; } }
+            public int Steps = 0;
+            public int RoundSteps = 0;
+            public int RoundElapsedSec = 0;
+            public int CacheHitPct
+            {
+                get
+                {
+                    long denom = Cache + Input;
+                    return denom > 0 ? (int)Math.Round(100.0 * Cache / denom) : 0;
+                }
+            }
         }
 
         private class QuotaSummary
@@ -309,7 +335,7 @@ namespace PCMonitor
             }
             return "{\"active\":false,\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0,\"updatedAtMs\":" +
                    UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) +
-                   ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\"}" +
+                   ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\",\"context\":0,\"contextLabel\":\"\",\"roundInput\":0,\"roundOutput\":0,\"roundTotal\":0,\"roundLabel\":\"0\",\"cacheHitPct\":0,\"steps\":0,\"roundSteps\":0,\"roundElapsedSec\":0}" +
                    ",\"quota\":{\"low\":false,\"pct\":100,\"model\":\"\",\"resetsAt\":\"\",\"resetsLocal\":\"\"}" +
                    "," + BuildConfigJson() +
                    ",\"agents\":[]}";
@@ -338,6 +364,13 @@ namespace PCMonitor
             demoTokens.Input = 12400;
             demoTokens.Output = 3800;
             demoTokens.Cache = 48200;
+            demoTokens.Context = 94200;
+            demoTokens.RoundInput = 6100;
+            demoTokens.RoundOutput = 1900;
+            demoTokens.RoundCache = 24000;
+            demoTokens.Steps = 14;
+            demoTokens.RoundSteps = 3;
+            demoTokens.RoundElapsedSec = 28;
             return SerializePayload("queen", "Colmena Antigravity", list, demoTokens, new QuotaSummary(), false);
         }
 
@@ -356,6 +389,13 @@ namespace PCMonitor
             demoTokens.Input = 48200;
             demoTokens.Output = 15400;
             demoTokens.Cache = 256400;
+            demoTokens.Context = 184600;
+            demoTokens.RoundInput = 19800;
+            demoTokens.RoundOutput = 6200;
+            demoTokens.RoundCache = 142000;
+            demoTokens.Steps = 42;
+            demoTokens.RoundSteps = 8;
+            demoTokens.RoundElapsedSec = 84;
             return SerializePayload("swarm", "Colmena Antigravity", list, demoTokens, new QuotaSummary(), false);
         }
 
@@ -371,6 +411,13 @@ namespace PCMonitor
             demoTokens.Input = 29100;
             demoTokens.Output = 8400;
             demoTokens.Cache = 142500;
+            demoTokens.Context = 398000;
+            demoTokens.RoundInput = 14200;
+            demoTokens.RoundOutput = 4100;
+            demoTokens.RoundCache = 98000;
+            demoTokens.Steps = 27;
+            demoTokens.RoundSteps = 5;
+            demoTokens.RoundElapsedSec = 62;
             return SerializePayload("swarm", "Estados de Colmena", list, demoTokens, new QuotaSummary(), false);
         }
 
@@ -393,6 +440,13 @@ namespace PCMonitor
             demoTokens.Input = 84500;
             demoTokens.Output = 22300;
             demoTokens.Cache = 412000;
+            demoTokens.Context = 248000;
+            demoTokens.RoundInput = 38200;
+            demoTokens.RoundOutput = 7100;
+            demoTokens.RoundCache = 210000;
+            demoTokens.Steps = 64;
+            demoTokens.RoundSteps = 11;
+            demoTokens.RoundElapsedSec = 116;
             return SerializePayload("swarm", "Todas las flores", list, demoTokens, new QuotaSummary(), false);
         }
 
@@ -432,7 +486,9 @@ namespace PCMonitor
             }
 
             long totalTokens = tokens.Total;
-            string tokenLabel = FormatCompactTokens(totalTokens);
+            string contextLabel = tokens.Context > 0 ? (FormatCompactTokens(tokens.Context) + " ctx") : "";
+            string roundLabel = FormatCompactTokens(tokens.RoundTotal);
+            string primaryLabel = contextLabel.Length > 0 ? contextLabel : roundLabel;
 
             if (updateSummary)
             {
@@ -441,7 +497,7 @@ namespace PCMonitor
                 s.Mode = mode ?? "queen";
                 s.Project = topProject ?? "";
                 s.Count = agents.Count;
-                s.TokensLabel = tokenLabel ?? "0";
+                s.TokensLabel = primaryLabel ?? "0";
                 s.QuotaLow = quota.Low;
                 s.QuotaPct = quota.Pct;
                 s.QuotaResetsLocal = quota.ResetsLocal ?? "";
@@ -450,7 +506,7 @@ namespace PCMonitor
                 LastLiveSummaryUtc = DateTime.UtcNow;
             }
 
-            StringBuilder sb = new StringBuilder(768);
+            StringBuilder sb = new StringBuilder(960);
             sb.Append("{");
             sb.Append("\"active\":true,");
             sb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
@@ -463,7 +519,17 @@ namespace PCMonitor
             sb.Append("\"input\":").Append(tokens.Input.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"output\":").Append(tokens.Output.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"cache\":").Append(tokens.Cache.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"label\":\"").Append(Program.Esc(tokenLabel)).Append("\"");
+            sb.Append("\"label\":\"").Append(Program.Esc(primaryLabel)).Append("\",");
+            sb.Append("\"context\":").Append(tokens.Context.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"contextLabel\":\"").Append(Program.Esc(contextLabel)).Append("\",");
+            sb.Append("\"roundInput\":").Append(tokens.RoundInput.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"roundOutput\":").Append(tokens.RoundOutput.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"roundTotal\":").Append(tokens.RoundTotal.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"roundLabel\":\"").Append(Program.Esc(roundLabel)).Append("\",");
+            sb.Append("\"cacheHitPct\":").Append(tokens.CacheHitPct.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"steps\":").Append(tokens.Steps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"roundSteps\":").Append(tokens.RoundSteps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            sb.Append("\"roundElapsedSec\":").Append(tokens.RoundElapsedSec.ToString(CultureInfo.InvariantCulture));
             sb.Append("},");
             sb.Append("\"quota\":{");
             sb.Append("\"low\":").Append(quota.Low ? "true" : "false").Append(",");
@@ -551,11 +617,19 @@ namespace PCMonitor
                 {
                     if (!string.IsNullOrEmpty(members[m].ConversationId))
                     {
-                        knownSwarmMemberIds.Add(members[m].ConversationId);
+                        bool isCoordMember = string.Equals(members[m].Role, "coordinator", StringComparison.OrdinalIgnoreCase) ||
+                                             string.Equals(members[m].Name, "coordinator", StringComparison.OrdinalIgnoreCase);
+                        if (membersFresh || !isCoordMember)
+                        {
+                            knownSwarmMemberIds.Add(members[m].ConversationId);
+                        }
                         AddGroupConvId(groupConvIds, convId, members[m].ConversationId);
                     }
                 }
-                knownSwarmMemberIds.Add(convId);
+                if (membersFresh)
+                {
+                    knownSwarmMemberIds.Add(convId);
+                }
                 AddGroupConvId(groupConvIds, convId, convId);
 
                 if (!membersFresh) continue;
@@ -573,6 +647,7 @@ namespace PCMonitor
                 bool coordPhaseRunning = false;
                 bool coordPhaseError = false;
                 string coordModel = "Gemini";
+                DateTime latestWorkerWriteUtc = DateTime.MinValue;
 
                 for (int m = 0; m < members.Count; m++)
                 {
@@ -627,6 +702,19 @@ namespace PCMonitor
 
                     if (mem.Killed) continue;
                     bool isMonitor = string.Equals(mem.Name, "monitor", StringComparison.OrdinalIgnoreCase);
+                    if (!isMonitor)
+                    {
+                        try
+                        {
+                            string wtPath = GetTranscriptPath(brainDir, mem.ConversationId);
+                            if (File.Exists(wtPath))
+                            {
+                                DateTime wt = File.GetLastWriteTimeUtc(wtPath);
+                                if (wt > latestWorkerWriteUtc) latestWorkerWriteUtc = wt;
+                            }
+                        }
+                        catch { }
+                    }
                     if (memPhaseError && !isMonitor && membersRecent90)
                     {
                         string eTransPath = GetTranscriptPath(brainDir, mem.ConversationId);
@@ -734,6 +822,14 @@ namespace PCMonitor
                           coordPhaseError ||
                           (coordTs != null && coordTs.HasError)))
                 {
+                    allActive.Add(coordCandidate);
+                }
+                else if (coordCandidate != null && !coordKilled && coordPhaseRunning && coordTs != null && coordTs.WaitingOnSwarm &&
+                         ((nowUtc - membersWriteUtc).TotalSeconds <= 15.0 ||
+                          (latestWorkerWriteUtc > DateTime.MinValue && (nowUtc - latestWorkerWriteUtc).TotalSeconds <= 12.0)))
+                {
+                    coordCandidate.Action = "waiting";
+                    coordCandidate.Label = "Esperando obreras...";
                     allActive.Add(coordCandidate);
                 }
             }
@@ -1028,6 +1124,46 @@ namespace PCMonitor
                 }
             }
 
+            string primaryConvId = "";
+            for (int i = 0; i < selected.Count; i++)
+            {
+                AgentInfo a = selected[i];
+                if (a.IsPrimary || string.Equals(a.Role, "queen", StringComparison.OrdinalIgnoreCase))
+                {
+                    primaryConvId = !string.IsNullOrEmpty(a.GroupId) ? a.GroupId : a.Id;
+                    break;
+                }
+            }
+            if (string.IsNullOrEmpty(primaryConvId))
+            {
+                AgentInfo first = selected[0];
+                primaryConvId = !string.IsNullOrEmpty(first.GroupId) ? first.GroupId : first.Id;
+            }
+            if (!string.IsNullOrEmpty(primaryConvId))
+            {
+                convIds.Add(primaryConvId);
+            }
+
+            DateTime roundStartUtc = DateTime.MinValue;
+            if (!string.IsNullOrEmpty(primaryConvId))
+            {
+                string pPath = GetTranscriptPath(brainDir, primaryConvId);
+                TranscriptCacheEntry pEntry = UpdateTranscriptCache(pPath, nowUtc);
+                if (pEntry != null)
+                {
+                    tokens.Context = pEntry.LastStepInput + pEntry.LastStepCacheRead;
+                    roundStartUtc = pEntry.RoundStartedUtc;
+                    tokens.RoundInput = pEntry.RoundInputTokens;
+                    tokens.RoundOutput = pEntry.RoundOutputTokens;
+                    tokens.RoundCache = pEntry.RoundCacheReadTokens;
+                    tokens.RoundSteps = pEntry.RoundSteps;
+                    if (roundStartUtc > DateTime.MinValue)
+                    {
+                        tokens.RoundElapsedSec = (int)Math.Max(0.0, Math.Round((nowUtc - roundStartUtc).TotalSeconds));
+                    }
+                }
+            }
+
             bool hasLatestQuota = false;
             DateTime latestQuotaSeenUtc = DateTime.MinValue;
             int latestQuotaPct = 100;
@@ -1044,6 +1180,16 @@ namespace PCMonitor
                 tokens.Input += entry.InputTokens;
                 tokens.Cache += entry.CacheReadTokens;
                 tokens.Output += entry.OutputTokens;
+                tokens.Steps += entry.PlannerSteps;
+
+                if (!string.Equals(cid, primaryConvId, StringComparison.OrdinalIgnoreCase) &&
+                    roundStartUtc > DateTime.MinValue && entry.LastStepUtc >= roundStartUtc)
+                {
+                    tokens.RoundInput += entry.RoundInputTokens;
+                    tokens.RoundOutput += entry.RoundOutputTokens;
+                    tokens.RoundCache += entry.RoundCacheReadTokens;
+                    tokens.RoundSteps += entry.RoundSteps;
+                }
 
                 if (entry.HasQuota && (!hasLatestQuota || entry.QuotaSeenUtc >= latestQuotaSeenUtc))
                 {
@@ -1095,6 +1241,16 @@ namespace PCMonitor
                         entry.InputTokens = 0;
                         entry.CacheReadTokens = 0;
                         entry.OutputTokens = 0;
+                        entry.LastStepInput = 0;
+                        entry.LastStepCacheRead = 0;
+                        entry.LastStepOutput = 0;
+                        entry.PlannerSteps = 0;
+                        entry.RoundInputTokens = 0;
+                        entry.RoundOutputTokens = 0;
+                        entry.RoundCacheReadTokens = 0;
+                        entry.RoundSteps = 0;
+                        entry.RoundStartedUtc = DateTime.MinValue;
+                        entry.LastStepUtc = DateTime.MinValue;
                         entry.HasQuota = false;
                         entry.QuotaPct = 100;
                         entry.QuotaModel = "";
@@ -1173,13 +1329,33 @@ namespace PCMonitor
                                  line.IndexOf("\"output_tokens\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                  line.IndexOf("\"cache_read_tokens\"", StringComparison.OrdinalIgnoreCase) >= 0);
 
+            bool maybeUserInput = line.IndexOf("\"USER_INPUT\"", StringComparison.OrdinalIgnoreCase) >= 0;
+
             bool maybeQuota = line.IndexOf("\"SYSTEM_MESSAGE\"", StringComparison.OrdinalIgnoreCase) >= 0 &&
                               line.IndexOf("[quota] model ", StringComparison.OrdinalIgnoreCase) >= 0;
 
-            if (!maybePlanner && !maybeQuota) return;
+            if (!maybePlanner && !maybeUserInput && !maybeQuota) return;
 
             string lineType = JsonMini.ExtractString(line, "type") ?? "";
-            if (maybePlanner && string.Equals(lineType, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase))
+            if (maybeUserInput && string.Equals(lineType, "USER_INPUT", StringComparison.OrdinalIgnoreCase))
+            {
+                entry.RoundInputTokens = 0;
+                entry.RoundOutputTokens = 0;
+                entry.RoundCacheReadTokens = 0;
+                entry.RoundSteps = 0;
+                string createdRaw = JsonMini.ExtractString(line, "created_at");
+                DateTime parsedUtc;
+                if (!string.IsNullOrEmpty(createdRaw) &&
+                    DateTime.TryParse(createdRaw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out parsedUtc))
+                {
+                    entry.RoundStartedUtc = parsedUtc;
+                }
+                else
+                {
+                    entry.RoundStartedUtc = nowUtc;
+                }
+            }
+            else if (maybePlanner && string.Equals(lineType, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase))
             {
                 long inp = ExtractTopLevelJsonLong(line, "input_tokens");
                 long cache = ExtractTopLevelJsonLong(line, "cache_read_tokens");
@@ -1187,6 +1363,34 @@ namespace PCMonitor
                 if (inp > 0) entry.InputTokens += inp;
                 if (cache > 0) entry.CacheReadTokens += cache;
                 if (outp > 0) entry.OutputTokens += outp;
+                entry.PlannerSteps++;
+
+                if (inp > 0 || cache > 0 || outp > 0)
+                {
+                    entry.LastStepInput = inp > 0 ? inp : 0;
+                    entry.LastStepCacheRead = cache > 0 ? cache : 0;
+                    entry.LastStepOutput = outp > 0 ? outp : 0;
+                }
+                if (inp > 0) entry.RoundInputTokens += inp;
+                if (outp > 0) entry.RoundOutputTokens += outp;
+                if (cache > 0) entry.RoundCacheReadTokens += cache;
+                entry.RoundSteps++;
+
+                string createdRaw = JsonMini.ExtractString(line, "created_at");
+                DateTime parsedUtc;
+                if (!string.IsNullOrEmpty(createdRaw) &&
+                    DateTime.TryParse(createdRaw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out parsedUtc))
+                {
+                    entry.LastStepUtc = parsedUtc;
+                }
+                else
+                {
+                    entry.LastStepUtc = nowUtc;
+                }
+                if (entry.RoundStartedUtc == DateTime.MinValue)
+                {
+                    entry.RoundStartedUtc = entry.LastStepUtc;
+                }
             }
             else if (maybeQuota && string.Equals(lineType, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
             {
@@ -1846,13 +2050,18 @@ namespace PCMonitor
             {
                 st.IsActive = false;
             }
-            else if (fileAgeSec > (lastToolIsPendingRunCommand ? 120.0 : 35.0))
-            {
-                st.IsActive = false;
-            }
             else
             {
-                st.IsActive = true;
+                double maxIdleSec = 35.0;
+                if (seenNewInputAfterPlanner || seenAnyGeneric || !seenMostRecentPlanner)
+                {
+                    maxIdleSec = 150.0;
+                }
+                else if (lastToolIsPendingRunCommand)
+                {
+                    maxIdleSec = 120.0;
+                }
+                st.IsActive = (fileAgeSec <= maxIdleSec);
             }
 
             return st;

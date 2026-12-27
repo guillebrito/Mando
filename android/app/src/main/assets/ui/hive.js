@@ -46,7 +46,8 @@
     center: 'center'
   };
 
-  var HIVE_IDLE_GRACE_MS = 500;
+  var HIVE_IDLE_GRACE_MS = 4500;
+  var HIVE_SWARM_IDLE_GRACE_MS = 6000;
   var HIVE_HOME_SPAWN_MS = 450;
   var HIVE_QUEEN_EMERGE_MS = 360;
   var HIVE_WORKER_STAGGER_MS = 240;
@@ -61,8 +62,8 @@
   var HIVE_ROAM_NEAR_DIST = 52;
   var HIVE_ROAM_MIN_MS = 4500;
   var HIVE_ROAM_MAX_MS = 7000;
-  var HIVE_TAP_MAX_MS = 380;
-  var HIVE_TAP_MAX_DIST = 36;
+  var HIVE_LONG_PRESS_MS = 460;
+  var HIVE_LONG_PRESS_MOVE_PX = 18;
   var HIVE_SAFE_MIN_X = 52;
   var HIVE_SAFE_MIN_Y = 44;
   var HIVE_SAFE_MAX_PAD_X = 52;
@@ -100,6 +101,7 @@
   var hiveTokensLabel = '';
   var hiveLastQuotaAlertKey = '';
   var hiveInactiveSeq = 0;
+  var hiveLastPayload = null;
 
   var hiveConfig = {
     showTokens: true,
@@ -153,10 +155,6 @@
   }
 
   var hiveHandlersBound = false;
-  var hiveLastTapTs = 0;
-  var hiveLastTapX = 0;
-  var hiveLastTapY = 0;
-  var hiveLastTouchMinTs = 0;
 
   function getEl(id) {
     return document.getElementById(id);
@@ -1251,12 +1249,307 @@
   }
 
   function formatHomeHiveLabel() {
-    return formatHiveStatusLabel();
+    var p = String(hiveProject || '').trim();
+    if (p.length > 0 && p.toLowerCase() !== 'antigravity') {
+      return p;
+    }
+    return 'COLMENA';
   }
 
   function updateHomeHiveLabel() {
     if (!homeHive || !homeHive.labelEl) return;
-    homeHive.labelEl.textContent = formatHiveStatusLabel();
+    homeHive.labelEl.textContent = formatHomeHiveLabel();
+  }
+
+  function formatCompactCount(num) {
+    var n = Number(num) || 0;
+    if (n <= 0) return '0';
+    if (n < 1000) return String(Math.round(n));
+    if (n < 1000000) {
+      var k = Math.round(n / 1000);
+      return k >= 1000 ? '1.0M' : (k + 'k');
+    }
+    return (n / 1000000).toFixed(1) + 'M';
+  }
+
+  function formatElapsedShort(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return '';
+    if (s < 60) return s + 's';
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    if (m < 60) return m + 'm ' + r + 's';
+    var h = Math.floor(m / 60);
+    return h + 'h ' + (m % 60) + 'm';
+  }
+
+  function getBeeActionMetaText(action, label) {
+    var act = String(action || '');
+    if (act === 'waiting') return 'Esperando';
+    if (act === 'error') return 'Error';
+    if (act === 'thinking') return 'Pensando';
+    if (act === 'coordinating' || act === 'center') return 'Coordinando';
+    var z = getZoneForAction(act);
+    if (z && HIVE_NEST_SPECS[z]) return HIVE_NEST_SPECS[z].label;
+    return label || 'Trabajando';
+  }
+
+  function renderHiveInfoModal() {
+    var modal = getEl('hiveInfoModal');
+    if (!modal) return;
+
+    var data = hiveLastPayload || {};
+    var tokens = data.tokens || {};
+    var quota = data.quota || {};
+    var agents = Array.isArray(data.agents) ? data.agents : [];
+    var project = (typeof data.project === 'string' && data.project.trim()) ? data.project.trim() : (hiveProject || 'PCMonitor');
+    var title = (typeof data.title === 'string' && data.title.trim()) ? data.title.trim() : 'Colmena Antigravity';
+    var count = agents.length || hiveCount || 0;
+    var modeText = (data.mode === 'queen' || count <= 1) ? 'Reina sola' : ('Enjambre · ' + count + ' IA');
+    var elapsed = formatElapsedShort(tokens.roundElapsedSec);
+
+    var elProj = getEl('hiveInfoProject');
+    if (elProj) elProj.textContent = project;
+    var elTitle = getEl('hiveInfoTitle');
+    if (elTitle) elTitle.textContent = title;
+    var elMeta = getEl('hiveInfoMeta');
+    if (elMeta) elMeta.textContent = elapsed ? (modeText + ' · Ronda ' + elapsed) : modeText;
+
+    // Context window hero card
+    var ctx = Number(tokens.context) || 0;
+    var ctxLabel = tokens.contextLabel || (ctx > 0 ? (formatCompactCount(ctx) + ' ctx') : '—');
+    var ctxPct = ctx > 0 ? clamp((ctx / 1000000) * 100, 2, 100) : 0;
+    var elCtxVal = getEl('hiveInfoCtxVal');
+    if (elCtxVal) elCtxVal.textContent = ctxLabel;
+    var elCtxFill = getEl('hiveInfoCtxBarFill');
+    if (elCtxFill) {
+      elCtxFill.style.width = ctxPct.toFixed(1) + '%';
+      elCtxFill.classList.toggle('is-warn', ctx >= 350000 && ctx < 650000);
+      elCtxFill.classList.toggle('is-crit', ctx >= 650000);
+    }
+    var elCtxHint = getEl('hiveInfoCtxHint');
+    if (elCtxHint) {
+      if (ctx <= 0) elCtxHint.textContent = 'Sin lectura de contexto aún';
+      else if (ctx >= 650000) elCtxHint.textContent = 'Contexto muy lleno — usá /compact';
+      else if (ctx >= 350000) elCtxHint.textContent = 'Conviene /compact pronto';
+      else elCtxHint.textContent = 'Ventana saludable';
+    }
+
+    // Current round (no cache) hero card
+    var rIn = Number(tokens.roundInput) || 0;
+    var rOut = Number(tokens.roundOutput) || 0;
+    var rTotal = (typeof tokens.roundTotal === 'number') ? tokens.roundTotal : (rIn + rOut);
+    var rLabel = tokens.roundLabel || formatCompactCount(rTotal);
+    var rSteps = Number(tokens.roundSteps) || 0;
+    var elRoundVal = getEl('hiveInfoRoundVal');
+    if (elRoundVal) elRoundVal.textContent = rLabel;
+    var elRoundSub = getEl('hiveInfoRoundSub');
+    if (elRoundSub) {
+      elRoundSub.textContent = '↓ ' + formatCompactCount(rIn) + ' · ↑ ' + formatCompactCount(rOut) + ' · ' + rSteps + (rSteps === 1 ? ' paso' : ' pasos');
+    }
+
+    // Summary pills
+    var elQuota = getEl('hiveInfoQuotaVal');
+    if (elQuota) {
+      var qPct = (typeof quota.pct === 'number' && !isNaN(quota.pct)) ? Math.round(quota.pct) : 100;
+      if (quota.low) {
+        elQuota.textContent = qPct + '%' + (quota.resetsLocal ? (' · ' + quota.resetsLocal) : '');
+        elQuota.classList.add('is-warn');
+      } else if (qPct < 100 && quota.resetsLocal) {
+        elQuota.textContent = qPct + '% · ' + quota.resetsLocal;
+        elQuota.classList.remove('is-warn');
+      } else {
+        elQuota.textContent = 'OK';
+        elQuota.classList.remove('is-warn');
+      }
+    }
+    var elCache = getEl('hiveInfoCacheVal');
+    if (elCache) {
+      var cHit = Number(tokens.cacheHitPct) || 0;
+      elCache.textContent = cHit + '% · ' + formatCompactCount(tokens.cache);
+    }
+    var elSess = getEl('hiveInfoSessionVal');
+    if (elSess) {
+      var steps = Number(tokens.steps) || 0;
+      elSess.textContent = '↓ ' + formatCompactCount(tokens.input) + ' · ↑ ' + formatCompactCount(tokens.output) + (steps > 0 ? (' · ' + steps + 'p') : '');
+    }
+
+    // Active agents list
+    var elCount = getEl('hiveInfoAgentsCount');
+    if (elCount) elCount.textContent = String(count);
+    var listEl = getEl('hiveInfoAgentsList');
+    if (listEl) {
+      while (listEl.firstChild) {
+        listEl.removeChild(listEl.firstChild);
+      }
+      if (agents.length === 0) {
+        var empty = document.createElement('div');
+        empty.className = 'hive-info-empty';
+        empty.textContent = 'Sin agentes activos';
+        listEl.appendChild(empty);
+      } else {
+        for (var i = 0; i < agents.length; i++) {
+          var a = agents[i];
+          if (!a) continue;
+          var isQ = (a.role === 'queen');
+          var cKey = getBeeColorKey(a.rawName, a.name, isQ);
+          var dotColor = hslToHex(getAntigravityHue(cKey), 0.80, 0.62);
+
+          var row = document.createElement('div');
+          row.className = 'hive-info-agent-row' + (isQ ? ' is-queen' : '') + (a.action === 'error' ? ' is-error' : '');
+
+          var dot = document.createElement('span');
+          dot.className = 'hive-info-agent-dot';
+          dot.style.background = dotColor;
+
+          var main = document.createElement('div');
+          main.className = 'hive-info-agent-main';
+
+          var top = document.createElement('div');
+          top.className = 'hive-info-agent-top';
+
+          var nameSpan = document.createElement('span');
+          nameSpan.className = 'hive-info-agent-name';
+          nameSpan.textContent = a.name || (isQ ? 'Abejita Reina' : 'Obrera');
+          top.appendChild(nameSpan);
+
+          if (a.model) {
+            var modelSpan = document.createElement('span');
+            modelSpan.className = 'hive-info-agent-model';
+            modelSpan.textContent = a.model;
+            top.appendChild(modelSpan);
+          }
+
+          var taskSpan = document.createElement('div');
+          taskSpan.className = 'hive-info-agent-task';
+          taskSpan.textContent = a.label || getBeeActionMetaText(a.action, '');
+
+          main.appendChild(top);
+          main.appendChild(taskSpan);
+
+          var badge = document.createElement('span');
+          badge.className = 'hive-info-agent-badge';
+          badge.textContent = getBeeActionMetaText(a.action, '');
+
+          row.appendChild(dot);
+          row.appendChild(main);
+          row.appendChild(badge);
+          listEl.appendChild(row);
+        }
+      }
+    }
+  }
+
+  function attachHomeHiveHandlers(el) {
+    if (!el) return;
+    var pressTimer = null;
+    var startX = 0;
+    var startY = 0;
+    var activePress = false;
+    var longPressed = false;
+    var cancelled = false;
+    var lastTouchTs = 0;
+
+    function clearPress() {
+      if (pressTimer !== null) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+      el.classList.remove('is-pressing');
+    }
+
+    function beginPress(cx, cy) {
+      if (!hiveActive || hiveMinimized || (homeHive && homeHive.leaving)) return;
+      clearPress();
+      startX = cx;
+      startY = cy;
+      activePress = true;
+      longPressed = false;
+      cancelled = false;
+      el.classList.add('is-pressing');
+      pressTimer = setTimeout(function () {
+        pressTimer = null;
+        if (!activePress || cancelled) return;
+        longPressed = true;
+        activePress = false;
+        el.classList.remove('is-pressing');
+        if (typeof window.closeHiveInfoModal === 'function') {
+          window.closeHiveInfoModal();
+        }
+        window.minimizeHivePopup();
+      }, HIVE_LONG_PRESS_MS);
+    }
+
+    function movePress(cx, cy) {
+      if (!activePress || cancelled) return;
+      var dx = cx - startX;
+      var dy = cy - startY;
+      if (Math.sqrt(dx * dx + dy * dy) > HIVE_LONG_PRESS_MOVE_PX) {
+        cancelled = true;
+        activePress = false;
+        clearPress();
+      }
+    }
+
+    function endPress() {
+      if (!activePress) {
+        clearPress();
+        return;
+      }
+      var wasLong = longPressed;
+      var wasCancelled = cancelled;
+      activePress = false;
+      clearPress();
+      if (!wasLong && !wasCancelled && hiveActive && !hiveMinimized && !(homeHive && homeHive.leaving)) {
+        window.openHiveInfoModal();
+      }
+    }
+
+    function cancelPress() {
+      cancelled = true;
+      activePress = false;
+      clearPress();
+    }
+
+    el.addEventListener('touchstart', function (e) {
+      lastTouchTs = Date.now();
+      if (!e.touches || e.touches.length !== 1) return;
+      beginPress(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    el.addEventListener('touchmove', function (e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      movePress(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    el.addEventListener('touchend', function (e) {
+      lastTouchTs = Date.now();
+      if (e.cancelable) e.preventDefault();
+      endPress();
+    }, { passive: false });
+
+    el.addEventListener('touchcancel', cancelPress, { passive: true });
+
+    el.addEventListener('mousedown', function (e) {
+      if (Date.now() - lastTouchTs < 500) return;
+      if (e.button !== 0) return;
+      beginPress(e.clientX, e.clientY);
+    });
+
+    el.addEventListener('mousemove', function (e) {
+      if (Date.now() - lastTouchTs < 500) return;
+      movePress(e.clientX, e.clientY);
+    });
+
+    el.addEventListener('mouseup', function () {
+      if (Date.now() - lastTouchTs < 500) return;
+      endPress();
+    });
+
+    el.addEventListener('mouseleave', function () {
+      if (Date.now() - lastTouchTs < 500) return;
+      cancelPress();
+    });
   }
 
   function ensureHomeHiveVisible() {
@@ -1297,6 +1590,7 @@
 
     el.appendChild(cv);
     el.appendChild(lbl);
+    attachHomeHiveHandlers(el);
     layer.appendChild(el);
 
     var hObj = {
@@ -1429,6 +1723,7 @@
 
     el.appendChild(cv);
     el.appendChild(lbl);
+    attachHomeHiveHandlers(el);
     layer.appendChild(el);
 
     var nest = {
@@ -1562,38 +1857,6 @@
     }
   }
 
-  function attachBeeTapHandlers(el) {
-    if (!el) return;
-
-    el.addEventListener('touchend', function (e) {
-      if (!hiveActive || hiveMinimized) return;
-      if (!e.changedTouches || e.changedTouches.length !== 1) return;
-
-      var touch = e.changedTouches[0];
-      var now = Date.now();
-      var dx = touch.clientX - hiveLastTapX;
-      var dy = touch.clientY - hiveLastTapY;
-      var dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (hiveLastTapTs > 0 && (now - hiveLastTapTs) <= HIVE_TAP_MAX_MS && dist <= HIVE_TAP_MAX_DIST) {
-        hiveLastTapTs = 0;
-        hiveLastTouchMinTs = now;
-        if (e.cancelable) e.preventDefault();
-        window.minimizeHivePopup();
-      } else {
-        hiveLastTapTs = now;
-        hiveLastTapX = touch.clientX;
-        hiveLastTapY = touch.clientY;
-      }
-    }, { passive: false });
-
-    el.addEventListener('dblclick', function () {
-      if (!hiveActive || hiveMinimized) return;
-      if (Date.now() - hiveLastTouchMinTs < 650) return;
-      window.minimizeHivePopup();
-    });
-  }
-
   function triggerBeeEnterTransition(bee) {
     if (!bee || !bee.el) return;
     bee.el.classList.add('is-entering');
@@ -1698,8 +1961,6 @@
     el.appendChild(spriteEl);
     el.appendChild(nameEl);
     el.appendChild(taskEl);
-
-    attachBeeTapHandlers(el);
 
     // Every bee emerges directly from the single golden Colmena entrance!
     var homePx = getHomeHivePx(bounds);
@@ -1848,14 +2109,11 @@
   }
 
   function updateEdgeLabel() {
-    var labelText = formatHiveStatusLabel();
     var edgeLabelEl = getEl('hiveEdgeLabel');
     if (edgeLabelEl) {
-      edgeLabelEl.textContent = labelText;
+      edgeLabelEl.textContent = formatHiveStatusLabel();
     }
-    if (homeHive && homeHive.labelEl) {
-      homeHive.labelEl.textContent = labelText;
-    }
+    updateHomeHiveLabel();
   }
 
   function checkAntigravityQuotaAlert(quota) {
@@ -2527,7 +2785,11 @@
     hiveProject = '';
     hiveTokensLabel = '';
     hivePendingAgents = [];
+    hiveLastPayload = null;
 
+    if (typeof window.closeHiveInfoModal === 'function') {
+      window.closeHiveInfoModal();
+    }
     clearAllBees();
     syncHiveVisibility();
     stopHiveLoop();
@@ -2644,6 +2906,7 @@
 
       var wasPhase = hivePhase;
       hiveActive = true;
+      hiveLastPayload = data;
 
       var agents = data.agents;
       hiveCount = agents.length;
@@ -2663,7 +2926,10 @@
       hivePendingAgents = normPending;
 
       updateEdgeLabel();
-      updateHomeHiveLabel();
+      var infoModal = getEl('hiveInfoModal');
+      if (infoModal && infoModal.classList.contains('open')) {
+        renderHiveInfoModal();
+      }
 
       if (wasPhase === 'idle' || !homeHive) {
         startSessionSpawning();
@@ -2713,7 +2979,8 @@
 
     if (hiveActive) {
       if (hiveIdleGraceTimer === null) {
-        hiveIdleGraceTimer = setTimeout(clearHiveToIdle, HIVE_IDLE_GRACE_MS);
+        var graceMs = (hiveMode === 'swarm') ? HIVE_SWARM_IDLE_GRACE_MS : HIVE_IDLE_GRACE_MS;
+        hiveIdleGraceTimer = setTimeout(clearHiveToIdle, graceMs);
       }
     } else if (hivePhase === 'idle') {
       finalizeHiveIdle();
@@ -2725,8 +2992,24 @@
     applyHivePayload(data);
   };
 
+  window.openHiveInfoModal = function () {
+    bindHiveHandlers();
+    var modal = getEl('hiveInfoModal');
+    if (!modal) return;
+    var cv = getEl('hiveInfoCanvas');
+    if (cv) drawHomeHiveCanvas(cv);
+    renderHiveInfoModal();
+    modal.classList.add('open');
+  };
+
+  window.closeHiveInfoModal = function () {
+    var modal = getEl('hiveInfoModal');
+    if (modal) modal.classList.remove('open');
+  };
+
   window.minimizeHivePopup = function () {
     bindHiveHandlers();
+    window.closeHiveInfoModal();
     if (!hiveActive) {
       clearHiveToIdle();
       return;
@@ -2752,7 +3035,7 @@
       return Promise.resolve(false);
     }
 
-    var safeMode = (mode === 'swarm' || mode === 'flowers') ? mode : 'queen';
+    var safeMode = (mode === 'swarm' || mode === 'states' || mode === 'flowers') ? mode : 'queen';
     hiveDemoLock = true;
     var path = '/api/agents?demo=' + encodeURIComponent(safeMode);
     var reqPromise = (typeof apiFetch === 'function')

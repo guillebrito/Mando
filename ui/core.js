@@ -1927,6 +1927,12 @@
         }
         return true;
       }
+      if (hasClass('hiveInfoModal', 'open')) {
+        if (!safeCall(window.closeHiveInfoModal)) {
+          document.getElementById('hiveInfoModal').classList.remove('open');
+        }
+        return true;
+      }
       if (hasClass('hivePopup', 'show')) {
         if (!safeCall(window.minimizeHivePopup)) {
           document.getElementById('hivePopup').classList.remove('show');

@@ -43,6 +43,57 @@
     <div class="hive-nests-layer" id="hiveNestsLayer" aria-hidden="true"></div>
     <div class="hive-bees-layer" id="hiveBeesLayer"></div>
   </div>
+  <div class="modal-bg hive-info-modal-bg" id="hiveInfoModal" onclick="if(event.target===this) closeHiveInfoModal()">
+    <div class="power-modal-box hive-info-card">
+      <div class="hive-info-head">
+        <div class="hive-info-title-row">
+          <canvas class="hive-info-canvas" id="hiveInfoCanvas" width="24" height="26" aria-hidden="true"></canvas>
+          <div class="hive-info-title-col">
+            <div class="hive-info-project" id="hiveInfoProject">PCMonitor</div>
+            <div class="hive-info-title" id="hiveInfoTitle">Colmena Antigravity</div>
+            <div class="hive-info-meta" id="hiveInfoMeta">Enjambre activo</div>
+          </div>
+        </div>
+        <button type="button" class="hive-info-close" onclick="closeHiveInfoModal()" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="hive-info-hero-row">
+        <div class="hive-info-hero-card">
+          <div class="hive-info-hero-lbl">Contexto actual</div>
+          <div class="hive-info-hero-val" id="hiveInfoCtxVal">—</div>
+          <div class="hive-info-ctx-track"><div class="hive-info-ctx-fill" id="hiveInfoCtxBarFill"></div></div>
+          <div class="hive-info-hero-sub" id="hiveInfoCtxHint">Ventana de contexto</div>
+        </div>
+        <div class="hive-info-hero-card">
+          <div class="hive-info-hero-lbl">Ronda actual (sin caché)</div>
+          <div class="hive-info-hero-val" id="hiveInfoRoundVal">—</div>
+          <div class="hive-info-hero-sub" id="hiveInfoRoundSub">↓ 0 · ↑ 0 · 0 pasos</div>
+        </div>
+      </div>
+      <div class="hive-info-pills">
+        <div class="hive-info-pill">
+          <span class="hive-info-pill-k">Cuota IA</span>
+          <span class="hive-info-pill-v" id="hiveInfoQuotaVal">OK</span>
+        </div>
+        <div class="hive-info-pill">
+          <span class="hive-info-pill-k">Caché</span>
+          <span class="hive-info-pill-v" id="hiveInfoCacheVal">0%</span>
+        </div>
+        <div class="hive-info-pill">
+          <span class="hive-info-pill-k">Sesión total</span>
+          <span class="hive-info-pill-v" id="hiveInfoSessionVal">↓ 0 · ↑ 0</span>
+        </div>
+      </div>
+      <div class="hive-info-agents-head">
+        <span>Agentes activos</span>
+        <span class="hive-info-agents-count" id="hiveInfoAgentsCount">0</span>
+      </div>
+      <div class="hive-info-agents-list" id="hiveInfoAgentsList"></div>
+      <div class="hive-info-foot">
+        <span class="hive-info-foot-hint">Mantené presionada la colmena para minimizar</span>
+        <button type="button" class="hive-info-min-btn" onclick="closeHiveInfoModal(); minimizeHivePopup()">Minimizar a pestaña</button>
+      </div>
+    </div>
+  </div>
   <div class="voice-overlay" id="voiceOverlay" aria-live="polite" role="status">
     <div class="voice-pill-row">
       <span class="voice-dot" id="voiceDot"></span>
