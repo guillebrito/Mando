@@ -2490,11 +2490,11 @@
       const btn = document.getElementById('micBtn');
       const lbl = document.getElementById('micLabel');
       if (muted) {
-        btn.classList.add('active-mute');
-        lbl.textContent = 'Mic Silenc.';
+        if (btn) btn.classList.add('active-mute');
+        if (lbl) lbl.textContent = 'Mic Silenc.';
       } else {
-        btn.classList.remove('active-mute');
-        lbl.textContent = 'Mute Mic';
+        if (btn) btn.classList.remove('active-mute');
+        if (lbl) lbl.textContent = 'Mute Mic';
       }
     }
 
@@ -3120,13 +3120,15 @@
         }
 
         // Only mutate DOM of the visible page
-        if (currentPageIdx === 0) {
-          renderPage0Stats(d);
-        } else if (currentPageIdx === 1) {
-          renderPage1Stats(d);
-        } else if (currentPageIdx === 3 && typeof updatePipMediaUI === 'function') {
-          updatePipMediaUI(d.media, d.audio);
-        }
+        try {
+          if (currentPageIdx === 0) {
+            renderPage0Stats(d);
+          } else if (currentPageIdx === 1) {
+            renderPage1Stats(d);
+          } else if (currentPageIdx === 3 && typeof updatePipMediaUI === 'function') {
+            updatePipMediaUI(d.media, d.audio);
+          }
+        } catch (renderErr) {}
 
         if (typeof syncPipAvailability === 'function') {
           syncPipAvailability(!!d.pipActive);

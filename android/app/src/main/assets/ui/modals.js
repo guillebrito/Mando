@@ -3062,6 +3062,11 @@
           btBattAlertState[key] = st;
         }
         const name = dev.name || 'Dispositivo Bluetooth';
+        if (dev.charging === true) {
+          st.low20 = false;
+          st.crit10 = false;
+          continue;
+        }
         if (pct <= 10 && !st.crit10) {
           st.crit10 = true;
           st.low20 = true;
@@ -4033,8 +4038,8 @@
           if (typeof dev.battery === 'number' && isFinite(dev.battery)) {
             const pct = Math.max(0, Math.min(100, Math.round(dev.battery)));
             const batt = document.createElement('span');
-            batt.className = 'bt-batt' + (pct <= 20 ? ' low' : '');
-            batt.textContent = pct + '%';
+            batt.className = 'bt-batt' + (pct <= 20 && !dev.charging ? ' low' : '');
+            batt.textContent = (dev.charging ? '⚡ ' : '') + pct + '%';
             sub.appendChild(batt);
           }
 

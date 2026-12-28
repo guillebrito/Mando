@@ -85,6 +85,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private float lightLastRawLux = -1f;
     private float lastPushedLux = -1f;
     private long lastLuxPushMs = 0L;
+    private boolean luxFlushScheduled = false;
     private long lastBackPressMs = 0L;
     private float lightPendingTarget = -1f;
     private int lightPendingDir = 0;
@@ -178,6 +179,34 @@ public class MainActivity extends Activity implements SensorEventListener {
             setWindowBrightnessImmediate(val);
             lightCurrentApplied = val;
             mainHandler.postDelayed(this, LIGHT_RAMP_STEP_MS);
+        }
+    };
+
+    private final Runnable luxFlushRunnable = new Runnable() {
+        @Override
+        public void run() {
+            luxFlushScheduled = false;
+            if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
+                    || bridge == null || lightLastRawLux < 0f) {
+                return;
+            }
+            maybePushAmbientLuxToPc(lightLastRawLux, true);
+        }
+    };
+
+    private final Runnable luxHeartbeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
+                    || !lightRegistered || bridge == null || lightLastRawLux < 0f) {
+                return;
+            }
+            long elapsed = SystemClock.elapsedRealtime() - lastLuxPushMs;
+            if (elapsed >= LUX_PUSH_HEARTBEAT_MS - 100L) {
+                maybePushAmbientLuxToPc(lightLastRawLux, true);
+            } else {
+                mainHandler.postDelayed(this, Math.max(250L, LUX_PUSH_HEARTBEAT_MS - elapsed));
+            }
         }
     };
 
@@ -870,6 +899,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void unregisterLightSensor() {
         mainHandler.removeCallbacks(lightConfirmRunnable);
         mainHandler.removeCallbacks(lightRampRunnable);
+        mainHandler.removeCallbacks(luxFlushRunnable);
+        mainHandler.removeCallbacks(luxHeartbeatRunnable);
+        luxFlushScheduled = false;
         lightPendingDir = 0;
         if (lightRegistered && sensorManager != null) {
             try {
@@ -916,22 +948,31 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         long now = SystemClock.elapsedRealtime();
         boolean shouldSend = force || lastLuxPushMs == 0L || lastPushedLux < 0f;
+        long elapsed = now - lastLuxPushMs;
+        float absDelta = (lastPushedLux >= 0f) ? Math.abs(lux - lastPushedLux) : 0f;
+        float relDelta = (lastPushedLux >= 0f) ? (absDelta / Math.max(1f, lastPushedLux)) : 0f;
         if (!shouldSend) {
-            long elapsed = now - lastLuxPushMs;
             if (elapsed >= LUX_PUSH_HEARTBEAT_MS) {
                 shouldSend = true;
             } else if (elapsed >= LUX_PUSH_MIN_INTERVAL_MS) {
-                float absDelta = Math.abs(lux - lastPushedLux);
-                float relDelta = absDelta / Math.max(1f, lastPushedLux);
                 if (absDelta >= LUX_PUSH_MIN_ABS_CHANGE || relDelta >= LUX_PUSH_MIN_REL_CHANGE) {
                     shouldSend = true;
                 }
             }
         }
         if (shouldSend) {
+            mainHandler.removeCallbacks(luxFlushRunnable);
+            luxFlushScheduled = false;
             lastPushedLux = lux;
             lastLuxPushMs = now;
             bridge.pushAmbientLuxToPc(lux);
+            mainHandler.removeCallbacks(luxHeartbeatRunnable);
+            mainHandler.postDelayed(luxHeartbeatRunnable, LUX_PUSH_HEARTBEAT_MS);
+        } else if ((absDelta >= 1.0f || relDelta >= 0.05f) && !luxFlushScheduled) {
+            long delayMs = Math.max(50L, LUX_PUSH_MIN_INTERVAL_MS - elapsed);
+            luxFlushScheduled = true;
+            mainHandler.removeCallbacks(luxFlushRunnable);
+            mainHandler.postDelayed(luxFlushRunnable, delayMs);
         }
     }
 

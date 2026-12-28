@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.Rfcomm;
@@ -107,12 +108,20 @@ namespace PCMonitor
             IntPtr lpOverlapped);
 
         // ============================================================
-        // SetupAPI (DEVPKEY_Bluetooth_Battery)
+        // SetupAPI (DEVPKEY_Bluetooth_Battery / HID DualShock 4)
         // ============================================================
         private const uint DIGCF_PRESENT = 0x00000002;
         private const uint DIGCF_ALLCLASSES = 0x00000004;
+        private const uint DIGCF_DEVICEINTERFACE = 0x00000010;
         private const uint DEVPROP_TYPE_BYTE = 0x00000003;
         private const uint DEVPROP_TYPE_UINT32 = 0x00000007;
+        private const uint DEVPROP_TYPE_STRING = 0x00000012;
+        private const uint FILE_SHARE_READ = 0x00000001;
+        private const uint FILE_SHARE_WRITE = 0x00000002;
+        private const uint OPEN_EXISTING = 3;
+        private const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+        private const int ERROR_IO_PENDING = 997;
+        private const uint WAIT_OBJECT_0 = 0;
 
         private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
@@ -123,6 +132,46 @@ namespace PCMonitor
             public Guid ClassGuid;
             public uint DevInst;
             public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVICE_INTERFACE_DATA
+        {
+            public uint cbSize;
+            public Guid InterfaceClassGuid;
+            public uint Flags;
+            public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HIDD_ATTRIBUTES
+        {
+            public uint Size;
+            public ushort VendorID;
+            public ushort ProductID;
+            public ushort VersionNumber;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HIDP_CAPS
+        {
+            public ushort Usage;
+            public ushort UsagePage;
+            public ushort InputReportByteLength;
+            public ushort OutputReportByteLength;
+            public ushort FeatureReportByteLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+            public ushort[] Reserved;
+            public ushort NumberLinkCollectionNodes;
+            public ushort NumberInputButtonCaps;
+            public ushort NumberInputValueCaps;
+            public ushort NumberInputDataIndices;
+            public ushort NumberOutputButtonCaps;
+            public ushort NumberOutputValueCaps;
+            public ushort NumberOutputDataIndices;
+            public ushort NumberFeatureButtonCaps;
+            public ushort NumberFeatureValueCaps;
+            public ushort NumberFeatureDataIndices;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -138,12 +187,107 @@ namespace PCMonitor
             pid = 2
         };
 
+        private static readonly DEVPROPKEY DEVPKEY_Device_Parent = new DEVPROPKEY
+        {
+            fmtid = new Guid("4340A6C5-93FA-4706-972C-7B648008A5A7"),
+            pid = 8
+        };
+
         [DllImport("setupapi.dll", SetLastError = true)]
         private static extern IntPtr SetupDiGetClassDevs(
             IntPtr ClassGuid,
             [MarshalAs(UnmanagedType.LPWStr)] string Enumerator,
             IntPtr hwndParent,
             uint Flags);
+
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiGetClassDevsW", SetLastError = true)]
+        private static extern IntPtr SetupDiGetClassDevsByGuid(
+            ref Guid ClassGuid,
+            IntPtr Enumerator,
+            IntPtr hwndParent,
+            uint Flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiEnumDeviceInterfaces(
+            IntPtr DeviceInfoSet,
+            IntPtr DeviceInfoData,
+            ref Guid InterfaceClassGuid,
+            uint MemberIndex,
+            ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetupDiGetDeviceInterfaceDetailW(
+            IntPtr DeviceInfoSet,
+            ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData,
+            IntPtr DeviceInterfaceDetailData,
+            uint DeviceInterfaceDetailDataSize,
+            out uint RequiredSize,
+            ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("hid.dll")]
+        private static extern void HidD_GetHidGuid(out Guid hidGuid);
+
+        [DllImport("hid.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool HidD_GetAttributes(SafeFileHandle hidDeviceObject, ref HIDD_ATTRIBUTES attributes);
+
+        [DllImport("hid.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool HidD_GetPreparsedData(SafeFileHandle hidDeviceObject, out IntPtr preparsedData);
+
+        [DllImport("hid.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
+
+        [DllImport("hid.dll")]
+        private static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
+
+        [DllImport("hid.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ReadFile(
+            SafeFileHandle hFile,
+            IntPtr lpBuffer,
+            uint nNumberOfBytesToRead,
+            out uint lpNumberOfBytesRead,
+            ref NativeOverlapped lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetOverlappedResult(
+            SafeFileHandle hFile,
+            ref NativeOverlapped lpOverlapped,
+            out uint lpNumberOfBytesTransferred,
+            [MarshalAs(UnmanagedType.Bool)] bool bWait);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CancelIoEx(SafeFileHandle hFile, IntPtr lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateEventW(
+            IntPtr lpEventAttributes,
+            [MarshalAs(UnmanagedType.Bool)] bool bManualReset,
+            [MarshalAs(UnmanagedType.Bool)] bool bInitialState,
+            string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
         [DllImport("setupapi.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -263,6 +407,7 @@ namespace PCMonitor
             public uint ClassOfDevice;
             public bool Connected;
             public int? Battery;
+            public bool Charging;
             public string Category;
             public string Kind;
         }
@@ -688,6 +833,278 @@ namespace PCMonitor
                     try { SetupDiDestroyDeviceInfoList(devInfoSet); } catch { }
                 }
             }
+
+            PopulateHidGamepadBatteries(devices);
+        }
+
+        private static bool ReadHidReportOverlapped(SafeFileHandle handle, int reportLen, int timeoutMs, out byte[] data, out int bytesRead)
+        {
+            data = null;
+            bytesRead = 0;
+            if (handle == null || handle.IsInvalid || handle.IsClosed || reportLen <= 0) return false;
+
+            byte[] buf = new byte[reportLen];
+            GCHandle pinned = new GCHandle();
+            IntPtr hEvent = IntPtr.Zero;
+            try
+            {
+                hEvent = CreateEventW(IntPtr.Zero, true, false, null);
+                if (hEvent == IntPtr.Zero) return false;
+
+                pinned = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                NativeOverlapped ov = new NativeOverlapped();
+                ov.EventHandle = hEvent;
+
+                uint read = 0;
+                bool ok = ReadFile(handle, pinned.AddrOfPinnedObject(), (uint)reportLen, out read, ref ov);
+                if (!ok)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_IO_PENDING) return false;
+
+                    uint wait = WaitForSingleObject(hEvent, (uint)(timeoutMs > 0 ? timeoutMs : 350));
+                    if (wait == WAIT_OBJECT_0)
+                    {
+                        ok = GetOverlappedResult(handle, ref ov, out read, false);
+                    }
+                    else
+                    {
+                        try { CancelIoEx(handle, IntPtr.Zero); } catch { }
+                        uint cancelRead = 0;
+                        try { GetOverlappedResult(handle, ref ov, out cancelRead, true); } catch { }
+                        return false;
+                    }
+                }
+
+                if (ok && read > 0)
+                {
+                    data = buf;
+                    bytesRead = (int)read;
+                    return true;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (pinned.IsAllocated)
+                {
+                    try { pinned.Free(); } catch { }
+                }
+                if (hEvent != IntPtr.Zero)
+                {
+                    try { CloseHandle(hEvent); } catch { }
+                }
+            }
+            return false;
+        }
+
+        private static bool TryParseDs4Report(byte[] buf, int len, out int pct, out bool charging)
+        {
+            pct = -1;
+            charging = false;
+            if (buf == null || len <= 0) return false;
+
+            int statusByte;
+            if (len >= 33 && buf[0] == 0x11)
+            {
+                // DualShock 4 Bluetooth extended input report
+                statusByte = buf[32];
+            }
+            else if (len >= 31 && buf[0] == 0x01)
+            {
+                // DualShock 4 USB input report
+                statusByte = buf[30];
+            }
+            else
+            {
+                return false;
+            }
+
+            charging = (statusByte & 0x10) != 0;
+            int level = statusByte & 0x0F;
+            pct = (level >= 10) ? 100 : (level == 0 ? 5 : level * 10);
+            return true;
+        }
+
+        private static bool TryReadDs4Battery(SafeFileHandle handle, HIDP_CAPS caps, out int pct, out bool charging)
+        {
+            pct = -1;
+            charging = false;
+            byte[] buf;
+            int n;
+            if (!ReadHidReportOverlapped(handle, caps.InputReportByteLength, 350, out buf, out n))
+            {
+                return false;
+            }
+            if (TryParseDs4Report(buf, n, out pct, out charging))
+            {
+                return true;
+            }
+            // Some DS4 units start in basic BT report 0x01 (short) until feature report 0x02 is read once.
+            if (n > 0 && n < 31 && buf[0] == 0x01 && caps.FeatureReportByteLength >= 37)
+            {
+                try
+                {
+                    byte[] fbuf = new byte[caps.FeatureReportByteLength];
+                    fbuf[0] = 0x02;
+                    HidD_GetFeature(handle, fbuf, (uint)fbuf.Length);
+                }
+                catch { }
+                if (ReadHidReportOverlapped(handle, caps.InputReportByteLength, 350, out buf, out n))
+                {
+                    return TryParseDs4Report(buf, n, out pct, out charging);
+                }
+            }
+            return false;
+        }
+
+        private static void PopulateHidGamepadBatteries(Dictionary<string, BtDeviceEntry> devices)
+        {
+            if (devices == null || devices.Count == 0) return;
+
+            bool anyMissing = false;
+            BtDeviceEntry singleGamepadFallback = null;
+            int missingGamepadCount = 0;
+            foreach (KeyValuePair<string, BtDeviceEntry> kv in devices)
+            {
+                BtDeviceEntry d = kv.Value;
+                if (d == null || !d.Connected || d.Battery.HasValue) continue;
+                anyMissing = true;
+                if (string.Equals(d.Category, "gamepad", StringComparison.OrdinalIgnoreCase))
+                {
+                    singleGamepadFallback = d;
+                    missingGamepadCount++;
+                }
+            }
+            if (!anyMissing) return;
+            if (missingGamepadCount != 1) singleGamepadFallback = null;
+
+            IntPtr devInfoSet = IntPtr.Zero;
+            try
+            {
+                Guid hidGuid;
+                HidD_GetHidGuid(out hidGuid);
+                devInfoSet = SetupDiGetClassDevsByGuid(ref hidGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+                if (devInfoSet == IntPtr.Zero || devInfoSet == INVALID_HANDLE_VALUE) return;
+
+                SP_DEVICE_INTERFACE_DATA ifData = new SP_DEVICE_INTERFACE_DATA();
+                ifData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
+                DEVPROPKEY parentKey = DEVPKEY_Device_Parent;
+                byte[] parentBuf = new byte[1024];
+
+                for (uint i = 0; SetupDiEnumDeviceInterfaces(devInfoSet, IntPtr.Zero, ref hidGuid, i, ref ifData); i++)
+                {
+                    SP_DEVINFO_DATA devData = new SP_DEVINFO_DATA();
+                    devData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+
+                    uint reqSize = 0;
+                    SetupDiGetDeviceInterfaceDetailW(devInfoSet, ref ifData, IntPtr.Zero, 0, out reqSize, ref devData);
+                    if (reqSize == 0 || reqSize > 4096) continue;
+
+                    IntPtr detailPtr = Marshal.AllocHGlobal((int)reqSize);
+                    string path = null;
+                    try
+                    {
+                        Marshal.WriteInt32(detailPtr, IntPtr.Size == 8 ? 8 : 6);
+                        devData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                        if (!SetupDiGetDeviceInterfaceDetailW(devInfoSet, ref ifData, detailPtr, reqSize, out reqSize, ref devData))
+                        {
+                            continue;
+                        }
+                        path = Marshal.PtrToStringUni(new IntPtr(detailPtr.ToInt64() + 4));
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(detailPtr);
+                    }
+                    if (string.IsNullOrEmpty(path)) continue;
+
+                    SafeFileHandle h = null;
+                    try
+                    {
+                        h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, IntPtr.Zero);
+                        if (h == null || h.IsInvalid) continue;
+
+                        HIDD_ATTRIBUTES attr = new HIDD_ATTRIBUTES();
+                        attr.Size = (uint)Marshal.SizeOf(typeof(HIDD_ATTRIBUTES));
+                        if (!HidD_GetAttributes(h, ref attr)) continue;
+
+                        // DualShock 4 (Sony & compatible replicas)
+                        bool isDs4 = (attr.VendorID == 0x054C) &&
+                                     (attr.ProductID == 0x09CC || attr.ProductID == 0x05C4 || attr.ProductID == 0x0BA0);
+                        if (!isDs4) continue;
+
+                        IntPtr preparsed = IntPtr.Zero;
+                        HIDP_CAPS caps = new HIDP_CAPS();
+                        bool gotCaps = false;
+                        if (HidD_GetPreparsedData(h, out preparsed) && preparsed != IntPtr.Zero)
+                        {
+                            try { gotCaps = (HidP_GetCaps(preparsed, out caps) >= 0); }
+                            finally { HidD_FreePreparsedData(preparsed); }
+                        }
+                        if (!gotCaps || caps.UsagePage != 1 || (caps.Usage != 5 && caps.Usage != 4) || caps.InputReportByteLength <= 0)
+                        {
+                            continue;
+                        }
+
+                        string parentId = "";
+                        uint propType = 0;
+                        uint propSize = 0;
+                        if (SetupDiGetDevicePropertyW(devInfoSet, ref devData, ref parentKey, out propType, parentBuf, (uint)parentBuf.Length, out propSize, 0) &&
+                            propType == DEVPROP_TYPE_STRING && propSize >= 2)
+                        {
+                            int len = (int)Math.Min(propSize, (uint)parentBuf.Length);
+                            parentId = Encoding.Unicode.GetString(parentBuf, 0, len).TrimEnd('\0');
+                        }
+
+                        BtDeviceEntry matched = null;
+                        if (!string.IsNullOrEmpty(parentId))
+                        {
+                            foreach (KeyValuePair<string, BtDeviceEntry> kv in devices)
+                            {
+                                BtDeviceEntry d = kv.Value;
+                                if (d != null && d.Connected && parentId.IndexOf(kv.Key, StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    matched = d;
+                                    break;
+                                }
+                            }
+                        }
+                        if (matched == null && singleGamepadFallback != null && !singleGamepadFallback.Battery.HasValue)
+                        {
+                            matched = singleGamepadFallback;
+                        }
+                        if (matched == null || !matched.Connected || matched.Battery.HasValue) continue;
+
+                        int pct;
+                        bool charging;
+                        if (TryReadDs4Battery(h, caps, out pct, out charging))
+                        {
+                            matched.Battery = pct;
+                            matched.Charging = charging;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        if (h != null)
+                        {
+                            try { h.Dispose(); } catch { }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("BluetoothManager.PopulateHidGamepadBatteries", ex);
+            }
+            finally
+            {
+                if (devInfoSet != IntPtr.Zero && devInfoSet != INVALID_HANDLE_VALUE)
+                {
+                    try { SetupDiDestroyDeviceInfoList(devInfoSet); } catch { }
+                }
+            }
         }
 
         private static bool IsDeviceConnected(string mac)
@@ -902,6 +1319,8 @@ namespace PCMonitor
                             sb.Append(Program.Esc(d.Name));
                             sb.Append("\",\"battery\":");
                             sb.Append(pct);
+                            sb.Append(",\"charging\":");
+                            sb.Append(d.Charging ? "true" : "false");
                             sb.Append(",\"category\":\"");
                             sb.Append(Program.Esc(d.Category ?? "device"));
                             sb.Append("\"}");
@@ -963,6 +1382,8 @@ namespace PCMonitor
                     {
                         sb.Append("null");
                     }
+                    sb.Append(",\"charging\":");
+                    sb.Append(d.Charging ? "true" : "false");
                     sb.Append(",\"category\":\"");
                     sb.Append(Program.Esc(d.Category ?? "device"));
                     sb.Append("\"}");
