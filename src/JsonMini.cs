@@ -54,7 +54,7 @@ namespace PCMonitor
             return -1;
         }
 
-        private static string DecodeStringAt(string s, int quoteIdx, out int endQuoteIdx)
+        public static string DecodeStringAt(string s, int quoteIdx, out int endQuoteIdx)
         {
             endQuoteIdx = -1;
             if (string.IsNullOrEmpty(s) || quoteIdx < 0 || quoteIdx >= s.Length || s[quoteIdx] != '"')
@@ -183,6 +183,40 @@ namespace PCMonitor
             return int.TryParse(jsonObj.Substring(start, p - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out val) ? val : defaultValue;
         }
 
+        public static long ExtractLong(string jsonObj, string key, long defaultValue)
+        {
+            int p = FindTopLevelKeyValueStart(jsonObj, key);
+            if (p < 0 || p >= jsonObj.Length) return defaultValue;
+            int start = p;
+            if (jsonObj[p] == '-') p++;
+            while (p < jsonObj.Length && char.IsDigit(jsonObj[p])) p++;
+            if (p <= start) return defaultValue;
+            long val;
+            return long.TryParse(jsonObj.Substring(start, p - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out val) ? val : defaultValue;
+        }
+
+        public static double ExtractDouble(string jsonObj, string key, double defaultValue)
+        {
+            int p = FindTopLevelKeyValueStart(jsonObj, key);
+            if (p < 0 || p >= jsonObj.Length) return defaultValue;
+            int start = p;
+            if (jsonObj[p] == '-') p++;
+            bool hasDigits = false;
+            while (p < jsonObj.Length && char.IsDigit(jsonObj[p])) { p++; hasDigits = true; }
+            if (p < jsonObj.Length && jsonObj[p] == '.')
+            {
+                p++;
+                while (p < jsonObj.Length && char.IsDigit(jsonObj[p])) { p++; hasDigits = true; }
+            }
+            if (!hasDigits || p <= start) return defaultValue;
+            double val;
+            if (double.TryParse(jsonObj.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+            {
+                if (!double.IsNaN(val) && !double.IsInfinity(val)) return val;
+            }
+            return defaultValue;
+        }
+
         public static bool ExtractBool(string jsonObj, string key, bool defaultValue)
         {
             int p = FindTopLevelKeyValueStart(jsonObj, key);
@@ -190,6 +224,62 @@ namespace PCMonitor
             if (string.Compare(jsonObj, p, "true", 0, 4, StringComparison.OrdinalIgnoreCase) == 0) return true;
             if (string.Compare(jsonObj, p, "false", 0, 5, StringComparison.OrdinalIgnoreCase) == 0) return false;
             return defaultValue;
+        }
+
+        public static bool TryExtractBool(string jsonObj, string key, out bool value)
+        {
+            value = false;
+            int p = FindTopLevelKeyValueStart(jsonObj, key);
+            if (p < 0 || p >= jsonObj.Length) return false;
+            if (string.Compare(jsonObj, p, "true", 0, 4, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                value = true;
+                return true;
+            }
+            if (string.Compare(jsonObj, p, "false", 0, 5, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                value = false;
+                return true;
+            }
+            return false;
+        }
+
+        public static string ExtractScalarAsString(string jsonObj, string key)
+        {
+            int p = FindTopLevelKeyValueStart(jsonObj, key);
+            if (p < 0 || p >= jsonObj.Length) return null;
+            char ch = jsonObj[p];
+            if (ch == '"')
+            {
+                int endQuote;
+                return DecodeStringAt(jsonObj, p, out endQuote);
+            }
+            if (string.Compare(jsonObj, p, "null", 0, 4, StringComparison.OrdinalIgnoreCase) == 0) return null;
+            if (string.Compare(jsonObj, p, "true", 0, 4, StringComparison.OrdinalIgnoreCase) == 0) return "true";
+            if (string.Compare(jsonObj, p, "false", 0, 5, StringComparison.OrdinalIgnoreCase) == 0) return "false";
+            if (ch == '{')
+            {
+                int endObj = FindBalancedEnd(jsonObj, p, '{', '}');
+                if (endObj <= p) return null;
+                string sub = jsonObj.Substring(p, endObj - p + 1);
+                string disp = ExtractString(sub, "displayValue");
+                if (!string.IsNullOrEmpty(disp)) return disp;
+                return ExtractScalarAsString(sub, "value");
+            }
+            if (ch == '-' || char.IsDigit(ch))
+            {
+                int start = p;
+                if (jsonObj[p] == '-') p++;
+                bool hasDigits = false;
+                while (p < jsonObj.Length && char.IsDigit(jsonObj[p])) { p++; hasDigits = true; }
+                if (p < jsonObj.Length && jsonObj[p] == '.')
+                {
+                    p++;
+                    while (p < jsonObj.Length && char.IsDigit(jsonObj[p])) { p++; hasDigits = true; }
+                }
+                if (hasDigits && p > start) return jsonObj.Substring(start, p - start);
+            }
+            return null;
         }
 
         public static string ExtractObject(string jsonObj, string key)

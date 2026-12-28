@@ -1,24 +1,7 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Globalization;
-using System.IO;
-using System.IO.Compression;
-using System.IO.MemoryMappedFiles;
-using System.IO.Pipes;
-using System.Management;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -86,8 +69,15 @@ namespace PCMonitor
                     try { ev.Dispose(); } catch { }
                 }
             }
-            if (op.Status == Windows.Foundation.AsyncStatus.Completed) return op.GetResults();
-            return default(T);
+            try
+            {
+                if (op.Status == Windows.Foundation.AsyncStatus.Completed) return op.GetResults();
+                return default(T);
+            }
+            finally
+            {
+                try { if (op.Status != Windows.Foundation.AsyncStatus.Started) op.Close(); } catch { }
+            }
         }
 
         private static uint AwaitLoad(DataReaderLoadOperation op)
@@ -132,8 +122,15 @@ namespace PCMonitor
                     try { ev.Dispose(); } catch { }
                 }
             }
-            if (op.Status == Windows.Foundation.AsyncStatus.Completed) return op.GetResults();
-            return 0;
+            try
+            {
+                if (op.Status == Windows.Foundation.AsyncStatus.Completed) return op.GetResults();
+                return 0;
+            }
+            finally
+            {
+                try { if (op.Status != Windows.Foundation.AsyncStatus.Started) op.Close(); } catch { }
+            }
         }
 
         public static void Init()
@@ -172,7 +169,13 @@ namespace PCMonitor
                 var sessions = mgr.GetSessions();
                 if (sessions != null && sessions.Count > 0) return sessions[0];
             }
-            catch { }
+            catch
+            {
+                lock (ManagerLock)
+                {
+                    if (Manager == mgr) Manager = null;
+                }
+            }
             return null;
         }
 

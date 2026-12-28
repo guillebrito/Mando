@@ -50,7 +50,7 @@ namespace PCMonitor
         private FlatInputHost BtnIconHost;
         private TextBox BtnIconBox;
         private Label BtnColorCaption;
-        private Panel BtnColorSwatch;
+        private CardPanel BtnColorSwatch;
         private FlatInputHost BtnColorHexHost;
         private TextBox BtnColorHexBox;
         private FlatButton BtnColorPick;
@@ -73,6 +73,7 @@ namespace PCMonitor
         private FlatToggle RuleStremioMon2Toggle;
         private FlatToggle RuleSwgohEaToggle;
         private Label RulesFeedbackLbl;
+        private Panel DeckBottomSpacer;
 
         private List<AppConfig.CustomButtonConfig> WorkingButtons = new List<AppConfig.CustomButtonConfig>();
         private int SelectedBtnIndex = -1;
@@ -115,6 +116,7 @@ namespace PCMonitor
         private FlatToggle FavGoalJumpScreenToggle;
         private FlatToggle FavAlertVibrationToggle;
         private FlatToggle AutoStadiumToggle;
+        private FlatToggle[] FootballRuleToggles;
         private Panel WfBottomSpacer;
         private Label TeamsFeedbackLbl;
 
@@ -282,6 +284,7 @@ namespace PCMonitor
                 DeckDirtyBar.FillColor = Palette.WarnBg;
                 DeckDirtyBar.BackColor = Palette.WarnBg;
                 DeckDirtyBar.BorderColor = Palette.Warn;
+                DeckDirtyBar.CornerRadius = Palette.ControlRadius;
                 DeckDirtyLbl.ForeColor = Palette.Warn;
                 DeckDirtyLbl.BackColor = Palette.WarnBg;
                 DeckDirtyBar.Invalidate();
@@ -291,6 +294,7 @@ namespace PCMonitor
                 WfDirtyBar.FillColor = Palette.WarnBg;
                 WfDirtyBar.BackColor = Palette.WarnBg;
                 WfDirtyBar.BorderColor = Palette.Warn;
+                WfDirtyBar.CornerRadius = Palette.ControlRadius;
                 WfDirtyLbl.ForeColor = Palette.Warn;
                 WfDirtyLbl.BackColor = Palette.WarnBg;
                 WfDirtyBar.Invalidate();
@@ -300,6 +304,7 @@ namespace PCMonitor
                 HwDirtyBar.FillColor = Palette.WarnBg;
                 HwDirtyBar.BackColor = Palette.WarnBg;
                 HwDirtyBar.BorderColor = Palette.Warn;
+                HwDirtyBar.CornerRadius = Palette.ControlRadius;
                 HwDirtyLbl.ForeColor = Palette.Warn;
                 HwDirtyLbl.BackColor = Palette.WarnBg;
                 HwDirtyBar.Invalidate();
@@ -485,10 +490,14 @@ namespace PCMonitor
             };
 
             BtnColorCaption = MakeMutedLabel(InspectorCard, "Color", 16, 246, 60, 16);
-            BtnColorSwatch = new Panel();
+            BtnColorSwatch = new CardPanel();
             BtnColorSwatch.Location = new Point(16, 262);
             BtnColorSwatch.Size = new Size(30, 30);
-            BtnColorSwatch.BorderStyle = BorderStyle.FixedSingle;
+            BtnColorSwatch.BorderThickness = 1;
+            BtnColorSwatch.CornerRadius = Palette.ControlRadius;
+            BtnColorSwatch.BorderColor = Palette.BorderControl;
+            BtnColorSwatch.FillColor = Palette.Elevated;
+            BtnColorSwatch.BackColor = Palette.Elevated;
             BtnColorSwatch.Cursor = Cursors.Hand;
             BtnColorSwatch.Click += delegate { PickButtonColor(); };
             InspectorCard.Controls.Add(BtnColorSwatch);
@@ -587,6 +596,11 @@ namespace PCMonitor
                 SaveRules("EA Desktop SWGoH: " + (AppConfig.SwgohHideEaApp ? "activo" : "inactivo"));
             };
 
+            DeckBottomSpacer = new Panel();
+            DeckBottomSpacer.BackColor = Color.Transparent;
+            DeckBottomSpacer.SetBounds(28, 760, 10, 20);
+            panel.Controls.Add(DeckBottomSpacer);
+
             panel.Resize += delegate { LayoutDeckView(panel); };
             LayoutDeckView(panel);
         }
@@ -595,52 +609,67 @@ namespace PCMonitor
         {
             if (DeckCanvas == null || InspectorCard == null || RulesCard == null) return;
             int pad = 28;
+            int sx = panel.AutoScrollPosition.X;
+            int sy = panel.AutoScrollPosition.Y;
             int totalW = Math.Max(660, panel.ClientSize.Width - pad * 2);
             int totalH = Math.Max(560, panel.ClientSize.Height);
 
-            DeckDirtyBar.Location = new Point(pad + totalW - DeckDirtyBar.Width, 22);
-            DeckPageSubLbl.Size = new Size(Math.Max(220, totalW - DeckDirtyBar.Width - 16), 20);
-            DeckPageDivider.SetBounds(pad, 72, totalW, 1);
-
-            int countX = (BtnRestoreDefaults != null) ? (BtnRestoreDefaults.Right + 8) : 560;
-            int countW = Math.Max(80, pad + totalW - countX);
-            DeckCountLbl.SetBounds(countX, 91, countW, 18);
-
-            int gap = 14;
-            int inspectorW = 286;
-            int canvasW = Math.Max(340, totalW - inspectorW - gap);
-            int sizeH = 58;
-            int rulesH = 132;
-            int splitH = Math.Max(360, totalH - 126 - sizeH - rulesH - 46);
-            int canvasH = Math.Max(332, splitH - 28);
-
-            DeckCanvas.SetBounds(pad, 126, canvasW, canvasH);
-            DeckStatusLbl.SetBounds(pad, 126 + canvasH + 6, canvasW, 20);
-
-            int inspectorH = Math.Max(360, splitH);
-            InspectorCard.SetBounds(pad + canvasW + gap, 126, inspectorW, inspectorH);
-
-            if (DeckSizeCard != null)
+            panel.SuspendLayout();
+            try
             {
-                int sizeY = 126 + inspectorH + 12;
-                DeckSizeCard.SetBounds(pad, sizeY, totalW, sizeH);
-                int btnW = 86;
-                int btnGap = 8;
-                int rightX = totalW - 18;
-                DeckSizeLargeBtn.SetBounds(rightX - btnW, 14, btnW, 30);
-                DeckSizeMediumBtn.SetBounds(rightX - btnW * 2 - btnGap, 14, btnW, 30);
-                DeckSizeSmallBtn.SetBounds(rightX - btnW * 3 - btnGap * 2, 14, btnW, 30);
-                int subW = Math.Max(180, DeckSizeSmallBtn.Left - 32);
-                DeckSizeSubLbl.SetBounds(20, 31, subW, 16);
-            }
+                DeckDirtyBar.Location = new Point(pad + sx + totalW - DeckDirtyBar.Width, 22 + sy);
+                DeckPageSubLbl.Size = new Size(Math.Max(220, totalW - DeckDirtyBar.Width - 16), 20);
+                DeckPageDivider.SetBounds(pad + sx, 72 + sy, totalW, 1);
 
-            int rulesY = 126 + inspectorH + 12 + sizeH + 12;
-            RulesCard.SetBounds(pad, rulesY, totalW, rulesH);
-            int rw = totalW - 40;
-            RulesFeedbackLbl.SetBounds(Math.Max(240, totalW - 340), 17, 320, 18);
-            RuleStremioAudioToggle.SetBounds(20, 46, rw, 24);
-            RuleStremioMon2Toggle.SetBounds(20, 72, rw, 24);
-            RuleSwgohEaToggle.SetBounds(20, 98, rw, 24);
+                int countX = (BtnRestoreDefaults != null) ? (BtnRestoreDefaults.Right + 8) : (560 + sx);
+                int countW = Math.Max(80, (pad + sx + totalW) - countX);
+                DeckCountLbl.SetBounds(countX, 91 + sy, countW, 18);
+
+                int gap = 14;
+                int inspectorW = 286;
+                int canvasW = Math.Max(340, totalW - inspectorW - gap);
+                int sizeH = 58;
+                int rulesH = 132;
+                int splitH = Math.Max(410, totalH - 126 - sizeH - rulesH - 46);
+                int canvasH = Math.Max(382, splitH - 28);
+
+                DeckCanvas.SetBounds(pad + sx, 126 + sy, canvasW, canvasH);
+                DeckStatusLbl.SetBounds(pad + sx, 126 + sy + canvasH + 6, canvasW, 20);
+
+                int inspectorH = Math.Max(410, splitH);
+                InspectorCard.SetBounds(pad + sx + canvasW + gap, 126 + sy, inspectorW, inspectorH);
+
+                if (DeckSizeCard != null)
+                {
+                    int sizeY = 126 + inspectorH + 12;
+                    DeckSizeCard.SetBounds(pad + sx, sizeY + sy, totalW, sizeH);
+                    int btnW = 86;
+                    int btnGap = 8;
+                    int rightX = totalW - 18;
+                    DeckSizeLargeBtn.SetBounds(rightX - btnW, 14, btnW, 30);
+                    DeckSizeMediumBtn.SetBounds(rightX - btnW * 2 - btnGap, 14, btnW, 30);
+                    DeckSizeSmallBtn.SetBounds(rightX - btnW * 3 - btnGap * 2, 14, btnW, 30);
+                    int subW = Math.Max(180, DeckSizeSmallBtn.Left - 32);
+                    DeckSizeSubLbl.SetBounds(20, 31, subW, 16);
+                }
+
+                int rulesY = 126 + inspectorH + 12 + sizeH + 12;
+                RulesCard.SetBounds(pad + sx, rulesY + sy, totalW, rulesH);
+                int rw = totalW - 40;
+                RulesFeedbackLbl.SetBounds(Math.Max(240, totalW - 340), 17, 320, 18);
+                RuleStremioAudioToggle.SetBounds(20, 46, rw, 24);
+                RuleStremioMon2Toggle.SetBounds(20, 72, rw, 24);
+                RuleSwgohEaToggle.SetBounds(20, 98, rw, 24);
+
+                if (DeckBottomSpacer != null)
+                {
+                    DeckBottomSpacer.SetBounds(pad + sx, rulesY + rulesH + 16 + sy, 10, 16);
+                }
+            }
+            finally
+            {
+                panel.ResumeLayout(false);
+            }
         }
 
         private void SetDeckIconSize(string size)
@@ -890,14 +919,16 @@ namespace PCMonitor
         {
             if (BtnColorSwatch == null) return;
             int idx = SelectedBtnIndex;
+            Color fill = Palette.Elevated;
             if (idx >= 0 && idx < WorkingButtons.Count && !string.IsNullOrEmpty(WorkingButtons[idx].Color))
             {
-                BtnColorSwatch.BackColor = UiPalette.TryParseHexColor(WorkingButtons[idx].Color, Palette.Elevated);
+                fill = UiPalette.TryParseHexColor(WorkingButtons[idx].Color, Palette.Elevated);
             }
-            else
-            {
-                BtnColorSwatch.BackColor = Palette.Elevated;
-            }
+            BtnColorSwatch.FillColor = fill;
+            BtnColorSwatch.BackColor = fill;
+            BtnColorSwatch.BorderColor = Palette.BorderControl;
+            BtnColorSwatch.CornerRadius = Palette.ControlRadius;
+            BtnColorSwatch.Invalidate();
         }
 
         private void OnColorHexChanged()
@@ -923,9 +954,8 @@ namespace PCMonitor
             string normalized = raw.StartsWith("#") ? raw : ("#" + raw);
             if (normalized.Length == 7)
             {
-                Color sentinel = Color.FromArgb(1, 2, 3);
-                Color parsed = UiPalette.TryParseHexColor(normalized, sentinel);
-                if (parsed.ToArgb() != sentinel.ToArgb())
+                Color parsed = UiPalette.TryParseHexColor(normalized, Color.Empty);
+                if (!parsed.IsEmpty)
                 {
                     string hex = UiPalette.ToHex(parsed);
                     if (!string.Equals(WorkingButtons[idx].Color, hex, StringComparison.OrdinalIgnoreCase))
@@ -1578,7 +1608,7 @@ namespace PCMonitor
             FavAlertVibrationToggle = MakeFlatToggle(FootballRulesCard, "Vibrar el celular con las alertas de fútbol", 20, ry, 680, 26); ry += 28;
             AutoStadiumToggle = MakeFlatToggle(FootballRulesCard, "Auto-activar Modo Estadio al iniciar un partido en vivo", 20, ry, 680, 26);
 
-            FlatToggle[] ruleToggles = new FlatToggle[]
+            FootballRuleToggles = new FlatToggle[]
             {
                 FavAutoAlertsToggle,
                 FavAlertGoalsToggle,
@@ -1591,9 +1621,9 @@ namespace PCMonitor
                 FavAlertVibrationToggle,
                 AutoStadiumToggle
             };
-            for (int i = 0; i < ruleToggles.Length; i++)
+            for (int i = 0; i < FootballRuleToggles.Length; i++)
             {
-                ruleToggles[i].CheckedChanged += delegate
+                FootballRuleToggles[i].CheckedChanged += delegate
                 {
                     if (SuppressTeamsEvents) return;
                     SetWeatherFootballDirty(true);
@@ -1613,47 +1643,47 @@ namespace PCMonitor
         {
             if (WeatherCard == null || FootballCard == null || FootballRulesCard == null) return;
             int pad = 28;
+            int sx = panel.AutoScrollPosition.X;
+            int sy = panel.AutoScrollPosition.Y;
             int contentW = Math.Max(620, Math.Min(760, panel.ClientSize.Width - pad * 2));
-            WfDirtyBar.Location = new Point(pad + contentW - WfDirtyBar.Width, 22);
-            WfPageSubLbl.Size = new Size(Math.Max(220, contentW - WfDirtyBar.Width - 16), 20);
-            WfPageDivider.SetBounds(pad, 72, contentW, 1);
-
-            int innerW = contentW - 40;
-            WeatherCard.SetBounds(pad, 90, contentW, 174);
-            WeatherFeedbackLbl.SetBounds(Math.Max(260, contentW - 420), 17, 400, 18);
-            int searchBtnW = 114;
-            CitySearchHost.SetBounds(20, 82, innerW - searchBtnW - 10, 30);
-            CitySearchBtn.SetBounds(20 + innerW - searchBtnW, 82, searchBtnW, 30);
-            CityResultsCombo.SetBounds(20, 124, innerW, 28);
-
-            FootballCard.SetBounds(pad, 280, contentW, 268);
-            TeamsFeedbackLbl.SetBounds(Math.Max(300, contentW - 380), 17, 360, 18);
-            TeamsWrap.SetBounds(20, 48, innerW, 152);
-            ExtraTeamsHost.SetBounds(20, 226, innerW, 28);
-
-            FootballRulesCard.SetBounds(pad, 564, contentW, 366);
-            FootballRulesHintLbl.SetBounds(20, 40, innerW, 18);
-            FlatToggle[] ruleToggles = new FlatToggle[]
+            panel.SuspendLayout();
+            try
             {
-                FavAutoAlertsToggle,
-                FavAlertGoalsToggle,
-                FavAlertKickoffToggle,
-                FavAlertRedCardsToggle,
-                FavAlertYellowCardsToggle,
-                FavFinalOverlayToggle,
-                FavChampionOverlayToggle,
-                FavGoalJumpScreenToggle,
-                FavAlertVibrationToggle,
-                AutoStadiumToggle
-            };
-            for (int i = 0; i < ruleToggles.Length; i++)
-            {
-                if (ruleToggles[i] != null)
+                WfDirtyBar.Location = new Point(pad + sx + contentW - WfDirtyBar.Width, 22 + sy);
+                WfPageSubLbl.Size = new Size(Math.Max(220, contentW - WfDirtyBar.Width - 16), 20);
+                WfPageDivider.SetBounds(pad + sx, 72 + sy, contentW, 1);
+
+                int innerW = contentW - 40;
+                WeatherCard.SetBounds(pad + sx, 90 + sy, contentW, 174);
+                WeatherFeedbackLbl.SetBounds(Math.Max(260, contentW - 420), 17, 400, 18);
+                int searchBtnW = 114;
+                CitySearchHost.SetBounds(20, 82, innerW - searchBtnW - 10, 30);
+                CitySearchBtn.SetBounds(20 + innerW - searchBtnW, 82, searchBtnW, 30);
+                CityResultsCombo.SetBounds(20, 124, innerW, 28);
+
+                FootballCard.SetBounds(pad + sx, 280 + sy, contentW, 268);
+                TeamsFeedbackLbl.SetBounds(Math.Max(300, contentW - 380), 17, 360, 18);
+                TeamsWrap.SetBounds(20, 48, innerW, 152);
+                ExtraTeamsHost.SetBounds(20, 226, innerW, 28);
+
+                FootballRulesCard.SetBounds(pad + sx, 564 + sy, contentW, 366);
+                FootballRulesHintLbl.SetBounds(20, 40, innerW, 18);
+                if (FootballRuleToggles != null)
                 {
-                    ruleToggles[i].SetBounds(20, 66 + i * 28, innerW, 26);
+                    for (int i = 0; i < FootballRuleToggles.Length; i++)
+                    {
+                        if (FootballRuleToggles[i] != null)
+                        {
+                            FootballRuleToggles[i].SetBounds(20, 66 + i * 28, innerW, 26);
+                        }
+                    }
                 }
+                if (WfBottomSpacer != null) WfBottomSpacer.SetBounds(pad + sx, 946 + sy, 10, 20);
             }
-            if (WfBottomSpacer != null) WfBottomSpacer.SetBounds(pad, 946, 10, 20);
+            finally
+            {
+                panel.ResumeLayout(false);
+            }
         }
 
         private void TriggerCitySearch()
@@ -1669,7 +1699,16 @@ namespace PCMonitor
             WeatherFeedbackLbl.Text = "Buscando '" + q + "'...";
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<WidgetManager.CityOption> results = WidgetManager.SearchCities(q);
+                List<WidgetManager.CityOption> results = null;
+                string searchError = null;
+                try
+                {
+                    results = WidgetManager.SearchCities(q);
+                }
+                catch (Exception ex)
+                {
+                    searchError = ex.Message;
+                }
                 if (results == null) results = new List<WidgetManager.CityOption>();
                 if (this.IsDisposed || this.Disposing || !this.IsHandleCreated) return;
                 try
@@ -1678,6 +1717,11 @@ namespace PCMonitor
                     {
                         if (this.IsDisposed || this.Disposing || seq != CitySearchSeq) return;
                         CitySearchBtn.Enabled = !WeatherAutoToggle.Checked;
+                        if (!string.IsNullOrEmpty(searchError))
+                        {
+                            WeatherFeedbackLbl.Text = "Error al buscar ciudad: " + searchError;
+                            return;
+                        }
                         CityResultsCombo.Items.Clear();
                         for (int i = 0; i < results.Count; i++) CityResultsCombo.Items.Add(results[i]);
                         if (results.Count > 0)
@@ -1734,6 +1778,12 @@ namespace PCMonitor
                     CitySearchBtn.Enabled = manual;
                     CityResultsCombo.Enabled = manual;
                     CitySearchBox.Text = AppConfig.WeatherCity ?? "";
+                    SuppressCitySelectEvent = true;
+                    try
+                    {
+                        if (CityResultsCombo != null) CityResultsCombo.Items.Clear();
+                    }
+                    finally { SuppressCitySelectEvent = false; }
                     SelectedCityName = AppConfig.WeatherCity ?? "";
                     SelectedCityLat = AppConfig.WeatherLat ?? "";
                     SelectedCityLon = AppConfig.WeatherLon ?? "";
@@ -2052,27 +2102,37 @@ namespace PCMonitor
         {
             if (HwCard == null) return;
             int pad = 28;
+            int sx = panel.AutoScrollPosition.X;
+            int sy = panel.AutoScrollPosition.Y;
             int contentW = Math.Max(620, Math.Min(760, panel.ClientSize.Width - pad * 2));
-            HwDirtyBar.Location = new Point(pad + contentW - HwDirtyBar.Width, 22);
-            HwPageSubLbl.Size = new Size(Math.Max(220, contentW - HwDirtyBar.Width - 16), 20);
-            HwPageDivider.SetBounds(pad, 72, contentW, 1);
-
-            HwCard.SetBounds(pad, 92, contentW, 266);
-            int innerW = contentW - 40;
-            HwAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
-            HwHelperLbl.SetBounds(20, 214, innerW, 18);
-            HwAlertsFeedbackLbl.SetBounds(20, 236, innerW, 18);
-
-            if (BattTempCard != null)
+            panel.SuspendLayout();
+            try
             {
-                BattTempCard.SetBounds(pad, 374, contentW, 226);
-                BattTempAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
-                BattTempHelperLbl.SetBounds(20, 174, innerW, 18);
-                BattTempFeedbackLbl.SetBounds(20, 196, innerW, 18);
+                HwDirtyBar.Location = new Point(pad + sx + contentW - HwDirtyBar.Width, 22 + sy);
+                HwPageSubLbl.Size = new Size(Math.Max(220, contentW - HwDirtyBar.Width - 16), 20);
+                HwPageDivider.SetBounds(pad + sx, 72 + sy, contentW, 1);
+
+                HwCard.SetBounds(pad + sx, 92 + sy, contentW, 266);
+                int innerW = contentW - 40;
+                HwAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
+                HwHelperLbl.SetBounds(20, 214, innerW, 18);
+                HwAlertsFeedbackLbl.SetBounds(20, 236, innerW, 18);
+
+                if (BattTempCard != null)
+                {
+                    BattTempCard.SetBounds(pad + sx, 374 + sy, contentW, 226);
+                    BattTempAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
+                    BattTempHelperLbl.SetBounds(20, 174, innerW, 18);
+                    BattTempFeedbackLbl.SetBounds(20, 196, innerW, 18);
+                }
+                if (HwBottomSpacer != null)
+                {
+                    HwBottomSpacer.SetBounds(pad + sx, 608 + sy, 10, 20);
+                }
             }
-            if (HwBottomSpacer != null)
+            finally
             {
-                HwBottomSpacer.SetBounds(pad, 608, 10, 20);
+                panel.ResumeLayout(false);
             }
         }
 

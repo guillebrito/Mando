@@ -68,11 +68,7 @@ namespace PCMonitor
 
         private static long ExtractLong(string json, string key, long defaultValue)
         {
-            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return defaultValue;
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+)");
-            if (!m.Success) return defaultValue;
-            long val;
-            return long.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out val) ? val : defaultValue;
+            return JsonMini.ExtractLong(json, key, defaultValue);
         }
 
         private static string ExtractNumJson(string json, string key)
@@ -117,8 +113,8 @@ namespace PCMonitor
                 {
                     return "{\"ok\":false,\"error\":\"JSON invalido\"}";
                 }
-                byte[] bytes = new UTF8Encoding(false).GetBytes(trimmed);
-                if (bytes.Length >= MaxBodyBytes)
+                int byteLen = Encoding.UTF8.GetByteCount(trimmed);
+                if (byteLen >= MaxBodyBytes)
                 {
                     return "{\"ok\":false,\"error\":\"Tamano excede 8 KB\"}";
                 }

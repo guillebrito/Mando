@@ -547,11 +547,6 @@ namespace PCMonitor
             }
         }
 
-        public static string HandleDiscordAction(string cmd, string levelStr, string uid, string volStr, string muteStr)
-        {
-            return HandleDiscordAction(cmd, levelStr, uid, volStr, muteStr, "");
-        }
-
         public static string HandleDiscordAction(string cmd, string levelStr, string uid, string volStr, string muteStr, string cid)
         {
             string c = (cmd ?? "").Trim().ToLowerInvariant();
@@ -750,7 +745,14 @@ namespace PCMonitor
             sb.Append("\"stremio\":false,");
             sb.Append("\"ytmusic\":true,");
             sb.Append("\"taskmgr\":false,");
-            sb.Append("\"bluetooth\":true");
+            sb.Append("\"settings\":false,");
+            sb.Append("\"xbox\":false,");
+            sb.Append("\"epic\":false,");
+            sb.Append("\"ea\":false,");
+            sb.Append("\"ubisoft\":false,");
+            sb.Append("\"phone_usbtether\":false,");
+            sb.Append("\"bluetooth\":true,");
+            sb.Append("\"custom\":{}");
             sb.Append("},");
             sb.Append("\"runningGames\":[],");
             sb.Append("\"btBatteries\":[],");
@@ -1206,7 +1208,7 @@ namespace PCMonitor
             recent.Append("]");
 
             return "{\"ok\":true,\"demo\":true,\"sampleIntervalMin\":5,\"lastSampleTs\":" + nowMs.ToString(CultureInfo.InvariantCulture)
-                + ",\"nextSampleInSec\":1320,\"current\":null,"
+                + ",\"nextSampleInSec\":240,\"current\":null,"
                 + "\"daily\":" + daily.ToString()
                 + ",\"weekly\":" + weekly.ToString()
                 + ",\"monthly\":" + monthly.ToString()

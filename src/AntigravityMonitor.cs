@@ -15,6 +15,8 @@ namespace PCMonitor
 
         private static readonly object CacheLock = new object();
         private static readonly Dictionary<string, TranscriptCacheEntry> TranscriptCache = new Dictionary<string, TranscriptCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, AnnotationFileCacheEntry> AnnotationFileCache = new Dictionary<string, AnnotationFileCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, SwarmMembersFileCacheEntry> SwarmMembersFileCache = new Dictionary<string, SwarmMembersFileCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private static string CachedLiveJson = "";
         private static DateTime CachedLiveUtc = DateTime.MinValue;
         private static DateTime LastCachePruneUtc = DateTime.MinValue;
@@ -136,6 +138,22 @@ namespace PCMonitor
         private const int TokenReadChunkBytes = 65536;
         private const int CachePruneIntervalSeconds = 60;
         private const int CacheEntryMaxAgeMinutes = 30;
+
+        private class AnnotationFileCacheEntry
+        {
+            public DateTime LastWriteUtc = DateTime.MinValue;
+            public long Length = -1;
+            public string Title = "";
+            public List<string> SideQuestionIds = new List<string>();
+        }
+
+        private class SwarmMembersFileCacheEntry
+        {
+            public DateTime LastWriteUtc = DateTime.MinValue;
+            public long Length = -1;
+            public string Title = "";
+            public List<SwarmMemberEntry> Members = new List<SwarmMemberEntry>();
+        }
 
         private class TranscriptCacheEntry
         {
@@ -324,11 +342,6 @@ namespace PCMonitor
                    ",\"showTaskLabels\":" + (AppConfig.AntigravityShowTaskLabels ? "true" : "false") + "}";
         }
 
-        private static string BuildIdleJson()
-        {
-            return BuildIdleJson(false, false);
-        }
-
         private static string BuildIdleJson(bool updateSummary)
         {
             return BuildIdleJson(updateSummary, false);
@@ -486,11 +499,6 @@ namespace PCMonitor
             return SerializePayload("swarm", "Todas las flores", list, demoTokens, new QuotaSummary(), false);
         }
 
-        private static string SerializePayload(string mode, string title, List<AgentInfo> agents, TokenSummary tokens, QuotaSummary quota)
-        {
-            return SerializePayload(mode, title, agents, tokens, quota, false, false);
-        }
-
         private static string SerializePayload(string mode, string title, List<AgentInfo> agents, TokenSummary tokens, QuotaSummary quota, bool updateSummary)
         {
             return SerializePayload(mode, title, agents, tokens, quota, updateSummary, false);
@@ -621,6 +629,7 @@ namespace PCMonitor
             if (!Directory.Exists(brainDir)) return BuildIdleJson(true);
 
             DateTime nowUtc = DateTime.UtcNow;
+            PruneTranscriptCache(nowUtc);
             DateTime scanCutoff = nowUtc.AddMinutes(-ScanWindowMinutes);
 
             string[] dirs;
@@ -652,23 +661,42 @@ namespace PCMonitor
                 if (string.IsNullOrEmpty(convId)) continue;
 
                 string membersPath = Path.Combine(Path.Combine(Path.Combine(dir, ".system_generated"), "swarm"), "members.json");
-                if (!File.Exists(membersPath)) continue;
-
-                DateTime membersWriteUtc;
-                try { membersWriteUtc = File.GetLastWriteTimeUtc(membersPath); }
+                FileInfo membersInfo;
+                try
+                {
+                    membersInfo = new FileInfo(membersPath);
+                    if (!membersInfo.Exists) continue;
+                }
                 catch { continue; }
 
+                DateTime membersWriteUtc = membersInfo.LastWriteTimeUtc;
+                long membersLen = membersInfo.Length;
                 bool membersFresh = (membersWriteUtc >= scanCutoff);
                 bool membersRecent45 = ((nowUtc - membersWriteUtc).TotalSeconds <= 45.0);
                 bool membersRecent90 = ((nowUtc - membersWriteUtc).TotalSeconds <= 90.0);
 
-                string json;
-                try { json = ReadFileShared(membersPath, 131072); }
-                catch { continue; }
-                if (string.IsNullOrEmpty(json)) continue;
+                SwarmMembersFileCacheEntry cachedSwarm;
+                if (!SwarmMembersFileCache.TryGetValue(membersPath, out cachedSwarm) ||
+                    cachedSwarm.LastWriteUtc != membersWriteUtc ||
+                    cachedSwarm.Length != membersLen)
+                {
+                    string json;
+                    try { json = ReadFileShared(membersPath, 131072); }
+                    catch { continue; }
+                    if (string.IsNullOrEmpty(json)) continue;
 
-                List<SwarmMemberEntry> members = ParseSwarmMembers(json);
-                if (members.Count == 0) continue;
+                    List<SwarmMemberEntry> parsedMembers = ParseSwarmMembers(json);
+                    string parsedTitle = JsonMini.ExtractString(json, "title");
+                    cachedSwarm = new SwarmMembersFileCacheEntry();
+                    cachedSwarm.LastWriteUtc = membersWriteUtc;
+                    cachedSwarm.Length = membersLen;
+                    cachedSwarm.Title = parsedTitle ?? "";
+                    cachedSwarm.Members = parsedMembers;
+                    SwarmMembersFileCache[membersPath] = cachedSwarm;
+                }
+
+                List<SwarmMemberEntry> members = cachedSwarm.Members;
+                if (members == null || members.Count == 0) continue;
 
                 for (int m = 0; m < members.Count; m++)
                 {
@@ -691,8 +719,7 @@ namespace PCMonitor
 
                 if (!membersFresh) continue;
 
-                string swarmTitle = JsonMini.ExtractString(json, "title");
-                if (string.IsNullOrEmpty(swarmTitle)) swarmTitle = "Colmena Antigravity";
+                string swarmTitle = !string.IsNullOrEmpty(cachedSwarm.Title) ? cachedSwarm.Title : "Colmena Antigravity";
                 groupTitles[convId] = swarmTitle;
                 string swarmProjectFromUris = DetectProjectFromSubagentsDir(brainDir, convId);
                 string swarmWorkerProjectFallback = "";
@@ -1060,7 +1087,6 @@ namespace PCMonitor
             TokenSummary tokenSummary;
             QuotaSummary quotaSummary;
             AggregateGroupTokensAndQuota(brainDir, primarySelected, groupConvIds, nowUtc, out tokenSummary, out quotaSummary);
-            PruneTranscriptCache(nowUtc);
 
             string primaryGroupId = "";
             string primaryGroupTitle = "Antigravity";
@@ -1417,45 +1443,45 @@ namespace PCMonitor
 
                     fs.Seek(entry.LastOffset, SeekOrigin.Begin);
                     byte[] buf = new byte[TokenReadChunkBytes];
-                    MemoryStream lineBuf = new MemoryStream(4096);
-
-                    while (true)
+                    using (MemoryStream lineBuf = new MemoryStream(4096))
                     {
-                        int read = fs.Read(buf, 0, buf.Length);
-                        if (read <= 0) break;
-
-                        int segStart = 0;
-                        for (int i = 0; i < read; i++)
+                        while (true)
                         {
-                            if (buf[i] == (byte)'\n')
-                            {
-                                int segLen = i - segStart;
-                                int prevBufLen = (int)lineBuf.Length;
-                                string line;
-                                if (prevBufLen > 0)
-                                {
-                                    if (segLen > 0) lineBuf.Write(buf, segStart, segLen);
-                                    byte[] all = lineBuf.ToArray();
-                                    line = Encoding.UTF8.GetString(all, 0, all.Length);
-                                    lineBuf.SetLength(0);
-                                }
-                                else
-                                {
-                                    line = segLen > 0 ? Encoding.UTF8.GetString(buf, segStart, segLen) : "";
-                                }
-                                entry.LastOffset += prevBufLen + segLen + 1;
-                                segStart = i + 1;
+                            int read = fs.Read(buf, 0, buf.Length);
+                            if (read <= 0) break;
 
-                                if (line.Length > 0)
+                            int segStart = 0;
+                            for (int i = 0; i < read; i++)
+                            {
+                                if (buf[i] == (byte)'\n')
                                 {
-                                    ProcessTranscriptLine(entry, line, nowUtc);
+                                    int segLen = i - segStart;
+                                    int prevBufLen = (int)lineBuf.Length;
+                                    string line;
+                                    if (prevBufLen > 0)
+                                    {
+                                        if (segLen > 0) lineBuf.Write(buf, segStart, segLen);
+                                        line = Encoding.UTF8.GetString(lineBuf.GetBuffer(), 0, (int)lineBuf.Length);
+                                        lineBuf.SetLength(0);
+                                    }
+                                    else
+                                    {
+                                        line = segLen > 0 ? Encoding.UTF8.GetString(buf, segStart, segLen) : "";
+                                    }
+                                    entry.LastOffset += prevBufLen + segLen + 1;
+                                    segStart = i + 1;
+
+                                    if (line.Length > 0)
+                                    {
+                                        ProcessTranscriptLine(entry, line, nowUtc);
+                                    }
                                 }
                             }
-                        }
 
-                        if (segStart < read)
-                        {
-                            lineBuf.Write(buf, segStart, read - segStart);
+                            if (segStart < read)
+                            {
+                                lineBuf.Write(buf, segStart, read - segStart);
+                            }
                         }
                     }
                     // Trailing bytes without '\n' are intentionally not added to LastOffset
@@ -1676,22 +1702,44 @@ namespace PCMonitor
         {
             if ((nowUtc - LastCachePruneUtc).TotalSeconds < CachePruneIntervalSeconds) return;
             LastCachePruneUtc = nowUtc;
-            if (TranscriptCache.Count == 0) return;
 
-            List<string> staleKeys = null;
-            foreach (KeyValuePair<string, TranscriptCacheEntry> kv in TranscriptCache)
+            if (TranscriptCache.Count > 0)
             {
-                if ((nowUtc - kv.Value.LastTouchedUtc).TotalMinutes > CacheEntryMaxAgeMinutes)
+                List<string> staleKeys = null;
+                foreach (KeyValuePair<string, TranscriptCacheEntry> kv in TranscriptCache)
                 {
-                    if (staleKeys == null) staleKeys = new List<string>();
-                    staleKeys.Add(kv.Key);
+                    if ((nowUtc - kv.Value.LastTouchedUtc).TotalMinutes > CacheEntryMaxAgeMinutes)
+                    {
+                        if (staleKeys == null) staleKeys = new List<string>();
+                        staleKeys.Add(kv.Key);
+                    }
+                }
+                if (staleKeys != null)
+                {
+                    for (int i = 0; i < staleKeys.Count; i++)
+                    {
+                        TranscriptCache.Remove(staleKeys[i]);
+                    }
                 }
             }
-            if (staleKeys != null)
+
+            if (SwarmMembersFileCache.Count > 64)
             {
-                for (int i = 0; i < staleKeys.Count; i++)
+                List<string> missingSwarms = null;
+                foreach (string key in SwarmMembersFileCache.Keys)
                 {
-                    TranscriptCache.Remove(staleKeys[i]);
+                    if (!File.Exists(key))
+                    {
+                        if (missingSwarms == null) missingSwarms = new List<string>();
+                        missingSwarms.Add(key);
+                    }
+                }
+                if (missingSwarms != null)
+                {
+                    for (int i = 0; i < missingSwarms.Count; i++)
+                    {
+                        SwarmMembersFileCache.Remove(missingSwarms[i]);
+                    }
                 }
             }
         }
@@ -1726,7 +1774,7 @@ namespace PCMonitor
                 if (jsonObj[idx] != '"') break;
 
                 int endKeyQuote;
-                string k = DecodeJsonStringAt(jsonObj, idx, out endKeyQuote);
+                string k = JsonMini.DecodeStringAt(jsonObj, idx, out endKeyQuote);
                 if (endKeyQuote < 0) break;
                 idx = endKeyQuote + 1;
 
@@ -1754,7 +1802,7 @@ namespace PCMonitor
                 if (vc == '"')
                 {
                     int endValQ;
-                    DecodeJsonStringAt(jsonObj, idx, out endValQ);
+                    JsonMini.DecodeStringAt(jsonObj, idx, out endValQ);
                     if (endValQ < 0) break;
                     idx = endValQ + 1;
                 }
@@ -1841,30 +1889,69 @@ namespace PCMonitor
             try { files = Directory.GetFiles(annotationsDir, "*.pbtxt"); }
             catch { return; }
 
+            HashSet<string> seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < files.Length; i++)
             {
                 string f = files[i];
+                seenFiles.Add(f);
                 string convId = Path.GetFileNameWithoutExtension(f);
                 if (string.IsNullOrEmpty(convId)) continue;
 
-                string content;
-                try { content = ReadFileShared(f, 65536); }
-                catch { continue; }
-                if (string.IsNullOrEmpty(content)) continue;
-
-                string title = ExtractPbtxtString(content, "title");
-                if (!string.IsNullOrEmpty(title))
+                FileInfo fi;
+                try
                 {
-                    convTitles[convId] = CleanAnnotationTitle(title);
+                    fi = new FileInfo(f);
+                    if (!fi.Exists) continue;
+                }
+                catch { continue; }
+
+                DateTime writeUtc = fi.LastWriteTimeUtc;
+                long fLen = fi.Length;
+
+                AnnotationFileCacheEntry cached;
+                if (!AnnotationFileCache.TryGetValue(f, out cached) ||
+                    cached.LastWriteUtc != writeUtc ||
+                    cached.Length != fLen)
+                {
+                    string content;
+                    try { content = ReadFileShared(f, 65536); }
+                    catch { continue; }
+
+                    cached = new AnnotationFileCacheEntry();
+                    cached.LastWriteUtc = writeUtc;
+                    cached.Length = fLen;
+                    if (!string.IsNullOrEmpty(content))
+                    {
+                        string title = ExtractPbtxtString(content, "title");
+                        cached.Title = !string.IsNullOrEmpty(title) ? CleanAnnotationTitle(title) : "";
+                        cached.SideQuestionIds = ExtractAllPbtxtStrings(content, "side_question_cascade_ids");
+                    }
+                    AnnotationFileCache[f] = cached;
                 }
 
-                List<string> sqIds = ExtractAllPbtxtStrings(content, "side_question_cascade_ids");
-                for (int s = 0; s < sqIds.Count; s++)
+                if (!string.IsNullOrEmpty(cached.Title))
                 {
-                    if (!string.IsNullOrEmpty(sqIds[s]))
+                    convTitles[convId] = cached.Title;
+                }
+                for (int s = 0; s < cached.SideQuestionIds.Count; s++)
+                {
+                    if (!string.IsNullOrEmpty(cached.SideQuestionIds[s]))
                     {
-                        sideQuestionIds.Add(sqIds[s]);
+                        sideQuestionIds.Add(cached.SideQuestionIds[s]);
                     }
+                }
+            }
+
+            if (AnnotationFileCache.Count > seenFiles.Count)
+            {
+                List<string> stale = new List<string>();
+                foreach (string key in AnnotationFileCache.Keys)
+                {
+                    if (!seenFiles.Contains(key)) stale.Add(key);
+                }
+                for (int i = 0; i < stale.Count; i++)
+                {
+                    AnnotationFileCache.Remove(stale[i]);
                 }
             }
         }
@@ -1914,7 +2001,7 @@ namespace PCMonitor
                 if (p >= len || content[p] != '"') continue;
 
                 int endQ;
-                string decoded = DecodeJsonStringAt(content, p, out endQ);
+                string decoded = JsonMini.DecodeStringAt(content, p, out endQ);
                 if (endQ >= 0)
                 {
                     if (!string.IsNullOrEmpty(decoded)) results.Add(decoded);
@@ -2221,7 +2308,7 @@ namespace PCMonitor
                 if (membersObj[idx] != '"') break;
 
                 int endKeyQuote;
-                string keyName = DecodeJsonStringAt(membersObj, idx, out endKeyQuote);
+                string keyName = JsonMini.DecodeStringAt(membersObj, idx, out endKeyQuote);
                 if (endKeyQuote < 0) break;
                 idx = endKeyQuote + 1;
 
@@ -2262,11 +2349,6 @@ namespace PCMonitor
             e.Model = JsonMini.ExtractString(obj, "model") ?? "";
             if (string.IsNullOrEmpty(e.ConversationId)) return null;
             return e;
-        }
-
-        private static TranscriptState AnalyzeTranscriptTail(string path, DateTime nowUtc, bool allowRecentSwarmRunning)
-        {
-            return AnalyzeTranscriptTail(path, nowUtc, allowRecentSwarmRunning, false);
         }
 
         private static TranscriptState AnalyzeTranscriptTail(string path, DateTime nowUtc, bool allowRecentSwarmRunning, bool hasRecentRunningTask)
@@ -3172,7 +3254,7 @@ namespace PCMonitor
                 if (p >= arr.Length || arr[p] == ']') break;
                 if (arr[p] != '"') break;
                 int endQ;
-                string uri = DecodeJsonStringAt(arr, p, out endQ);
+                string uri = JsonMini.DecodeStringAt(arr, p, out endQ);
                 if (endQ < 0) break;
                 p = endQ + 1;
                 string folder = ExtractLastFolderFromUri(uri);
@@ -3411,51 +3493,6 @@ namespace PCMonitor
             if (clean.Length == 0) return "Pensando...";
             if (clean.Length > 44) clean = clean.Substring(0, 41).TrimEnd() + "...";
             return clean;
-        }
-
-        private static string DecodeJsonStringAt(string s, int quoteIdx, out int endQuoteIdx)
-        {
-            endQuoteIdx = -1;
-            if (string.IsNullOrEmpty(s) || quoteIdx < 0 || quoteIdx >= s.Length || s[quoteIdx] != '"')
-            {
-                return null;
-            }
-            int p = quoteIdx + 1;
-            StringBuilder sb = new StringBuilder();
-            while (p < s.Length)
-            {
-                char ch = s[p++];
-                if (ch == '"')
-                {
-                    endQuoteIdx = p - 1;
-                    return sb.ToString();
-                }
-                if (ch == '\\' && p < s.Length)
-                {
-                    char esc = s[p++];
-                    if (esc == '"' || esc == '\\' || esc == '/') sb.Append(esc);
-                    else if (esc == 'n') sb.Append('\n');
-                    else if (esc == 'r') sb.Append('\r');
-                    else if (esc == 't') sb.Append('\t');
-                    else if (esc == 'b') sb.Append('\b');
-                    else if (esc == 'f') sb.Append('\f');
-                    else if (esc == 'u' && p + 4 <= s.Length)
-                    {
-                        int code;
-                        if (int.TryParse(s.Substring(p, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
-                        {
-                            sb.Append((char)code);
-                        }
-                        p += 4;
-                    }
-                    else sb.Append(esc);
-                }
-                else
-                {
-                    sb.Append(ch);
-                }
-            }
-            return null;
         }
     }
 }

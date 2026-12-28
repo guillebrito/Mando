@@ -21,10 +21,11 @@ import java.net.Socket;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Streams raw mono 16-bit PCM microphone audio to the PC server over a plain HTTP/1.1 TCP socket.
- * Pure Android SDK (API 28+), zero external dependencies.
+ * Pure Android SDK (API 24+), zero external dependencies.
  */
 public class PhoneMicStreamer {
 
@@ -138,9 +139,11 @@ public class PhoneMicStreamer {
         } catch (Throwable ignored) {
         }
 
-        if (session.previous != null && session.previous.thread != null) {
+        Session prev = session.previous;
+        session.previous = null;
+        if (prev != null && prev.thread != null) {
             try {
-                session.previous.thread.join(350L);
+                prev.thread.join(350L);
             } catch (InterruptedException ignored) {
                 if (session.stopRequested) {
                     finishSession(session);
@@ -165,7 +168,7 @@ public class PhoneMicStreamer {
             return;
         }
 
-        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "http";
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "http";
         if (!"http".equals(scheme)) {
             emitIfCurrent(session, "error", "Protocolo no soportado para micrófono");
             finishSession(session);
@@ -331,23 +334,26 @@ public class PhoneMicStreamer {
             }
         } finally {
             session.streaming = false;
-            session.record = null;
             session.socket = null;
 
             releaseEffect(ns);
             releaseEffect(aec);
             releaseEffect(agc);
 
-            if (record != null) {
-                try {
-                    if (record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                        record.stop();
+            synchronized (session.audioLock) {
+                session.recordReleased = true;
+                session.record = null;
+                if (record != null) {
+                    try {
+                        if (record.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                            record.stop();
+                        }
+                    } catch (Throwable ignored) {
                     }
-                } catch (Throwable ignored) {
-                }
-                try {
-                    record.release();
-                } catch (Throwable ignored) {
+                    try {
+                        record.release();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
 
@@ -362,6 +368,8 @@ public class PhoneMicStreamer {
     private void finishSession(Session session) {
         session.active = false;
         session.streaming = false;
+        session.previous = null;
+        session.thread = null;
         boolean shouldEmitStopped = false;
         synchronized (lock) {
             if (currentSession == session) {
@@ -466,7 +474,7 @@ public class PhoneMicStreamer {
             String line = lines[i];
             int colon = line.indexOf(':');
             if (colon <= 0) continue;
-            String name = line.substring(0, colon).trim().toLowerCase();
+            String name = line.substring(0, colon).trim().toLowerCase(Locale.US);
             if ("content-length".equals(name)) {
                 try {
                     return Integer.parseInt(line.substring(colon + 1).trim());
@@ -583,11 +591,13 @@ public class PhoneMicStreamer {
 
     private static final class Session {
         final String serverUrl;
-        final Session previous;
+        final Object audioLock = new Object();
+        volatile Session previous;
         volatile boolean active = true;
         volatile boolean streaming = false;
         volatile boolean stopRequested = false;
         volatile boolean errorEmitted = false;
+        boolean recordReleased = false;
         volatile Thread thread;
         volatile Socket socket;
         volatile AudioRecord record;
@@ -610,11 +620,15 @@ public class PhoneMicStreamer {
                     public void run() {
                         closeQuietly(s);
                         if (r != null) {
-                            try {
-                                if (r.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                                    r.stop();
+                            synchronized (audioLock) {
+                                if (!recordReleased) {
+                                    try {
+                                        if (r.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                                            r.stop();
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
                                 }
-                            } catch (Throwable ignored) {
                             }
                         }
                     }

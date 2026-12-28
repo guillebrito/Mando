@@ -317,7 +317,6 @@ namespace PCMonitor
 
         private static readonly object TitleCacheLock = new object();
         private static Dictionary<string, string> GameTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        private static DateTime LastTitleRefreshUtc = DateTime.MinValue;
 
         private static bool IsOnUiThread()
         {
@@ -400,6 +399,7 @@ namespace PCMonitor
             if (AnimTimer != null)
             {
                 try { AnimTimer.Stop(); } catch { }
+                try { AnimTimer.Tick -= OnAnimTimerTick; } catch { }
                 try { AnimTimer.Dispose(); } catch { }
                 AnimTimer = null;
             }
@@ -639,44 +639,23 @@ namespace PCMonitor
         private static string ResolveGameTitle(string id)
         {
             if (string.IsNullOrEmpty(id)) return "";
-            bool needRefresh = false;
             lock (TitleCacheLock)
             {
                 string cached;
-                if (GameTitleCache.TryGetValue(id, out cached))
+                if (GameTitleCache.TryGetValue(id, out cached) && !string.IsNullOrEmpty(cached))
                 {
-                    return cached ?? "";
-                }
-                if ((DateTime.UtcNow - LastTitleRefreshUtc).TotalSeconds >= 30.0)
-                {
-                    LastTitleRefreshUtc = DateTime.UtcNow;
-                    needRefresh = true;
+                    return cached;
                 }
             }
-            if (needRefresh)
+            string direct = GameLauncherManager.GetGameTitleById(id);
+            if (!string.IsNullOrEmpty(direct))
             {
-                try
+                lock (TitleCacheLock)
                 {
-                    string json = GameLauncherManager.GetLibraryJson();
-                    List<string> objs = JsonMini.ExtractArrayObjects(json, "games");
-                    Dictionary<string, string> next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    for (int i = 0; i < objs.Count; i++)
-                    {
-                        string gid = JsonMini.ExtractString(objs[i], "id");
-                        string title = JsonMini.ExtractString(objs[i], "title");
-                        if (!string.IsNullOrEmpty(gid))
-                        {
-                            next[gid] = title ?? "";
-                        }
-                    }
-                    lock (TitleCacheLock)
-                    {
-                        GameTitleCache = next;
-                        string found;
-                        if (GameTitleCache.TryGetValue(id, out found)) return found ?? "";
-                    }
+                    if (GameTitleCache.Count > 256) GameTitleCache.Clear();
+                    GameTitleCache[id] = direct;
                 }
-                catch { }
+                return direct;
             }
             return "";
         }
@@ -687,8 +666,9 @@ namespace PCMonitor
             try
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, UserFriendlyName FROM WmiMonitorID"))
+                using (ManagementObjectCollection results = searcher.Get())
                 {
-                    foreach (ManagementObject obj in searcher.Get())
+                    foreach (ManagementObject obj in results)
                     {
                         try
                         {

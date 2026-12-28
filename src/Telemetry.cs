@@ -522,7 +522,7 @@ namespace PCMonitor
                 }
                 catch { }
 
-                Thread.Sleep(650);
+                if (ShutdownEvent.WaitOne(650)) break;
             }
 
             try { if (cpuCounter != null) cpuCounter.Dispose(); } catch { }
@@ -582,7 +582,7 @@ namespace PCMonitor
                 }
                 catch { }
 
-                Thread.Sleep(1000);
+                if (ShutdownEvent.WaitOne(1000)) break;
             }
         }
 
@@ -1053,7 +1053,7 @@ namespace PCMonitor
                     if ((DateTime.UtcNow - page2IdleSinceUtc).TotalSeconds >= 6.0)
                     {
                         StopNvidiaProcess();
-                        Thread.Sleep(800);
+                        if (ShutdownEvent.WaitOne(800)) break;
                         continue;
                     }
                 }
@@ -1130,7 +1130,10 @@ namespace PCMonitor
                     }
                 }
 
-                if (Running && IsClientActive()) Thread.Sleep(3000);
+                if (Running && IsClientActive())
+                {
+                    if (ShutdownEvent.WaitOne(3000)) break;
+                }
             }
         }
 
@@ -1475,7 +1478,6 @@ namespace PCMonitor
             {
                 if (StatsCacheGen == genAtStart)
                 {
-                    CachedStatsJson = fresh;
                     CachedStatsUtf8 = utf8;
                     CachedStatsGzip = gz;
                     CachedStatsGzipUsed = gzOk;

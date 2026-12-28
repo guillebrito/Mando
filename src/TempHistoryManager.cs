@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace PCMonitor
@@ -307,7 +306,7 @@ namespace PCMonitor
 
                 if (i < count - 1)
                 {
-                    Thread.Sleep(2000);
+                    if (Program.ShutdownEvent.WaitOne(2000)) break;
                 }
             }
 
@@ -337,6 +336,8 @@ namespace PCMonitor
             sample.CpuLoad = avgCpuLoad;
             sample.GpuLoad = avgGpuLoad;
 
+            string snapshotToSave;
+            long snapshotGen;
             lock (DataLock)
             {
                 Recent.Add(sample);
@@ -355,8 +356,9 @@ namespace PCMonitor
                 LastSampleTsMs = sample.Ts;
                 LastLiveSample = sample;
                 CachedHistoryTailJson = null;
-                SaveLocked();
+                snapshotToSave = BuildPersistJsonLocked(out snapshotGen);
             }
+            WritePersistJson(snapshotToSave, snapshotGen);
 
             return sample;
         }
@@ -435,23 +437,26 @@ namespace PCMonitor
         public static string ClearHistoryJson()
         {
             Init();
-            lock (DataLock)
+            string snapshotToSave;
+            long snapshotGen;
+            try
             {
-                try
+                lock (DataLock)
                 {
                     Recent.Clear();
                     Days.Clear();
                     LastSampleTsMs = 0;
                     LastLiveSample = null;
                     CachedHistoryTailJson = null;
-                    SaveLocked();
-                    return "{\"ok\":true}";
+                    snapshotToSave = BuildPersistJsonLocked(out snapshotGen);
                 }
-                catch (Exception ex)
-                {
-                    AppLogger.LogError("TempHistoryManager.ClearHistoryJson", ex);
-                    return "{\"ok\":false,\"error\":\"" + Program.Esc(ex.Message) + "\"}";
-                }
+                WritePersistJson(snapshotToSave, snapshotGen);
+                return "{\"ok\":true}";
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("TempHistoryManager.ClearHistoryJson", ex);
+                return "{\"ok\":false,\"error\":\"" + Program.Esc(ex.Message) + "\"}";
             }
         }
 
@@ -755,20 +760,12 @@ namespace PCMonitor
 
         private static double ExtractDouble(string json, string key, double defVal)
         {
-            if (string.IsNullOrEmpty(json)) return defVal;
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
-            if (!m.Success) return defVal;
-            double v;
-            return double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : defVal;
+            return JsonMini.ExtractDouble(json, key, defVal);
         }
 
         private static long ExtractLong(string json, string key, long defVal)
         {
-            if (string.IsNullOrEmpty(json)) return defVal;
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+)");
-            if (!m.Success) return defVal;
-            long v;
-            return long.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : defVal;
+            return JsonMini.ExtractLong(json, key, defVal);
         }
 
         private static TierAccum ParseTierRaw(string obj)

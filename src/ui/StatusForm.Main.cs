@@ -140,15 +140,14 @@ namespace PCMonitor
             RefreshTimer.Interval = 2000;
             RefreshTimer.Tick += delegate
             {
-                if (this.Visible)
+                if (!this.Visible || this.IsDisposed || this.Disposing)
                 {
-                    RefreshInfo();
-                    SyncDemoUi();
-                    if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
-                    if (ActiveTopTab == 7) RefreshAgentsLiveStatus();
+                    RefreshTimer.Stop();
+                    return;
                 }
+                RefreshInfo();
+                SyncDemoUi();
             };
-            RefreshTimer.Start();
 
             this.Load += delegate { RefreshInfo(); };
 
@@ -163,12 +162,34 @@ namespace PCMonitor
                     }
                     e.Cancel = true;
                     this.Hide();
-                    SyncDisplayLiveTimerState();
-                    SyncAgentsLiveTimerState();
                 }
             };
+        }
 
-            RefreshInfo();
+        private void HideToTray()
+        {
+            if (ConfirmHideWithUnsavedCheck())
+            {
+                this.Hide();
+            }
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (this.IsDisposed || this.Disposing) return;
+            if (this.Visible)
+            {
+                if (RefreshTimer != null && !RefreshTimer.Enabled) RefreshTimer.Start();
+                if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
+                if (ActiveTopTab == 7) RefreshAgentsLiveStatus();
+            }
+            else
+            {
+                if (RefreshTimer != null && RefreshTimer.Enabled) RefreshTimer.Stop();
+            }
+            SyncDisplayLiveTimerState();
+            SyncAgentsLiveTimerState();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -226,10 +247,7 @@ namespace PCMonitor
             }
             if (keyData == Keys.Escape)
             {
-                if (ConfirmHideWithUnsavedCheck())
-                {
-                    this.Hide();
-                }
+                HideToTray();
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -452,13 +470,7 @@ namespace PCMonitor
             DividerPanels.Add(SidebarBottomDivider);
 
             HideBtn = MakeFlatButton(SidebarBottomHost, "Ocultar a bandeja", 12, 12, 175, 34, "ghost");
-            HideBtn.Click += delegate
-            {
-                if (ConfirmHideWithUnsavedCheck())
-                {
-                    this.Hide();
-                }
-            };
+            HideBtn.Click += delegate { HideToTray(); };
 
             ExitBtn = MakeFlatButton(SidebarBottomHost, "Cerrar app", 12, 52, 175, 34, "danger");
             ExitBtn.Click += delegate { Ctx.ExitApp(); };
@@ -834,37 +846,47 @@ namespace PCMonitor
         {
             if (ConnCard == null || SysCard == null) return;
             int pad = 28;
+            int sx = tab.AutoScrollPosition.X;
+            int sy = tab.AutoScrollPosition.Y;
             int contentW = Math.Max(620, Math.Min(780, tab.ClientSize.Width - pad * 2));
-            StatusPageDivider.SetBounds(pad, 80, contentW, 1);
-
-            ConnCard.SetBounds(pad, 98, contentW, 178);
-            int innerW = contentW - 40;
-            ConnCardSubLbl.Size = new Size(innerW, 18);
-            int copyW = 154;
-            int gap = 12;
-            int urlW = Math.Max(260, innerW - copyW - gap);
-            UrlHost.SetBounds(20, 64, urlW, 70);
-            CopyBtn.SetBounds(20 + urlW + gap, 64, copyW, 38);
-            StatusLabel.SetBounds(34, 144, innerW - 14, 20);
-
-            SysCard.SetBounds(pad, 294, contentW, 198);
-            StartupToggle.SetBounds(20, 48, innerW, 28);
-            AutoUsbToggle.SetBounds(20, 86, innerW, 28);
-            SleepSecLbl.Location = new Point(20, 135);
-            SleepSecHost.SetBounds(294, 130, 96, 30);
-            ReapplyUsbBtn.SetBounds(406, 128, 172, 34);
-
-            if (ThemeCard != null)
+            tab.SuspendLayout();
+            try
             {
-                ThemeCard.SetBounds(pad, 508, contentW, 122);
-                ThemeCardSubLbl.Size = new Size(innerW, 18);
-                int tGap = 10;
-                int tBtnW = Math.Max(140, (innerW - tGap * 2) / 3);
-                ThemeSlateBtn.SetBounds(20, 66, tBtnW, 38);
-                ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 66, tBtnW, 38);
-                ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 66, innerW - (tBtnW + tGap) * 2, 38);
+                StatusPageDivider.SetBounds(pad + sx, 80 + sy, contentW, 1);
+
+                ConnCard.SetBounds(pad + sx, 98 + sy, contentW, 178);
+                int innerW = contentW - 40;
+                ConnCardSubLbl.Size = new Size(innerW, 18);
+                int copyW = 154;
+                int gap = 12;
+                int urlW = Math.Max(260, innerW - copyW - gap);
+                UrlHost.SetBounds(20, 64, urlW, 70);
+                CopyBtn.SetBounds(20 + urlW + gap, 64, copyW, 38);
+                StatusLabel.SetBounds(34, 144, innerW - 14, 20);
+
+                SysCard.SetBounds(pad + sx, 294 + sy, contentW, 198);
+                StartupToggle.SetBounds(20, 48, innerW, 28);
+                AutoUsbToggle.SetBounds(20, 86, innerW, 28);
+                SleepSecLbl.Location = new Point(20, 135);
+                SleepSecHost.SetBounds(294, 130, 96, 30);
+                ReapplyUsbBtn.SetBounds(406, 128, 172, 34);
+
+                if (ThemeCard != null)
+                {
+                    ThemeCard.SetBounds(pad + sx, 508 + sy, contentW, 122);
+                    ThemeCardSubLbl.Size = new Size(innerW, 18);
+                    int tGap = 10;
+                    int tBtnW = Math.Max(140, (innerW - tGap * 2) / 3);
+                    ThemeSlateBtn.SetBounds(20, 66, tBtnW, 38);
+                    ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 66, tBtnW, 38);
+                    ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 66, innerW - (tBtnW + tGap) * 2, 38);
+                }
+                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 644 + sy, 10, 20);
             }
-            if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad, 644, 10, 20);
+            finally
+            {
+                tab.ResumeLayout(false);
+            }
         }
 
         public void SelectAppTheme(string themeId)
@@ -876,109 +898,110 @@ namespace PCMonitor
         // ==================== LIVE DYNAMIC THEME ====================
         public void ApplyFormTheme(string themeId)
         {
-            Palette = UiPalette.FromTheme(themeId);
-            StatusDotColor = LastConnOk ? Palette.Ok : Palette.DangerText;
+            this.SuspendLayout();
+            try
+            {
+                Palette = UiPalette.FromTheme(themeId);
+                StatusDotColor = LastConnOk ? Palette.Ok : Palette.DangerText;
 
-            this.BackColor = Palette.Bg;
-            this.ForeColor = Palette.Text;
+                this.BackColor = Palette.Bg;
+                this.ForeColor = Palette.Text;
 
-            if (BrandTitleLbl != null) BrandTitleLbl.ForeColor = Palette.Text;
-            if (SidebarDemoPill != null)
-            {
-                SidebarDemoPill.BackColor = Palette.AccentDim;
-                SidebarDemoPill.ForeColor = Palette.Accent;
-            }
-            if (SidebarStatusDot != null) SidebarStatusDot.Invalidate();
-            if (ConnStatusDot != null) ConnStatusDot.Invalidate();
-
-            UpdateNavColors();
-
-            for (int i = 0; i < DividerPanels.Count; i++)
-            {
-                DividerPanels[i].BackColor = Palette.Border;
-            }
-            for (int i = 0; i < Cards.Count; i++)
-            {
-                Cards[i].BackColor = Palette.Card;
-                Cards[i].FillColor = Palette.Card;
-                Cards[i].BorderColor = Cards[i].BorderThickness > 1 ? Palette.BorderStrong : Palette.Border;
-                Cards[i].CornerRadius = Palette.CardRadius;
-                Cards[i].Invalidate();
-            }
-            for (int i = 0; i < HeadingLabels.Count; i++)
-            {
-                HeadingLabels[i].ForeColor = Palette.Text;
-            }
-            for (int i = 0; i < MutedLabels.Count; i++)
-            {
-                MutedLabels[i].ForeColor = Palette.Muted;
-            }
-            for (int i = 0; i < BodyLabels.Count; i++)
-            {
-                BodyLabels[i].ForeColor = Palette.Text;
-            }
-            if (ThemeSlateBtn != null) ThemeSlateBtn.Variant = (Palette.Id == "slate") ? "primary" : "secondary";
-            if (ThemeMossBtn != null) ThemeMossBtn.Variant = (Palette.Id == "moss") ? "primary" : "secondary";
-            if (ThemeStealthBtn != null) ThemeStealthBtn.Variant = (Palette.Id == "stealth") ? "primary" : "secondary";
-            for (int i = 0; i < FlatButtons.Count; i++)
-            {
-                FlatButtons[i].ApplyPalette(Palette);
-                FlatButtons[i].Invalidate();
-            }
-            for (int i = 0; i < FlatToggles.Count; i++)
-            {
-                FlatToggles[i].ApplyPalette(Palette);
-                FlatToggles[i].Invalidate();
-            }
-            for (int i = 0; i < InputHosts.Count; i++)
-            {
-                InputHosts[i].ApplyPalette(Palette);
-                InputHosts[i].Invalidate();
-            }
-            for (int i = 0; i < InputControls.Count; i++)
-            {
-                Control ctrl = InputControls[i];
-                DarkComboBox dcb = ctrl as DarkComboBox;
-                if (dcb != null)
+                if (BrandTitleLbl != null) BrandTitleLbl.ForeColor = Palette.Text;
+                if (SidebarDemoPill != null)
                 {
-                    dcb.ApplyPalette(Palette);
+                    SidebarDemoPill.BackColor = Palette.AccentDim;
+                    SidebarDemoPill.ForeColor = Palette.Accent;
                 }
-                else if (!(ctrl.Parent is FlatInputHost))
-                {
-                    ctrl.BackColor = ctrl.Enabled ? Palette.Input : Palette.Card;
-                    ctrl.ForeColor = ctrl.Enabled ? Palette.Text : Palette.TextDisabled;
-                    ctrl.Invalidate();
-                }
-            }
-            for (int i = 0; i < InputBorders.Count; i++)
-            {
-                InputBorders[i].BackColor = Palette.BorderControl;
-            }
-            if (StatusLabel != null)
-            {
-                StatusLabel.ForeColor = LastConnOk ? Palette.Muted : Palette.DangerText;
-            }
-            if (SidebarStatusLbl != null)
-            {
-                SidebarStatusLbl.ForeColor = LastConnOk ? Palette.Muted : Palette.DangerText;
-            }
-            if (TeamsCheckedList != null)
-            {
-                TeamsCheckedList.BackColor = Palette.Input;
-                TeamsCheckedList.ForeColor = Palette.Text;
-            }
-            if (DeckCanvas != null)
-            {
-                DeckCanvas.SetPalette(Palette);
-            }
-            ApplyCustomDirtyBarTheme();
-            UpdateColorSwatchPreview();
-            ApplyDemoTheme();
-            ApplyVoiceTheme();
-            ApplyDisplayTheme();
-            ApplyAgentsTheme();
 
-            if (Ctx != null) Ctx.SyncMenuTheme(Palette.Id);
+                UpdateNavColors();
+
+                for (int i = 0; i < DividerPanels.Count; i++)
+                {
+                    DividerPanels[i].BackColor = Palette.Border;
+                }
+                for (int i = 0; i < Cards.Count; i++)
+                {
+                    Cards[i].BackColor = Palette.Card;
+                    Cards[i].FillColor = Palette.Card;
+                    Cards[i].BorderColor = Cards[i].BorderThickness > 1 ? Palette.BorderStrong : Palette.Border;
+                    Cards[i].CornerRadius = Palette.CardRadius;
+                }
+                for (int i = 0; i < HeadingLabels.Count; i++)
+                {
+                    HeadingLabels[i].ForeColor = Palette.Text;
+                }
+                for (int i = 0; i < MutedLabels.Count; i++)
+                {
+                    MutedLabels[i].ForeColor = Palette.Muted;
+                }
+                for (int i = 0; i < BodyLabels.Count; i++)
+                {
+                    BodyLabels[i].ForeColor = Palette.Text;
+                }
+                if (ThemeSlateBtn != null) ThemeSlateBtn.Variant = (Palette.Id == "slate") ? "primary" : "secondary";
+                if (ThemeMossBtn != null) ThemeMossBtn.Variant = (Palette.Id == "moss") ? "primary" : "secondary";
+                if (ThemeStealthBtn != null) ThemeStealthBtn.Variant = (Palette.Id == "stealth") ? "primary" : "secondary";
+                for (int i = 0; i < FlatButtons.Count; i++)
+                {
+                    FlatButtons[i].ApplyPalette(Palette);
+                }
+                for (int i = 0; i < FlatToggles.Count; i++)
+                {
+                    FlatToggles[i].ApplyPalette(Palette);
+                }
+                for (int i = 0; i < InputHosts.Count; i++)
+                {
+                    InputHosts[i].ApplyPalette(Palette);
+                }
+                for (int i = 0; i < InputControls.Count; i++)
+                {
+                    Control ctrl = InputControls[i];
+                    DarkComboBox dcb = ctrl as DarkComboBox;
+                    if (dcb != null)
+                    {
+                        dcb.ApplyPalette(Palette);
+                    }
+                    else if (!(ctrl.Parent is FlatInputHost))
+                    {
+                        ctrl.BackColor = ctrl.Enabled ? Palette.Input : Palette.Card;
+                        ctrl.ForeColor = ctrl.Enabled ? Palette.Text : Palette.TextDisabled;
+                    }
+                }
+                for (int i = 0; i < InputBorders.Count; i++)
+                {
+                    InputBorders[i].BackColor = Palette.BorderControl;
+                }
+                if (StatusLabel != null)
+                {
+                    StatusLabel.ForeColor = LastConnOk ? Palette.Muted : Palette.DangerText;
+                }
+                if (SidebarStatusLbl != null)
+                {
+                    SidebarStatusLbl.ForeColor = LastConnOk ? Palette.Muted : Palette.DangerText;
+                }
+                if (TeamsCheckedList != null)
+                {
+                    TeamsCheckedList.BackColor = Palette.Input;
+                    TeamsCheckedList.ForeColor = Palette.Text;
+                }
+                if (DeckCanvas != null)
+                {
+                    DeckCanvas.SetPalette(Palette);
+                }
+                ApplyCustomDirtyBarTheme();
+                UpdateColorSwatchPreview();
+                ApplyDemoTheme();
+                ApplyVoiceTheme();
+                ApplyDisplayTheme();
+                ApplyAgentsTheme();
+
+                if (Ctx != null) Ctx.SyncMenuTheme(Palette.Id);
+            }
+            finally
+            {
+                this.ResumeLayout(false);
+            }
             this.Invalidate(true);
         }
 
@@ -1036,8 +1059,10 @@ namespace PCMonitor
                     this.BeginInvoke(new MethodInvoker(delegate
                     {
                         if (this.IsDisposed || this.Disposing) return;
+                        Color nextDotColor = ok ? Palette.Ok : Palette.DangerText;
+                        bool dotChanged = (StatusDotColor.ToArgb() != nextDotColor.ToArgb());
                         LastConnOk = ok;
-                        StatusDotColor = ok ? Palette.Ok : Palette.DangerText;
+                        StatusDotColor = nextDotColor;
                         if (ok)
                         {
                             if (!string.IsNullOrEmpty(primary)) PrimaryUrl = primary;
@@ -1051,12 +1076,16 @@ namespace PCMonitor
                                 {
                                     StatusLabel.Text = statusText;
                                 }
-                                StatusLabel.ForeColor = Palette.Muted;
+                                if (StatusLabel.ForeColor != Palette.Muted) StatusLabel.ForeColor = Palette.Muted;
                             }
                             if (SidebarStatusLbl != null && !SidebarStatusLbl.IsDisposed)
                             {
-                                SidebarStatusLbl.Text = "Activo · :" + Program.Port;
-                                SidebarStatusLbl.ForeColor = Palette.Muted;
+                                string sbText = "Activo · :" + Program.Port;
+                                if (!string.Equals(SidebarStatusLbl.Text, sbText, StringComparison.Ordinal))
+                                {
+                                    SidebarStatusLbl.Text = sbText;
+                                }
+                                if (SidebarStatusLbl.ForeColor != Palette.Muted) SidebarStatusLbl.ForeColor = Palette.Muted;
                             }
                         }
                         else
@@ -1064,17 +1093,20 @@ namespace PCMonitor
                             string msg = string.IsNullOrEmpty(errorText) ? "Error al consultar estado del servidor." : ("Error: " + errorText);
                             if (StatusLabel != null && !StatusLabel.IsDisposed)
                             {
-                                StatusLabel.Text = msg;
-                                StatusLabel.ForeColor = Palette.DangerText;
+                                if (!string.Equals(StatusLabel.Text, msg, StringComparison.Ordinal)) StatusLabel.Text = msg;
+                                if (StatusLabel.ForeColor != Palette.DangerText) StatusLabel.ForeColor = Palette.DangerText;
                             }
                             if (SidebarStatusLbl != null && !SidebarStatusLbl.IsDisposed)
                             {
-                                SidebarStatusLbl.Text = "Error";
-                                SidebarStatusLbl.ForeColor = Palette.DangerText;
+                                if (!string.Equals(SidebarStatusLbl.Text, "Error", StringComparison.Ordinal)) SidebarStatusLbl.Text = "Error";
+                                if (SidebarStatusLbl.ForeColor != Palette.DangerText) SidebarStatusLbl.ForeColor = Palette.DangerText;
                             }
                         }
-                        if (SidebarStatusDot != null && !SidebarStatusDot.IsDisposed) SidebarStatusDot.Invalidate();
-                        if (ConnStatusDot != null && !ConnStatusDot.IsDisposed) ConnStatusDot.Invalidate();
+                        if (dotChanged)
+                        {
+                            if (SidebarStatusDot != null && !SidebarStatusDot.IsDisposed) SidebarStatusDot.Invalidate();
+                            if (ConnStatusDot != null && !ConnStatusDot.IsDisposed) ConnStatusDot.Invalidate();
+                        }
                     }));
                 }
                 catch { }

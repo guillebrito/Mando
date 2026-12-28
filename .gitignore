@@ -22,10 +22,16 @@ android/.gradle/
 android/app/build/
 android/build/
 android/.idea/
+android/.cxx/
+android/captures/
 android/local.properties
 *.iml
 *.apk
 *.aab
 *.jks
 *.keystore
+
+# Archivos de sistema operativo
+Thumbs.db
+.DS_Store
 

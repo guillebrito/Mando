@@ -200,18 +200,30 @@ namespace PCMonitor
             return true;
         }
 
-        private static bool ReadFrame(out int opcode, out string json)
+        public static void Shutdown()
+        {
+            lock (PipeLock)
+            {
+                if (Pipe != null)
+                {
+                    try { Pipe.Dispose(); } catch { }
+                    Pipe = null;
+                }
+            }
+        }
+
+        private static bool ReadFrame(NamedPipeClientStream pipe, out int opcode, out string json)
         {
             opcode = 0;
             json = "";
-            if (Pipe == null || !Pipe.IsConnected) return false;
+            if (pipe == null || !pipe.IsConnected) return false;
             byte[] header = new byte[8];
-            if (!ReadExact(Pipe, header, 8)) return false;
+            if (!ReadExact(pipe, header, 8)) return false;
             opcode = BitConverter.ToInt32(header, 0);
             int len = BitConverter.ToInt32(header, 4);
             if (len < 0 || len > 1048576) return false;
             byte[] payload = new byte[len];
-            if (len > 0 && !ReadExact(Pipe, payload, len)) return false;
+            if (len > 0 && !ReadExact(pipe, payload, len)) return false;
             json = Encoding.UTF8.GetString(payload);
             return true;
         }
@@ -245,10 +257,13 @@ namespace PCMonitor
             }
             catch (WebException wex)
             {
-                HttpWebResponse hresp = wex.Response as HttpWebResponse;
-                if (hresp != null && (hresp.StatusCode == HttpStatusCode.BadRequest || hresp.StatusCode == HttpStatusCode.Unauthorized))
+                using (WebResponse resp = wex.Response)
                 {
-                    authRejected = true;
+                    HttpWebResponse hresp = resp as HttpWebResponse;
+                    if (hresp != null && (hresp.StatusCode == HttpStatusCode.BadRequest || hresp.StatusCode == HttpStatusCode.Unauthorized))
+                    {
+                        authRejected = true;
+                    }
                 }
                 AppLogger.LogError("DiscordRpcManager.ExchangeToken", wex);
             }
@@ -287,15 +302,10 @@ namespace PCMonitor
         private static void ParseVoiceSettings(string json)
         {
             string dataObj = ExtractJsonObject(json, "data") ?? json;
-            Match mm = Regex.Match(dataObj, "\"mute\"\\s*:\\s*(true|false)");
-            Match md = Regex.Match(dataObj, "\"deaf\"\\s*:\\s*(true|false)");
-            string modeObj = ExtractJsonObject(dataObj, "mode");
-            string modeType = "";
-            if (!string.IsNullOrEmpty(modeObj))
-            {
-                modeType = MatchStr(modeObj, "type");
-                if (modeType != "VOICE_ACTIVITY" && modeType != "PUSH_TO_TALK") modeType = "";
-            }
+            bool hasMute = HasJsonKey(dataObj, "mute");
+            bool muteVal = hasMute ? JsonMini.ExtractBool(dataObj, "mute", Muted) : Muted;
+            bool hasDeaf = HasJsonKey(dataObj, "deaf");
+            bool deafVal = hasDeaf ? JsonMini.ExtractBool(dataObj, "deaf", Deafened) : Deafened;
 
             string inputObj = ExtractJsonObject(dataObj, "input");
             bool hasInVol = !string.IsNullOrEmpty(inputObj) && HasJsonKey(inputObj, "volume");
@@ -308,12 +318,12 @@ namespace PCMonitor
             bool hasNoise = HasJsonKey(dataObj, "noise_suppression");
             bool noiseVal = hasNoise ? JsonMini.ExtractBool(dataObj, "noise_suppression", NoiseSuppression) : NoiseSuppression;
 
-            if (mm.Success || md.Success || !string.IsNullOrEmpty(modeType) || hasInVol || hasOutVol || hasNoise)
+            if (hasMute || hasDeaf || hasInVol || hasOutVol || hasNoise)
             {
                 lock (StateLock)
                 {
-                    if (mm.Success) Muted = (mm.Groups[1].Value == "true");
-                    if (md.Success) Deafened = (md.Groups[1].Value == "true");
+                    if (hasMute) Muted = muteVal;
+                    if (hasDeaf) Deafened = deafVal;
                     if (hasInVol) InputVolume = inVol;
                     if (hasOutVol) OutputVolume = outVol;
                     if (hasNoise) NoiseSuppression = noiseVal;
@@ -856,7 +866,7 @@ namespace PCMonitor
                     if (p == null)
                     {
                         lock (StateLock) { Connected = false; Muted = false; Deafened = false; ResetVoiceStateLocked(); }
-                        Thread.Sleep(3000);
+                        Program.ShutdownEvent.WaitOne(3000);
                         continue;
                     }
 
@@ -870,7 +880,7 @@ namespace PCMonitor
                     {
                         int op;
                         string msg;
-                        if (!ReadFrame(out op, out msg)) break;
+                        if (!ReadFrame(p, out op, out msg)) break;
 
                         if (op == 3) // PING
                         {
@@ -898,7 +908,7 @@ namespace PCMonitor
                             if (msg.Contains("\"evt\":\"ERROR\""))
                             {
                                 // User declined or error; wait before retry
-                                Thread.Sleep(15000);
+                                Program.ShutdownEvent.WaitOne(15000);
                                 break;
                             }
                             string authData = ExtractJsonObject(msg, "data") ?? msg;
@@ -930,7 +940,7 @@ namespace PCMonitor
                                 }
                                 else
                                 {
-                                    Thread.Sleep(5000);
+                                    Program.ShutdownEvent.WaitOne(5000);
                                     break;
                                 }
                             }
@@ -1018,7 +1028,7 @@ namespace PCMonitor
                     }
                 }
 
-                if (Program.Running) Thread.Sleep(3000);
+                if (Program.Running) Program.ShutdownEvent.WaitOne(3000);
             }
         }
 

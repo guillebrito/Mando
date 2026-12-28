@@ -193,10 +193,6 @@
     return String(action || '').toLowerCase().trim() === 'error';
   }
 
-  function isErrorBee(bee) {
-    return !!(bee && isErrorAction(bee.action));
-  }
-
   function isRoamingAction(action, label, isQueen) {
     var act = String(action || '').toLowerCase().trim();
     if (act === 'waiting' || act === 'error') return false;
@@ -1082,9 +1078,9 @@
     p.set(11, 9, '#67E8F9');
   }
 
-  function drawPixelNest(cv, zoneKey, isBusy) {
+  function drawPixelNest(cv, zoneKey) {
     if (!cv) return;
-    var key = String(zoneKey) + '|' + (isBusy ? '1' : '0');
+    var key = String(zoneKey);
     var sprite = nestSpriteCache[key];
     if (!sprite) {
       sprite = renderFlowerOffscreen(zoneKey);
@@ -1867,7 +1863,7 @@
     cv.width = NEST_W;
     cv.height = NEST_H;
     cv.setAttribute('aria-hidden', 'true');
-    drawPixelNest(cv, zoneKey, true);
+    drawPixelNest(cv, zoneKey);
 
     var lbl = document.createElement('span');
     lbl.className = 'hive-nest-label';
@@ -2483,6 +2479,7 @@
           startBeeReturnToHive(oldBee);
           nextOrder.push(key);
         } else {
+          clearBeeRecoverTimer(oldBee);
           if (oldBee.el && oldBee.el.parentNode) {
             oldBee.el.parentNode.removeChild(oldBee.el);
           }
@@ -3032,28 +3029,33 @@
     beginReturnBeesToRest();
   }
 
+  var hiveResizeRafId = null;
   function onHiveResize() {
-    if (!isHiveAnimating() || hiveMinimized) return;
-    var bounds = getViewportBounds();
-    var floorY = bounds.maxY - 6;
-    for (var i = 0; i < hiveBeeOrder.length; i++) {
-      var bee = hiveBeesMap[hiveBeeOrder[i]];
-      if (!bee || bee.returning) continue;
-      bee.x = clamp(bee.x, bounds.minX, bounds.maxX);
-      if (bee.isError && bee.fallen) {
-        bee.y = floorY;
-        applyBeeTransform(bee, bee.x, bee.y, bee.facing, 0, true);
-        continue;
+    if (hiveResizeRafId !== null) return;
+    hiveResizeRafId = requestAnimationFrame(function () {
+      hiveResizeRafId = null;
+      if (!isHiveAnimating() || hiveMinimized) return;
+      var bounds = getViewportBounds();
+      var floorY = bounds.maxY - 6;
+      for (var i = 0; i < hiveBeeOrder.length; i++) {
+        var bee = hiveBeesMap[hiveBeeOrder[i]];
+        if (!bee || bee.returning) continue;
+        bee.x = clamp(bee.x, bounds.minX, bounds.maxX);
+        if (bee.isError && bee.fallen) {
+          bee.y = floorY;
+          applyBeeTransform(bee, bee.x, bee.y, bee.facing, 0, true);
+          continue;
+        }
+        bee.y = clamp(bee.y, bounds.minY, bounds.maxY);
+        bee.tx = clamp(bee.tx, bounds.minX, bounds.maxX);
+        bee.ty = clamp(bee.ty, bounds.minY, bounds.maxY);
+        if (isRoamingBee(bee) && bee.roamInit) {
+          bee.roamX = clamp(bee.roamX, bounds.minX, bounds.maxX);
+          bee.roamY = clamp(bee.roamY, bounds.minY, bounds.maxY);
+        }
+        applyBeeTransform(bee, bee.x, bee.y, bee.facing, bee.tilt, bee.isError);
       }
-      bee.y = clamp(bee.y, bounds.minY, bounds.maxY);
-      bee.tx = clamp(bee.tx, bounds.minX, bounds.maxX);
-      bee.ty = clamp(bee.ty, bounds.minY, bounds.maxY);
-      if (isRoamingBee(bee) && bee.roamInit) {
-        bee.roamX = clamp(bee.roamX, bounds.minX, bounds.maxX);
-        bee.roamY = clamp(bee.roamY, bounds.minY, bounds.maxY);
-      }
-      applyBeeTransform(bee, bee.x, bee.y, bee.facing, bee.tilt, bee.isError);
-    }
+    });
   }
 
   function bindHiveHandlers() {

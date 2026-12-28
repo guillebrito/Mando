@@ -111,7 +111,6 @@
   </div>
   <div class="toast" id="toast"></div>
   <div class="goal-banner" id="goalBanner" onclick="closeGoalAlert()">
-    <div class="goal-fx" id="goalFx"></div>
     <div class="goal-crest" id="goalCrest"></div>
     <span class="goal-pill" id="goalPill">¡GOL!</span>
     <div class="goal-info">
@@ -179,8 +178,6 @@
   </div>
 
   <div class="champ-overlay" id="championOverlay" onclick="closeChampionCelebration()">
-    <div class="champ-rays" id="champRays"></div>
-    <div class="champ-fx" id="champFx"></div>
     <div class="champ-card" id="champCard">
       <div class="champ-badge" id="champBadge">¡CAMPEÓN!</div>
       <div class="champ-hero">
@@ -1015,12 +1012,6 @@
       <div class="deck-grid" id="deckGrid">
         <!-- LEFT: REDESIGNED OLED MEDIA PLAYER (EXPANDABLE / COLLAPSIBLE RAIL) -->
         <section class="card player-card" id="playerCard">
-          <!-- Ambient OLED backdrop from album art -->
-          <div class="player-backdrop" aria-hidden="true">
-            <img id="coverBackdrop" alt="" />
-            <div class="player-backdrop-scrim"></div>
-          </div>
-
           <!-- EXPANDED VIEW -->
           <div class="player-expanded">
             <div class="player-topbar">

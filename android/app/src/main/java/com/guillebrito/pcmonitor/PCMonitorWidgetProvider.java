@@ -7,7 +7,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.widget.RemoteViews;
 
 import org.json.JSONObject;
@@ -40,7 +39,6 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
     private static final String KEY_WIDGET_RAM = "widget_ram";
     private static final String KEY_WIDGET_MUTED = "widget_muted";
     private static final String KEY_WIDGET_STATUS = "widget_status";
-    private static final String KEY_WIDGET_UPDATED_AT = "widget_updated_at";
 
     private static final String DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
     private static final String USER_AGENT = "PCMonitor-Android-Widget/1.0";
@@ -69,6 +67,22 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
             intent.setAction(ACTION_REFRESH);
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
             appCtx.sendBroadcast(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Re-renders all widgets from cached SharedPreferences without performing any network I/O.
+     */
+    public static void refreshCachedUi(Context context) {
+        if (context == null) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) appCtx = context;
+            AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
+            int[] ids = mgr.getAppWidgetIds(new ComponentName(appCtx, PCMonitorWidgetProvider.class));
+            if (ids == null || ids.length == 0) return;
+            renderAllWidgets(appCtx, ids, null);
         } catch (Exception ignored) {
         }
     }
@@ -175,7 +189,6 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
                 ed.putString(KEY_WIDGET_RAM, ramText);
                 ed.putBoolean(KEY_WIDGET_MUTED, muted);
                 ed.putString(KEY_WIDGET_STATUS, status);
-                ed.putLong(KEY_WIDGET_UPDATED_AT, nowMs);
                 ed.commit();
                 parsedOk = true;
             } catch (Exception ignored) {
@@ -342,11 +355,7 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
     }
 
     private static int pendingFlags() {
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        return flags;
+        return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     }
 
     private static int[] getTargetWidgetIds(Context appCtx, AppWidgetManager mgr, int[] candidateIds) {
@@ -396,6 +405,10 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
 
             int code = conn.getResponseCode();
             if (code != 200) {
+                InputStream err = conn.getErrorStream();
+                if (err != null) {
+                    try { err.close(); } catch (Exception ignored) {}
+                }
                 return null;
             }
             return readBody(conn);
@@ -415,17 +428,17 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
         InputStream raw = conn.getInputStream();
         if (raw == null) return "";
 
-        String encoding = conn.getContentEncoding();
         InputStream in = raw;
-        if (encoding != null && encoding.toLowerCase(Locale.US).contains("gzip")) {
-            in = new GZIPInputStream(raw);
-        }
-
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[4096];
-        int total = 0;
-        int n;
         try {
+            String encoding = conn.getContentEncoding();
+            if (encoding != null && encoding.toLowerCase(Locale.US).contains("gzip")) {
+                in = new GZIPInputStream(raw);
+            }
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
             while ((n = in.read(buf)) != -1) {
                 total += n;
                 if (total > MAX_RESPONSE_BYTES) {
@@ -433,13 +446,13 @@ public class PCMonitorWidgetProvider extends AppWidgetProvider {
                 }
                 out.write(buf, 0, n);
             }
+            return out.toString(StandardCharsets.UTF_8.name());
         } finally {
             try {
                 in.close();
             } catch (Exception ignored) {
             }
         }
-        return out.toString(StandardCharsets.UTF_8.name());
     }
 
     private static String formatUsageTemp(JSONObject obj) {

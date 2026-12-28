@@ -858,11 +858,6 @@ namespace PCMonitor
             return result;
         }
 
-        private static int FindKeyValueStart(string json, string key)
-        {
-            return JsonMini.FindTopLevelKeyValueStart(json, key);
-        }
-
         public static string ExtractJsonString(string json, string key)
         {
             return JsonMini.ExtractString(json, key);
@@ -880,24 +875,7 @@ namespace PCMonitor
 
         public static double ExtractJsonDouble(string json, string key, double defaultValue)
         {
-            int p = JsonMini.FindTopLevelKeyValueStart(json, key);
-            if (p < 0 || p >= json.Length) return defaultValue;
-            int start = p;
-            if (json[p] == '-') p++;
-            bool hasDigits = false;
-            while (p < json.Length && char.IsDigit(json[p])) { p++; hasDigits = true; }
-            if (p < json.Length && json[p] == '.')
-            {
-                p++;
-                while (p < json.Length && char.IsDigit(json[p])) { p++; hasDigits = true; }
-            }
-            if (!hasDigits || p <= start) return defaultValue;
-            double val;
-            if (double.TryParse(json.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val))
-            {
-                if (!double.IsNaN(val) && !double.IsInfinity(val)) return val;
-            }
-            return defaultValue;
+            return JsonMini.ExtractDouble(json, key, defaultValue);
         }
     }
 

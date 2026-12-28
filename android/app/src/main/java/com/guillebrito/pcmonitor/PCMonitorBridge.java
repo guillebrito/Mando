@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -28,7 +27,6 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
-import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -68,6 +66,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
@@ -96,16 +95,8 @@ public class PCMonitorBridge {
     static final String KEY_AC_TIMER_XFAN = "ac_timer_xfan";
     static final String KEY_AC_TIMERS_JSON = "ac_timers_json";
     static final String EXTRA_TIMER_ID = "ac_timer_id";
-    static final String EXTRA_TIMER_REQ_CODE = "ac_timer_req_code";
-    static final String EXTRA_TIMER_ACTION = "ac_timer_action";
-    static final String EXTRA_TIMER_MODE = "ac_timer_mode";
-    static final String EXTRA_TIMER_TEMP = "ac_timer_temp";
-    static final String EXTRA_TIMER_FAN = "ac_timer_fan";
-    static final String EXTRA_TIMER_SWING = "ac_timer_swing";
-    static final String EXTRA_TIMER_TURBO = "ac_timer_turbo";
-    static final String EXTRA_TIMER_LIGHT = "ac_timer_light";
-    static final String EXTRA_TIMER_XFAN = "ac_timer_xfan";
     static final int MAX_AC_TIMERS = 6;
+    private static final long AC_TIMER_PRUNE_GRACE_MS = 20000L;
     static final int AC_TIMER_REQ_CODE_MIN = 4100;
     static final int AC_TIMER_REQ_CODE_MAX = 4199;
     static final Object acTimersLock = new Object();
@@ -143,11 +134,12 @@ public class PCMonitorBridge {
 
     private final Activity activity;
     private final Object torchLock = new Object();
-    private static final Object irTransmitLock = new Object();
+    static final Object irTransmitLock = new Object();
     private final Context appContext;
     private final WebView webView;
     private final SharedPreferences prefs;
     private final ThreadPoolExecutor httpPool;
+    private final AtomicBoolean luxPushInFlight = new AtomicBoolean(false);
     private final ExecutorService discoverPool = Executors.newSingleThreadExecutor();
     private final ExecutorService irPool = Executors.newSingleThreadExecutor();
     private final AtomicInteger irBurstGen = new AtomicInteger(0);
@@ -158,6 +150,7 @@ public class PCMonitorBridge {
     private SpeechRecognizer speechRecognizer;
     private PhoneMicStreamer phoneMicStreamer;
     private volatile boolean voiceListening = false;
+    private volatile Runnable pendingVoiceStartRunnable = null;
     private volatile String activeVoiceSource = "";
     private volatile boolean resumePhoneMicAfterVoice = false;
     private volatile boolean suppressNextPhoneMicToast = false;
@@ -224,7 +217,7 @@ public class PCMonitorBridge {
             this.cameraManager = (CameraManager) appContext.getSystemService(Context.CAMERA_SERVICE);
             if (this.cameraManager != null) {
                 this.torchCameraId = resolveTorchCameraId(this.cameraManager);
-                this.cameraManager.registerTorchCallback(torchCallback, new Handler(Looper.getMainLooper()));
+                this.cameraManager.registerTorchCallback(torchCallback, this.mainHandler);
                 this.torchCallbackRegistered = true;
             }
         } catch (Exception ignored) {
@@ -233,8 +226,10 @@ public class PCMonitorBridge {
 
     public void shutdown() {
         destroyed = true;
+        cancelPendingVoiceStart();
         stopPhoneMic();
         voiceListening = false;
+        mainHandler.removeCallbacksAndMessages(null);
         if (Looper.myLooper() == Looper.getMainLooper()) {
             destroySpeechRecognizerInternal();
         } else {
@@ -776,9 +771,10 @@ public class PCMonitorBridge {
         }
 
         Set<String> phase1 = new LinkedHashSet<>();
-        phase1.add(DEFAULT_SERVER_URL);
         String saved = getServerUrl();
-        if (!saved.isEmpty()) phase1.add(saved);
+        if (!saved.isEmpty() && !DEFAULT_SERVER_URL.equalsIgnoreCase(saved)) {
+            phase1.add(saved);
+        }
 
         List<String> gateways = getActiveGateways();
         for (String gw : gateways) {
@@ -876,10 +872,18 @@ public class PCMonitorBridge {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
+            conn.setUseCaches(false);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept-Encoding", "gzip");
+            conn.setRequestProperty("Connection", "close");
             int code = conn.getResponseCode();
-            if (code != 200) return false;
+            if (code != 200) {
+                InputStream err = conn.getErrorStream();
+                if (err != null) {
+                    try { err.close(); } catch (Exception ignored) {}
+                }
+                return false;
+            }
             String body = readResponseStream(conn);
             return body != null && (body.contains("\"cpu\"") || body.contains("\"ram\""));
         } catch (Exception e) {
@@ -894,18 +898,16 @@ public class PCMonitorBridge {
         try {
             ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return gateways;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Network active = cm.getActiveNetwork();
-                if (active != null) {
-                    LinkProperties lp = cm.getLinkProperties(active);
-                    if (lp != null) {
-                        for (RouteInfo route : lp.getRoutes()) {
-                            InetAddress gw = route.getGateway();
-                            if (gw instanceof Inet4Address && !gw.isLoopbackAddress() && !gw.isAnyLocalAddress()) {
-                                String addr = gw.getHostAddress();
-                                if (addr != null && !gateways.contains(addr)) {
-                                    gateways.add(addr);
-                                }
+            Network active = cm.getActiveNetwork();
+            if (active != null) {
+                LinkProperties lp = cm.getLinkProperties(active);
+                if (lp != null) {
+                    for (RouteInfo route : lp.getRoutes()) {
+                        InetAddress gw = route.getGateway();
+                        if (gw instanceof Inet4Address && !gw.isLoopbackAddress() && !gw.isAnyLocalAddress()) {
+                            String addr = gw.getHostAddress();
+                            if (addr != null && !gateways.contains(addr)) {
+                                gateways.add(addr);
                             }
                         }
                     }
@@ -924,7 +926,7 @@ public class PCMonitorBridge {
             if (ifaces == null) return lan192;
             for (NetworkInterface iface : Collections.list(ifaces)) {
                 if (!iface.isUp() || iface.isLoopback()) continue;
-                String name = iface.getName() != null ? iface.getName().toLowerCase() : "";
+                String name = iface.getName() != null ? iface.getName().toLowerCase(Locale.US) : "";
                 if (name.startsWith("rmnet") || name.startsWith("ccmni")
                         || name.startsWith("tun") || name.startsWith("ppp")) {
                     continue;
@@ -949,13 +951,14 @@ public class PCMonitorBridge {
 
     public void pushAmbientLuxToPc(final float lux) {
         if (destroyed || lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) return;
+        if (!luxPushInFlight.compareAndSet(false, true)) return;
         try {
             httpPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    if (destroyed) return;
                     HttpURLConnection conn = null;
                     try {
+                        if (destroyed) return;
                         String base = getServerUrl();
                         if (base == null || base.isEmpty()) return;
                         String luxStr = String.format(Locale.US, "%.1f", lux);
@@ -964,18 +967,21 @@ public class PCMonitorBridge {
                         conn.setRequestMethod("POST");
                         conn.setConnectTimeout(1500);
                         conn.setReadTimeout(1500);
+                        conn.setUseCaches(false);
                         conn.setDoOutput(false);
                         conn.setRequestProperty("Content-Length", "0");
+                        conn.setRequestProperty("Connection", "close");
                         conn.setRequestProperty("User-Agent", USER_AGENT);
-                        conn.getResponseCode();
+                        int code = conn.getResponseCode();
                         try {
-                            InputStream is = conn.getInputStream();
+                            InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
                             if (is != null) is.close();
                         } catch (Exception ignored) {
                         }
                     } catch (Exception ignored) {
                         // Quietly ignore when PC is unreachable
                     } finally {
+                        luxPushInFlight.set(false);
                         if (conn != null) {
                             try {
                                 conn.disconnect();
@@ -986,6 +992,7 @@ public class PCMonitorBridge {
                 }
             });
         } catch (RejectedExecutionException ignored) {
+            luxPushInFlight.set(false);
         }
     }
 
@@ -1056,7 +1063,7 @@ public class PCMonitorBridge {
 
             stream = rawStream;
             String encoding = conn.getContentEncoding();
-            if (encoding != null && encoding.toLowerCase().contains("gzip")) {
+            if (encoding != null && encoding.toLowerCase(Locale.US).contains("gzip")) {
                 stream = new GZIPInputStream(rawStream);
             }
 
@@ -1228,7 +1235,7 @@ public class PCMonitorBridge {
 
     public boolean sendTvAutoPower(String action, boolean forceExplicit) {
         if (destroyed || action == null) return false;
-        final String act = action.trim().toLowerCase();
+        final String act = action.trim().toLowerCase(Locale.US);
         if (!"off".equals(act) && !"on".equals(act)) return false;
         if (!hasIrEmitter()) return false;
 
@@ -1321,7 +1328,7 @@ public class PCMonitorBridge {
                 ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
                 if (ir == null || !ir.hasIrEmitter()) return false;
 
-                String m = (mode != null) ? mode.trim().toLowerCase() : "toggle";
+                String m = (mode != null) ? mode.trim().toLowerCase(Locale.US) : "toggle";
                 int[] pattern;
                 if (m.startsWith("rc6:")) {
                     String[] parts = m.split(":");
@@ -1395,7 +1402,7 @@ public class PCMonitorBridge {
 
     private static int parseIrByte(String s) {
         if (s == null) throw new IllegalArgumentException("empty");
-        String t = s.trim().toLowerCase();
+        String t = s.trim().toLowerCase(Locale.US);
         if (t.startsWith("0x")) {
             return Integer.parseInt(t.substring(2), 16) & 0xFF;
         }
@@ -1563,52 +1570,32 @@ public class PCMonitorBridge {
     }
 
     private static PendingIntent buildAcTimerPendingIntentStatic(
-            Context ctx, int reqCode, String timerId, JSONObject timerObj) {
+            Context ctx, int reqCode, String timerId) {
         Intent intent = new Intent(ctx, AcTimerReceiver.class);
         if (timerId != null && !timerId.isEmpty()) {
             intent.putExtra(EXTRA_TIMER_ID, timerId);
         }
-        intent.putExtra(EXTRA_TIMER_REQ_CODE, reqCode);
-        if (timerObj != null) {
-            intent.putExtra(EXTRA_TIMER_ACTION, timerObj.optString("action", "off"));
-            intent.putExtra(EXTRA_TIMER_MODE, timerObj.optInt("mode", 1));
-            intent.putExtra(EXTRA_TIMER_TEMP, timerObj.optInt("temp", 24));
-            intent.putExtra(EXTRA_TIMER_FAN, timerObj.optInt("fan", 0));
-            intent.putExtra(EXTRA_TIMER_SWING, timerObj.optBoolean("swing", false));
-            intent.putExtra(EXTRA_TIMER_TURBO, timerObj.optBoolean("turbo", false));
-            intent.putExtra(EXTRA_TIMER_LIGHT, timerObj.optBoolean("light", true));
-            intent.putExtra(EXTRA_TIMER_XFAN, timerObj.optBoolean("xfan", false));
-        }
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx, reqCode, intent, flags);
     }
 
     private static PendingIntent buildLegacyAcTimerPendingIntentStatic(Context ctx) {
         Intent intent = new Intent(ctx, AcTimerReceiver.class);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx, AC_TIMER_REQ_CODE, intent, flags);
     }
 
     private static void scheduleAlarmStatic(AlarmManager am, Context ctx, long triggerAt, PendingIntent pi) {
         try {
             Intent showIntent = new Intent(ctx, MainActivity.class);
-            int showFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                showFlags |= PendingIntent.FLAG_IMMUTABLE;
-            }
+            int showFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent showPi = PendingIntent.getActivity(ctx, AC_TIMER_REQ_CODE + 1, showIntent, showFlags);
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showPi), pi);
         } catch (SecurityException se) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-            } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } catch (SecurityException se2) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
             }
         }
     }
@@ -1680,16 +1667,27 @@ public class PCMonitorBridge {
         sp.edit().putString(KEY_AC_TIMERS_JSON, arr.toString()).commit();
     }
 
+    private static int countFutureAcTimers(List<JSONObject> timers, long now) {
+        int count = 0;
+        for (int i = 0; i < timers.size(); i++) {
+            if (timers.get(i).optLong("triggerAt", 0L) > now) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static List<JSONObject> loadPruneAndMigrateAcTimersLocked(Context ctx, SharedPreferences sp, long now) {
         List<JSONObject> rawList = loadAcTimersRawLocked(sp);
-        List<JSONObject> active = new ArrayList<JSONObject>();
+        List<JSONObject> stored = new ArrayList<JSONObject>();
         boolean dirty = false;
+        long pruneCutoff = now - AC_TIMER_PRUNE_GRACE_MS;
 
         for (int i = 0; i < rawList.size(); i++) {
             JSONObject obj = rawList.get(i);
             long trig = obj.optLong("triggerAt", 0L);
-            if (trig > now) {
-                active.add(obj);
+            if (trig > pruneCutoff) {
+                stored.add(obj);
             } else {
                 dirty = true;
             }
@@ -1697,9 +1695,9 @@ public class PCMonitorBridge {
 
         long legacyTrigger = sp.getLong(KEY_AC_TIMER_TRIGGER, 0L);
         if (legacyTrigger != 0L) {
-            if (legacyTrigger > now && active.size() < MAX_AC_TIMERS) {
+            if (legacyTrigger > now && countFutureAcTimers(stored, now) < MAX_AC_TIMERS) {
                 try {
-                    int reqCode = pickUnusedAcTimerReqCode(active);
+                    int reqCode = pickUnusedAcTimerReqCode(stored);
                     String id = "t_" + legacyTrigger + "_" + reqCode;
                     String act = "on".equalsIgnoreCase(sp.getString(KEY_AC_TIMER_ACTION, "off")) ? "on" : "off";
                     JSONObject migrated = new JSONObject();
@@ -1718,10 +1716,10 @@ public class PCMonitorBridge {
                     AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
                     if (am != null) {
                         am.cancel(buildLegacyAcTimerPendingIntentStatic(ctx));
-                        PendingIntent pi = buildAcTimerPendingIntentStatic(ctx, reqCode, id, migrated);
+                        PendingIntent pi = buildAcTimerPendingIntentStatic(ctx, reqCode, id);
                         scheduleAlarmStatic(am, ctx, legacyTrigger, pi);
                     }
-                    active.add(migrated);
+                    stored.add(migrated);
                     dirty = true;
                 } catch (Exception ignored) {
                 }
@@ -1729,28 +1727,29 @@ public class PCMonitorBridge {
             clearLegacyAcTimerKeysLocked(sp);
         }
 
-        sortAcTimersAsc(active);
+        sortAcTimersAsc(stored);
         if (dirty) {
-            saveAcTimersLocked(sp, active);
+            saveAcTimersLocked(sp, stored);
         }
-        return active;
+        return stored;
     }
 
-    private static JSONObject buildAcTimerStateJsonLocked(List<JSONObject> active, long now) {
+    private static JSONObject buildAcTimerStateJsonLocked(List<JSONObject> stored, long now) {
         JSONObject root = new JSONObject();
         JSONArray arr = new JSONArray();
         try {
-            for (int i = 0; i < active.size(); i++) {
-                JSONObject src = active.get(i);
+            for (int i = 0; i < stored.size(); i++) {
+                JSONObject src = stored.get(i);
+                long trig = src.optLong("triggerAt", 0L);
+                if (trig <= now) continue;
                 JSONObject copy = new JSONObject(src.toString());
-                long trig = copy.optLong("triggerAt", 0L);
                 long remSec = Math.max(0L, (trig - now) / 1000L);
                 copy.put("remainingSec", remSec);
                 arr.put(copy);
             }
             root.put("timers", arr);
-            root.put("count", active.size());
-            if (!active.isEmpty()) {
+            root.put("count", arr.length());
+            if (arr.length() > 0) {
                 JSONObject soonest = arr.getJSONObject(0);
                 root.put("active", true);
                 root.put("id", soonest.optString("id", ""));
@@ -1800,15 +1799,15 @@ public class PCMonitorBridge {
 
             synchronized (acTimersLock) {
                 long now = System.currentTimeMillis();
-                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
-                if (active.size() >= MAX_AC_TIMERS) {
-                    JSONObject err = buildAcTimerStateJsonLocked(active, now);
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
+                    JSONObject err = buildAcTimerStateJsonLocked(stored, now);
                     err.put("ok", false);
                     err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
                     return err.toString();
                 }
 
-                int reqCode = pickUnusedAcTimerReqCode(active);
+                int reqCode = pickUnusedAcTimerReqCode(stored);
                 long triggerAt = now + (mins * 60000L);
                 String id = "t_" + now + "_" + reqCode;
 
@@ -1825,14 +1824,14 @@ public class PCMonitorBridge {
                 timer.put("light", light);
                 timer.put("xfan", xfan);
 
-                PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id, timer);
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id);
                 scheduleAlarmStatic(am, appContext, triggerAt, pi);
 
-                active.add(timer);
-                sortAcTimersAsc(active);
-                saveAcTimersLocked(prefs, active);
+                stored.add(timer);
+                sortAcTimersAsc(stored);
+                saveAcTimersLocked(prefs, stored);
 
-                JSONObject resp = buildAcTimerStateJsonLocked(active, now);
+                JSONObject resp = buildAcTimerStateJsonLocked(stored, now);
                 resp.put("ok", true);
                 resp.put("id", id);
                 resp.put("reqCode", reqCode);
@@ -1855,28 +1854,28 @@ public class PCMonitorBridge {
         try {
             synchronized (acTimersLock) {
                 long now = System.currentTimeMillis();
-                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
                 AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
                 boolean removed = false;
-                for (int i = active.size() - 1; i >= 0; i--) {
-                    JSONObject obj = active.get(i);
+                for (int i = stored.size() - 1; i >= 0; i--) {
+                    JSONObject obj = stored.get(i);
                     if (targetId.equals(obj.optString("id", ""))) {
                         int reqCode = obj.optInt("reqCode", -1);
                         if (reqCode >= 0) {
-                            PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, targetId, null);
+                            PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, targetId);
                             if (am != null) {
                                 am.cancel(pi);
                             }
                             try { pi.cancel(); } catch (Exception ignored) {}
                         }
-                        active.remove(i);
+                        stored.remove(i);
                         removed = true;
                     }
                 }
                 if (removed) {
-                    saveAcTimersLocked(prefs, active);
+                    saveAcTimersLocked(prefs, stored);
                 }
-                JSONObject resp = buildAcTimerStateJsonLocked(active, now);
+                JSONObject resp = buildAcTimerStateJsonLocked(stored, now);
                 resp.put("ok", true);
                 resp.put("removed", removed);
                 return resp.toString();
@@ -1897,7 +1896,7 @@ public class PCMonitorBridge {
                     int reqCode = obj.optInt("reqCode", -1);
                     String id = obj.optString("id", "");
                     if (reqCode >= 0) {
-                        PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id, null);
+                        PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id);
                         if (am != null) {
                             am.cancel(pi);
                         }
@@ -2077,13 +2076,21 @@ public class PCMonitorBridge {
         postJs(script);
     }
 
+    private void cancelPendingVoiceStart() {
+        Runnable r = pendingVoiceStartRunnable;
+        pendingVoiceStartRunnable = null;
+        if (r != null) {
+            mainHandler.removeCallbacks(r);
+        }
+    }
+
     @JavascriptInterface
     public boolean startPhoneMic() {
         if (destroyed) return false;
+        cancelPendingVoiceStart();
         resumePhoneMicAfterVoice = false;
         mainHandler.removeCallbacks(resumePhoneMicRunnable);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                && appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (activity instanceof MainActivity) {
                 ((MainActivity) activity).requestRecordAudioPermission("phonemic");
             } else {
@@ -2229,8 +2236,7 @@ public class PCMonitorBridge {
             emitVoiceState("error", "Reconocimiento de voz no disponible", "[]", src);
             return false;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                && appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (activity instanceof MainActivity) {
                 ((MainActivity) activity).requestRecordAudioPermission(src);
             } else {
@@ -2238,6 +2244,7 @@ public class PCMonitorBridge {
             }
             return false;
         }
+        cancelPendingVoiceStart();
         final boolean pausedPhoneMic = isPhoneMicActive() || resumePhoneMicAfterVoice;
         if (pausedPhoneMic) {
             mainHandler.removeCallbacks(resumePhoneMicRunnable);
@@ -2248,9 +2255,12 @@ public class PCMonitorBridge {
             }
         }
 
-        Runnable startTask = new Runnable() {
+        final Runnable startTask = new Runnable() {
             @Override
             public void run() {
+                if (pendingVoiceStartRunnable == this) {
+                    pendingVoiceStartRunnable = null;
+                }
                 if (destroyed) return;
                 destroySpeechRecognizerInternal();
                 activeVoiceSource = src;
@@ -2372,10 +2382,12 @@ public class PCMonitorBridge {
         };
 
         if (pausedPhoneMic) {
+            pendingVoiceStartRunnable = startTask;
             mainHandler.postDelayed(startTask, 220L);
         } else if (Looper.myLooper() == Looper.getMainLooper()) {
             startTask.run();
         } else {
+            pendingVoiceStartRunnable = startTask;
             mainHandler.post(startTask);
         }
         return true;
@@ -2383,13 +2395,16 @@ public class PCMonitorBridge {
 
     @JavascriptInterface
     public void stopVoiceCommand() {
+        final boolean hadPending = (pendingVoiceStartRunnable != null);
+        cancelPendingVoiceStart();
         Runnable stopTask = new Runnable() {
             @Override
             public void run() {
+                boolean wasActive = voiceListening || hadPending || speechRecognizer != null;
                 String s = activeVoiceSource;
                 voiceListening = false;
                 destroySpeechRecognizerInternal();
-                if (!destroyed) {
+                if (!destroyed && wasActive) {
                     emitVoiceState("idle", "", "[]", s);
                 }
                 scheduleResumePhoneMicIfNeeded();

@@ -1385,9 +1385,12 @@ namespace PCMonitor
                     }
                     if (style == "console")
                     {
+                        Rectangle ledRect = new Rectangle(this.Width - 13, (this.Height - 5) / 2, 5, 5);
+                        int ledRad = Palette.DotRadius > 0 ? Palette.DotRadius : 1;
+                        using (GraphicsPath ledPath = ThemeHelper.CreateRoundedRect(ledRect, ledRad))
                         using (SolidBrush ledBrush = new SolidBrush(Palette.Accent))
                         {
-                            g.FillRectangle(ledBrush, this.Width - 13, (this.Height - 5) / 2, 5, 5);
+                            g.FillPath(ledBrush, ledPath);
                         }
                     }
                     else if (style == "stealth")
@@ -1482,6 +1485,25 @@ namespace PCMonitor
                     g.DrawArc(pen, r.X + 3, r.Y + 4, 10, 8, 0, 180);
                     g.DrawLine(pen, r.X + 8, r.Y + 12, r.X + 8, r.Y + 14);
                     g.DrawLine(pen, r.X + 5, r.Y + 14, r.X + 11, r.Y + 14);
+                }
+                else if (k == "display")
+                {
+                    // Sun / brightness icon for Brillo PC
+                    float cx = r.X + r.Width / 2f;
+                    float cy = r.Y + r.Height / 2f;
+                    g.DrawEllipse(pen, cx - 3f, cy - 3f, 6f, 6f);
+                    for (int a = 0; a < 8; a++)
+                    {
+                        double rad = a * Math.PI / 4.0;
+                        float r1 = 5.0f;
+                        float r2 = 6.8f;
+                        g.DrawLine(
+                            pen,
+                            cx + (float)(Math.Cos(rad) * r1),
+                            cy + (float)(Math.Sin(rad) * r1),
+                            cx + (float)(Math.Cos(rad) * r2),
+                            cy + (float)(Math.Sin(rad) * r2));
+                    }
                 }
                 else if (k == "agents")
                 {

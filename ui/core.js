@@ -1735,6 +1735,7 @@
           }
           if (!battTempWatchTimer && typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
             battTempWatchTimer = setInterval(function () {
+              if (appHidden || document.hidden || standbyBlackoutActive) return;
               var d = readBatteryDetailsNow();
               evaluateBatteryTempAlerts(d);
             }, 30000);
@@ -1801,6 +1802,10 @@
     }
 
     let audioHubTimer = null;
+    let audioDevsInFlight = false;
+    let audioInputsInFlight = false;
+    let mixerSessInFlight = false;
+    let phoneMicPollInFlight = false;
     let lastAudioDevsSig = '';
     let lastAudioInputsSig = '';
     let lastMixerSessSig = '';
@@ -1909,6 +1914,8 @@
     }
 
     async function pollPhoneMicStatus() {
+      if (phoneMicPollInFlight) return;
+      phoneMicPollInFlight = true;
       let nativeActive = null;
       if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.isPhoneMicActive === 'function') {
         try {
@@ -1942,6 +1949,8 @@
         if (nativeActive === false && phoneMicState === 'streaming') {
           updatePhoneMicBtnUI('stopped');
         }
+      } finally {
+        phoneMicPollInFlight = false;
       }
     }
 
@@ -2022,18 +2031,29 @@
       if (modal) modal.classList.remove('open');
       clearInterval(audioHubTimer);
       audioHubTimer = null;
+      clearTimeout(mixerDragClearTimer);
+      mixerDragClearTimer = null;
       mixerDraggingProc = null;
+      Object.keys(appVolTimers).forEach(k => {
+        clearTimeout(appVolTimers[k]);
+        delete appVolTimers[k];
+      });
     }
 
     async function loadAudioHubDevices(silent) {
       const list = document.getElementById('audioList');
       if (!list) return;
+      if (silent && audioDevsInFlight) return;
+      audioDevsInFlight = true;
       if (!silent) {
         list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>';
       }
       try {
         const res = await apiFetch('/api/audio/devices', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const devs = await res.json();
+        const modal = document.getElementById('audioHubModal');
+        if (modal && !modal.classList.contains('open')) return;
         if (!devs || !devs.length) {
           if (lastAudioDevsSig !== 'empty') {
             lastAudioDevsSig = 'empty';
@@ -2082,12 +2102,15 @@
         if (!silent) {
           list.innerHTML = '<div style="font-size:13px; color:var(--red); text-align:center; padding:14px;">Error al leer dispositivos</div>';
         }
+      } finally {
+        audioDevsInFlight = false;
       }
     }
 
     async function selectAudioDevice(id) {
       try {
         const res = await apiFetch('/api/audio/select?id=' + encodeURIComponent(id), { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
         if (d.message) showToast(d.message);
         lastAudioDevsSig = '';
@@ -2101,12 +2124,17 @@
       const list = document.getElementById('audioInputList');
       const activePill = document.getElementById('audioInputsActiveName');
       if (!list) return;
+      if (silent && audioInputsInFlight) return;
+      audioInputsInFlight = true;
       if (!silent) {
         list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div></div>';
       }
       try {
         const res = await apiFetch('/api/audio/inputs', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const devs = await res.json();
+        const modal = document.getElementById('audioHubModal');
+        if (modal && !modal.classList.contains('open')) return;
         if (!devs || !devs.length) {
           if (activePill) activePill.textContent = 'Sin micrófonos';
           if (lastAudioInputsSig !== 'empty') {
@@ -2160,12 +2188,15 @@
         if (!silent) {
           list.innerHTML = '<div style="font-size:12.5px; color:var(--red); text-align:center; padding:10px;">Error al leer micrófonos</div>';
         }
+      } finally {
+        audioInputsInFlight = false;
       }
     }
 
     async function selectAudioInputDevice(id) {
       try {
         const res = await apiFetch('/api/audio/select-input?id=' + encodeURIComponent(id), { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
         if (d.message) showToast(d.message);
         lastAudioInputsSig = '';
@@ -2178,13 +2209,18 @@
     async function loadAudioHubSessions(silent) {
       const list = document.getElementById('mixerList');
       if (!list) return;
-      if (silent && mixerDraggingProc) return;
+      if (silent && (mixerDraggingProc || mixerSessInFlight)) return;
+      mixerSessInFlight = true;
       if (!silent) {
         list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>';
       }
       try {
         const res = await apiFetch('/api/audio/sessions', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const items = await res.json();
+        const modal = document.getElementById('audioHubModal');
+        if (modal && !modal.classList.contains('open')) return;
+        if (silent && mixerDraggingProc) return;
         if (!Array.isArray(items) || !items.length) {
           if (lastMixerSessSig !== 'empty') {
             lastMixerSessSig = 'empty';
@@ -2254,8 +2290,10 @@
           muteBtn.onclick = async () => {
             try {
               const r = await apiFetch('/api/audio/appmute?proc=' + encodeURIComponent(item.proc), { method: 'POST' });
+              if (!r.ok) return;
               const d = await r.json();
-              const isM = !!d.muted;
+              if (typeof d.muted !== 'boolean') return;
+              const isM = d.muted;
               muteBtn.classList.toggle('muted', isM);
               muteBtn.innerHTML = isM
                 ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
@@ -2274,6 +2312,8 @@
         if (!silent) {
           list.innerHTML = '<div style="font-size:13px; color:var(--red); text-align:center; padding:14px;">Error al leer mezclador</div>';
         }
+      } finally {
+        mixerSessInFlight = false;
       }
     }
 
@@ -2319,6 +2359,7 @@
       standbyBlackoutActive = !!active;
       document.body.classList.toggle('standby-blackout', standbyBlackoutActive);
       syncWeatherAnimState();
+      if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
       if (active) {
@@ -2366,6 +2407,24 @@
       if (hasClass('voiceOverlay', 'show')) {
         if (!safeCall(typeof cancelVoiceOverlay === 'function' ? cancelVoiceOverlay : null)) {
           document.getElementById('voiceOverlay').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('championOverlay', 'show')) {
+        if (!safeCall(typeof closeChampionCelebration === 'function' ? closeChampionCelebration : null)) {
+          document.getElementById('championOverlay').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('matchFinalOverlay', 'show')) {
+        if (!safeCall(typeof closeMatchFinalOverlay === 'function' ? closeMatchFinalOverlay : null)) {
+          document.getElementById('matchFinalOverlay').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('volPopoverBg', 'open')) {
+        if (!safeCall(typeof closeVolPopover === 'function' ? closeVolPopover : null)) {
+          document.getElementById('volPopoverBg').classList.remove('open');
         }
         return true;
       }
@@ -2518,8 +2577,9 @@
     async function toggleVolMute() {
       try {
         const res = await apiFetch('/api/volume/mute', { method: 'POST' });
+        if (!res.ok) return;
         const d = await res.json();
-        updateVolMuteUI(d.muted);
+        if (typeof d.muted === 'boolean') updateVolMuteUI(d.muted);
       } catch (e) {}
     }
 
@@ -2625,6 +2685,7 @@
     function drawAreaChart(lineId, areaId, history, w, h, fixedMax) {
       const line = document.getElementById(lineId);
       const area = document.getElementById(areaId);
+      if (!line || !area) return;
       if (history.length < 2) {
         line.setAttribute('points', '');
         area.setAttribute('d', '');
@@ -2760,27 +2821,31 @@
         badge.className = 'pill off';
       }
 
+      const gpu = d.gpu || {};
+      const cpu = d.cpu || {};
+      const ram = d.ram || {};
+
       // GPU
-      document.getElementById('gpuName').textContent = (d.gpu.name || 'NVIDIA GPU').replace('NVIDIA GeForce ', '');
-      document.getElementById('gpuUsage').textContent = d.gpu.usage !== null ? `${d.gpu.usage}%` : '--%';
-      if (d.gpu.usage !== null) {
+      document.getElementById('gpuName').textContent = (gpu.name || 'NVIDIA GPU').replace('NVIDIA GeForce ', '');
+      document.getElementById('gpuUsage').textContent = (gpu.usage !== null && gpu.usage !== undefined) ? `${gpu.usage}%` : '--%';
+      if (gpu.usage !== null && gpu.usage !== undefined) {
         drawAreaChart('gpuLine', 'gpuArea', gpuHistory, 240, 100, 100);
       }
-      setTemp(document.getElementById('gpuTemp'), d.gpu.temp, 70, 80);
+      setTemp(document.getElementById('gpuTemp'), gpu.temp, 70, 80);
 
-      if (d.gpu.vramUsedGB !== null && d.gpu.vramTotalGB !== null && d.gpu.vramTotalGB > 0) {
-        const vPct = Math.min(100, Math.round((d.gpu.vramUsedGB / d.gpu.vramTotalGB) * 100));
-        document.getElementById('vramText').textContent = `${d.gpu.vramUsedGB} / ${d.gpu.vramTotalGB} GB`;
+      if (gpu.vramUsedGB !== null && gpu.vramUsedGB !== undefined && gpu.vramTotalGB !== null && gpu.vramTotalGB > 0) {
+        const vPct = Math.min(100, Math.round((gpu.vramUsedGB / gpu.vramTotalGB) * 100));
+        document.getElementById('vramText').textContent = `${gpu.vramUsedGB} / ${gpu.vramTotalGB} GB`;
         document.getElementById('vramPct').textContent = `${vPct}%`;
         document.getElementById('vramBar').style.width = `${vPct}%`;
       }
-      document.getElementById('gpuClock').textContent = d.gpu.clock !== null ? `${d.gpu.clock} MHz` : '--';
-      document.getElementById('gpuPower').textContent = d.gpu.power !== null ? `${d.gpu.power} W` : '--';
+      document.getElementById('gpuClock').textContent = (gpu.clock !== null && gpu.clock !== undefined) ? `${gpu.clock} MHz` : '--';
+      document.getElementById('gpuPower').textContent = (gpu.power !== null && gpu.power !== undefined) ? `${gpu.power} W` : '--';
       const gpuFanEl = document.getElementById('gpuFan');
       if (gpuFanEl) {
-        if (d.gpu.fan !== null) {
-          gpuFanEl.textContent = d.gpu.fan === 0 ? 'FAN 0% (0dB)' : `FAN ${d.gpu.fan}%`;
-          gpuFanEl.classList.toggle('spinning', d.gpu.fan > 0);
+        if (gpu.fan !== null && gpu.fan !== undefined) {
+          gpuFanEl.textContent = gpu.fan === 0 ? 'FAN 0% (0dB)' : `FAN ${gpu.fan}%`;
+          gpuFanEl.classList.toggle('spinning', gpu.fan > 0);
         } else {
           gpuFanEl.textContent = 'FAN --';
           gpuFanEl.classList.remove('spinning');
@@ -2788,8 +2853,8 @@
       }
       const totPwrEl = document.getElementById('totalPower');
       if (totPwrEl) {
-        if (d.gpu.power !== null || d.cpu.power !== null) {
-          const totW = Math.round((d.gpu.power || 0) + (d.cpu.power || 0));
+        if ((gpu.power !== null && gpu.power !== undefined) || (cpu.power !== null && cpu.power !== undefined)) {
+          const totW = Math.round((gpu.power || 0) + (cpu.power || 0));
           totPwrEl.textContent = `${totW} W`;
         } else {
           totPwrEl.textContent = '-- W';
@@ -2802,24 +2867,24 @@
       renderNetRow('netUp', '↑', Number(netObj.upMbps) || 0, 50, true);
 
       // CPU
-      document.getElementById('cpuName').textContent = (d.cpu.name || 'CPU').replace(/\s+with Radeon.*/i, '').replace(/Processor/i, '').trim();
-      document.getElementById('cpuUsage').textContent = d.cpu.usage !== null ? `${d.cpu.usage}%` : '--%';
-      if (d.cpu.usage !== null) {
+      document.getElementById('cpuName').textContent = (cpu.name || 'CPU').replace(/\s+with Radeon.*/i, '').replace(/Processor/i, '').trim();
+      document.getElementById('cpuUsage').textContent = (cpu.usage !== null && cpu.usage !== undefined) ? `${cpu.usage}%` : '--%';
+      if (cpu.usage !== null && cpu.usage !== undefined) {
         drawAreaChart('cpuLine', 'cpuArea', cpuHistory, 240, 100, 100);
       }
-      setTemp(document.getElementById('cpuTemp'), d.cpu.temp, 75, 85);
-      document.getElementById('cpuClock').textContent = d.cpu.clock !== null ? `${d.cpu.clock} MHz` : '--';
-      document.getElementById('cpuPower').textContent = d.cpu.power !== null ? `${d.cpu.power} W` : '--';
+      setTemp(document.getElementById('cpuTemp'), cpu.temp, 75, 85);
+      document.getElementById('cpuClock').textContent = (cpu.clock !== null && cpu.clock !== undefined) ? `${cpu.clock} MHz` : '--';
+      document.getElementById('cpuPower').textContent = (cpu.power !== null && cpu.power !== undefined) ? `${cpu.power} W` : '--';
 
       // RAM
-      if (d.ram.usedGB !== null && d.ram.totalGB !== null) {
-        document.getElementById('ramText').textContent = `${d.ram.usedGB} / ${d.ram.totalGB} GB`;
-        document.getElementById('ramPct').textContent = `${d.ram.percent}%`;
-        document.getElementById('ramBar').style.width = `${d.ram.percent}%`;
+      if (ram.usedGB !== null && ram.usedGB !== undefined && ram.totalGB !== null && ram.totalGB !== undefined) {
+        document.getElementById('ramText').textContent = `${ram.usedGB} / ${ram.totalGB} GB`;
+        document.getElementById('ramPct').textContent = `${ram.percent}%`;
+        document.getElementById('ramBar').style.width = `${ram.percent}%`;
       }
       const ramSpdEl = document.getElementById('ramSpeed');
-      if (d.ram.speedMHz !== null && d.ram.speedMHz > 0) {
-        ramSpdEl.textContent = `${d.ram.speedMHz} MHz`;
+      if (ramSpdEl && ram.speedMHz !== null && ram.speedMHz > 0) {
+        ramSpdEl.textContent = `${ram.speedMHz} MHz`;
         ramSpdEl.style.display = 'inline-block';
       }
 
@@ -2922,14 +2987,12 @@
         const fb = document.getElementById('coverFallback');
         const railImg = document.getElementById('railCoverImg');
         const railFb = document.getElementById('railCoverFallback');
-        const backdrop = document.getElementById('coverBackdrop');
 
         const setCoversVisible = (show) => {
           if (img) img.style.display = show ? 'block' : 'none';
           if (fb) fb.style.display = show ? 'none' : 'block';
           if (railImg) railImg.style.display = show ? 'block' : 'none';
           if (railFb) railFb.style.display = show ? 'none' : 'block';
-          if (backdrop) backdrop.classList.toggle('is-visible', !!show);
         };
 
         if (m.active && m.title) {
@@ -2972,17 +3035,6 @@
                   if (railFb) railFb.style.display = 'block';
                 };
                 railImg.src = coverUrl;
-              }
-              if (backdrop) {
-                backdrop.onload = () => {
-                  if (lastCoverVersion !== ver) return;
-                  backdrop.classList.add('is-visible');
-                };
-                backdrop.onerror = () => {
-                  if (lastCoverVersion !== ver) return;
-                  backdrop.classList.remove('is-visible');
-                };
-                backdrop.src = coverUrl;
               }
             } else {
               setCoversVisible(false);

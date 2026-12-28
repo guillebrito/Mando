@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace PCMonitor
@@ -190,6 +191,8 @@ namespace PCMonitor
         private System.Windows.Forms.Timer AgentsFeedbackClearTimer;
         private bool SuppressAgentsEvents = false;
         private string CurrentAgentFlightSpeed = "normal";
+        private string LastAgentsDemoMode = null;
+        private int AgentsRefreshInFlight = 0;
 
         private void StopAgentsTimersForShutdown()
         {
@@ -727,12 +730,15 @@ namespace PCMonitor
                 AntigravityMonitor.SetRemoteDemoMode(mode ?? "");
             }
             catch { }
+            UpdateAgentsDemoButtons(mode);
             RefreshAgentsLiveStatus();
         }
 
         private void UpdateAgentsDemoButtons(string activeMode)
         {
             string m = (activeMode ?? "").Trim().ToLowerInvariant();
+            if (string.Equals(LastAgentsDemoMode, m, StringComparison.Ordinal)) return;
+            LastAgentsDemoMode = m;
             SetSegmentedBtnActive(AgentsDemoQueenBtn, m == "queen");
             SetSegmentedBtnActive(AgentsDemoSwarmBtn, m == "swarm");
             SetSegmentedBtnActive(AgentsDemoStatesBtn, m == "states");
@@ -793,6 +799,7 @@ namespace PCMonitor
             {
                 SuppressAgentsEvents = false;
             }
+            LastAgentsDemoMode = null;
             RefreshAgentsLiveStatus();
             LayoutAgentsView();
         }
@@ -800,14 +807,46 @@ namespace PCMonitor
         private void RefreshAgentsLiveStatus()
         {
             if (AgentsRootTab == null || this.IsDisposed || this.Disposing) return;
-            AntigravityMonitor.LiveSummary sum = null;
-            string remoteMode = "";
-            try
+            if (!this.IsHandleCreated)
             {
-                sum = AntigravityMonitor.GetLiveSummary();
-                remoteMode = AntigravityMonitor.GetRemoteDemoMode();
+                // Initial call before form handle exists: apply lightweight remote mode state without blocking I/O.
+                string initialMode = "";
+                try { initialMode = AntigravityMonitor.GetRemoteDemoMode(); } catch { }
+                ApplyAgentsLiveSummary(null, initialMode);
+                return;
             }
-            catch { }
+            if (Interlocked.CompareExchange(ref AgentsRefreshInFlight, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                AntigravityMonitor.LiveSummary sum = null;
+                string remoteMode = "";
+                try
+                {
+                    sum = AntigravityMonitor.GetLiveSummary();
+                    remoteMode = AntigravityMonitor.GetRemoteDemoMode();
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref AgentsRefreshInFlight, 0);
+                }
+
+                if (this.IsDisposed || this.Disposing || !this.IsHandleCreated) return;
+                try
+                {
+                    this.BeginInvoke(new MethodInvoker(delegate
+                    {
+                        if (this.IsDisposed || this.Disposing) return;
+                        ApplyAgentsLiveSummary(sum, remoteMode);
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        private void ApplyAgentsLiveSummary(AntigravityMonitor.LiveSummary sum, string remoteMode)
+        {
+            if (AgentsRootTab == null || this.IsDisposed || this.Disposing) return;
 
             if (sum != null && !string.IsNullOrEmpty(sum.RemoteDemoMode))
             {
@@ -817,46 +856,58 @@ namespace PCMonitor
             UpdateAgentsDemoButtons(demoNorm);
 
             string badgeText = FormatRemoteDemoBadge(demoNorm);
+            bool badgeVisibilityChanged = false;
             if (AgentsDemoBadge != null && AgentsDemoBadgeLbl != null)
             {
                 bool showBadge = !string.IsNullOrEmpty(badgeText);
-                AgentsDemoBadge.Visible = showBadge;
-                if (showBadge) AgentsDemoBadgeLbl.Text = badgeText;
+                if (AgentsDemoBadge.Visible != showBadge)
+                {
+                    AgentsDemoBadge.Visible = showBadge;
+                    badgeVisibilityChanged = true;
+                }
+                if (showBadge && !string.Equals(AgentsDemoBadgeLbl.Text, badgeText, StringComparison.Ordinal))
+                {
+                    AgentsDemoBadgeLbl.Text = badgeText;
+                }
             }
 
             if (AgentsLivePrimaryLbl != null && AgentsLiveSecondaryLbl != null)
             {
                 bool beesOn = AppConfig.AntigravityBeesEnabled;
+                Color nextDotColor;
+                string nextPrimary;
+                string nextSecondary = AgentsLiveSecondaryLbl.Text;
+
                 if (!beesOn)
                 {
-                    AgentsLiveDotColor = Palette.Muted;
-                    AgentsLivePrimaryLbl.Text = "Visualizador desactivado en el celular";
-                    AgentsLiveSecondaryLbl.Text = "Activá el interruptor superior para mostrar la colmena en la pantalla móvil.";
+                    nextDotColor = Palette.Muted;
+                    nextPrimary = "Visualizador desactivado en el celular";
+                    nextSecondary = "Activá el interruptor superior para mostrar la colmena en la pantalla móvil.";
                 }
                 else if (sum == null)
                 {
-                    AgentsLiveDotColor = Palette.Muted;
-                    AgentsLivePrimaryLbl.Text = "Estado no disponible";
-                    AgentsLiveSecondaryLbl.Text = "Sin respuesta de AntigravityMonitor.";
+                    nextDotColor = Palette.Muted;
+                    nextPrimary = "Estado no disponible";
+                    nextSecondary = "Sin respuesta de AntigravityMonitor.";
                 }
                 else if (!string.IsNullOrEmpty(demoNorm))
                 {
-                    AgentsLiveDotColor = Palette.Accent;
+                    nextDotColor = Palette.Accent;
                     string proj = string.IsNullOrEmpty(sum.Project) ? "Vista previa" : sum.Project;
-                    AgentsLivePrimaryLbl.Text = string.Format(CultureInfo.InvariantCulture, "Modo prueba activo · {0}", proj);
-                    AgentsLiveSecondaryLbl.Text = "Mostrando simulación en el celular. Tocá «Volver a Vivo» para regresar al estado real.";
+                    nextPrimary = string.Format(CultureInfo.InvariantCulture, "Modo prueba activo · {0}", proj);
+                    nextSecondary = "Mostrando simulación en el celular. Tocá «Volver a Vivo» para regresar al estado real.";
                 }
                 else if (sum.Active)
                 {
-                    AgentsLiveDotColor = sum.QuotaLow ? Palette.Warn : Palette.Ok;
+                    nextDotColor = sum.QuotaLow ? Palette.Warn : Palette.Ok;
                     string proj = string.IsNullOrEmpty(sum.Project) ? "Antigravity" : sum.Project;
                     string cntLabel = sum.Count == 1 ? "1 agente activo" : string.Format(CultureInfo.InvariantCulture, "{0} agentes activos", sum.Count);
-                    AgentsLivePrimaryLbl.Text = string.Format(CultureInfo.InvariantCulture, "En vivo · {0} · {1}", cntLabel, proj);
+                    nextPrimary = string.Format(CultureInfo.InvariantCulture, "En vivo · {0} · {1}", cntLabel, proj);
                 }
                 else
                 {
-                    AgentsLiveDotColor = sum.QuotaLow ? Palette.Warn : Palette.Muted;
-                    AgentsLivePrimaryLbl.Text = "En espera · Sin agentes activos";
+                    nextDotColor = sum.QuotaLow ? Palette.Warn : Palette.Muted;
+                    nextPrimary = "En espera · Sin agentes activos";
                 }
 
                 if (beesOn && sum != null && string.IsNullOrEmpty(demoNorm))
@@ -880,14 +931,30 @@ namespace PCMonitor
                     {
                         parts.Add("Modo: " + sum.Mode);
                     }
-                    AgentsLiveSecondaryLbl.Text = parts.Count > 0
+                    nextSecondary = parts.Count > 0
                         ? string.Join(" · ", parts.ToArray())
                         : "Colmena en reposo esperando actividad.";
                 }
-                if (AgentsLiveDot != null) AgentsLiveDot.Invalidate();
+
+                if (!string.Equals(AgentsLivePrimaryLbl.Text, nextPrimary, StringComparison.Ordinal))
+                {
+                    AgentsLivePrimaryLbl.Text = nextPrimary;
+                }
+                if (!string.Equals(AgentsLiveSecondaryLbl.Text, nextSecondary, StringComparison.Ordinal))
+                {
+                    AgentsLiveSecondaryLbl.Text = nextSecondary;
+                }
+                if (AgentsLiveDotColor.ToArgb() != nextDotColor.ToArgb())
+                {
+                    AgentsLiveDotColor = nextDotColor;
+                    if (AgentsLiveDot != null) AgentsLiveDot.Invalidate();
+                }
             }
 
-            LayoutAgentsLiveBoxBadge();
+            if (badgeVisibilityChanged)
+            {
+                LayoutAgentsLiveBoxBadge();
+            }
         }
 
         private void LayoutAgentsLiveBoxBadge()
@@ -909,6 +976,15 @@ namespace PCMonitor
 
         private void InitAgentFlowerSpecs()
         {
+            for (int i = 0; i < AgentFlowerSpecs.Count; i++)
+            {
+                Bitmap oldBmp = AgentFlowerSpecs[i].Sprite;
+                if (oldBmp != null)
+                {
+                    try { oldBmp.Dispose(); } catch { }
+                    AgentFlowerSpecs[i].Sprite = null;
+                }
+            }
             AgentFlowerSpecs.Clear();
             AgentFlowerSpecs.Add(new AgentFlowerSpec("rose", "Diseño UI", "Rosa magenta", "CSS, HTML, WinForms, íconos y estilos", Color.FromArgb(236, 72, 153)));
             AgentFlowerSpecs.Add(new AgentFlowerSpec("bluebell", "Backend", "Campanilla azul", "C#, servidor, endpoints, JSON y lógica PC", Color.FromArgb(59, 130, 246)));
@@ -1323,29 +1399,32 @@ namespace PCMonitor
 
         private void ShowHiveInfoGuideDialog()
         {
-            Bitmap hiveBmp = RenderHiveSkepBitmap();
+            Bitmap hiveBmp = null;
             Dictionary<string, Font> fonts = new Dictionary<string, Font>();
-            fonts["proj"] = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            fonts["title"] = new Font("Segoe UI", 11.2f, FontStyle.Bold);
-            fonts["meta"] = new Font("Segoe UI", 7.3f, FontStyle.Regular);
-            fonts["close"] = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            fonts["heroLbl"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
-            fonts["heroLblSm"] = new Font("Segoe UI", 6.8f, FontStyle.Bold);
-            fonts["heroVal"] = new Font("Segoe UI", 13.5f, FontStyle.Bold);
-            fonts["heroSub"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
-            fonts["banner"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
-            fonts["pillK"] = new Font("Segoe UI", 7.0f, FontStyle.Bold);
-            fonts["pillV"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
-            fonts["pillVSm"] = new Font("Segoe UI", 6.6f, FontStyle.Bold);
-            fonts["agentName"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
-            fonts["agentModel"] = new Font("Segoe UI", 6.9f, FontStyle.Regular);
-            fonts["agentTag"] = new Font("Segoe UI", 6.7f, FontStyle.Bold);
-            fonts["footHint"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
-            fonts["badgeBold"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
-            fonts["badgeSm"] = new Font("Segoe UI", 7.2f, FontStyle.Bold);
-            fonts["callout"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            try
+            {
+                hiveBmp = RenderHiveSkepBitmap();
+                fonts["proj"] = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+                fonts["title"] = new Font("Segoe UI", 11.2f, FontStyle.Bold);
+                fonts["meta"] = new Font("Segoe UI", 7.3f, FontStyle.Regular);
+                fonts["close"] = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                fonts["heroLbl"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
+                fonts["heroLblSm"] = new Font("Segoe UI", 6.8f, FontStyle.Bold);
+                fonts["heroVal"] = new Font("Segoe UI", 13.5f, FontStyle.Bold);
+                fonts["heroSub"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
+                fonts["banner"] = new Font("Segoe UI", 7.4f, FontStyle.Bold);
+                fonts["pillK"] = new Font("Segoe UI", 7.0f, FontStyle.Bold);
+                fonts["pillV"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+                fonts["pillVSm"] = new Font("Segoe UI", 6.6f, FontStyle.Bold);
+                fonts["agentName"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+                fonts["agentModel"] = new Font("Segoe UI", 6.9f, FontStyle.Regular);
+                fonts["agentTag"] = new Font("Segoe UI", 6.7f, FontStyle.Bold);
+                fonts["footHint"] = new Font("Segoe UI", 6.8f, FontStyle.Regular);
+                fonts["badgeBold"] = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+                fonts["badgeSm"] = new Font("Segoe UI", 7.2f, FontStyle.Bold);
+                fonts["callout"] = new Font("Segoe UI", 7.8f, FontStyle.Bold);
 
-            using (Form dlg = new Form())
+                using (Form dlg = new Form())
             {
                 dlg.Text = "Guía de la Colmena — PCMonitor";
                 dlg.StartPosition = FormStartPosition.CenterParent;
@@ -1688,25 +1767,23 @@ namespace PCMonitor
                     closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 22, 12);
                 };
                 layoutGuide();
-                try
-                {
-                    dlg.ShowDialog(this);
+                dlg.ShowDialog(this);
                 }
-                finally
+            }
+            finally
+            {
+                if (hiveBmp != null)
                 {
-                    if (hiveBmp != null)
-                    {
-                        try { hiveBmp.Dispose(); } catch { }
-                    }
-                    foreach (KeyValuePair<string, Font> kv in fonts)
-                    {
-                        if (kv.Value != null)
-                        {
-                            try { kv.Value.Dispose(); } catch { }
-                        }
-                    }
-                    fonts.Clear();
+                    try { hiveBmp.Dispose(); } catch { }
                 }
+                foreach (KeyValuePair<string, Font> kv in fonts)
+                {
+                    if (kv.Value != null)
+                    {
+                        try { kv.Value.Dispose(); } catch { }
+                    }
+                }
+                fonts.Clear();
             }
         }
 
@@ -2228,113 +2305,121 @@ namespace PCMonitor
             int colW = Math.Max(availW, pad * 2 + contentW);
             int innerW = contentW - 40;
 
-            AgentsPageTitleLbl.Location = new Point(pad, 18);
-            int subH = MeasureWrappedHeight(AgentsPageSubLbl.Text, BodyFont, contentW);
-            AgentsPageSubLbl.SetBounds(pad, 48, contentW, subH);
-
-            int divY = Math.Max(74, 48 + subH + 10);
-            AgentsPageDivider.SetBounds(pad, divY, contentW, 1);
-
-            // Card 1: Configuración
-            int cfgY = divY + 18;
-            AgentsConfigHeadingLbl.Location = new Point(20, 14);
-            AgentsSaveFeedbackLbl.SetBounds(contentW - 20 - 160, 17, 160, 18);
-
-            int y = 48;
-            AgentsEnabledToggle.SetBounds(20, y, innerW, 28);
-            y += 38;
-
-            int qLabelW = 174;
-            int qHostW = 206;
-            int qHostX = 20 + qLabelW;
-            int qHintX = qHostX + qHostW + 12;
-            int qHintW = Math.Max(80, 20 + innerW - qHintX);
-            AgentsQueenCaptionLbl.SetBounds(20, y + 6, qLabelW, 20);
-            AgentsQueenHost.SetBounds(qHostX, y, qHostW, 30);
-            AgentsQueenHintLbl.SetBounds(qHintX, y + 7, qHintW, 18);
-            y += 42;
-
-            AgentsConfigDiv1.SetBounds(20, y, innerW, 1);
-            y += 14;
-
-            int colGap = 24;
-            int halfW = Math.Max(180, (innerW - colGap) / 2);
-            AgentsShowTokensToggle.SetBounds(20, y, halfW, 26);
-            AgentsShowLabelsToggle.SetBounds(20 + halfW + colGap, y, halfW, 26);
-            y += 36;
-
-            AgentsQuotaAlertToggle.SetBounds(20, y, halfW, 26);
-            AgentsQuotaPctLbl.SetBounds(20 + halfW + colGap, y - 4, halfW, 18);
-            AgentsQuotaPctSlider.SetBounds(20 + halfW + colGap, y + 14, halfW, 24);
-            y += 48;
-
-            AgentsConfigDiv2.SetBounds(20, y, innerW, 1);
-            y += 14;
-
-            AgentsMaxFlowersLbl.SetBounds(20, y, halfW, 18);
-            AgentsMaxFlowersSlider.SetBounds(20, y + 20, halfW, 24);
-
-            int speedX = 20 + halfW + colGap;
-            AgentsSpeedLbl.SetBounds(speedX, y, halfW, 18);
-            int sGap = 8;
-            int sBtnW = Math.Max(60, (halfW - sGap * 2) / 3);
-            AgentsSpeedSlowBtn.SetBounds(speedX, y + 20, sBtnW, 30);
-            AgentsSpeedNormalBtn.SetBounds(speedX + sBtnW + sGap, y + 20, sBtnW, 30);
-            AgentsSpeedFastBtn.SetBounds(speedX + (sBtnW + sGap) * 2, y + 20, halfW - (sBtnW + sGap) * 2, 30);
-            y += 66;
-
-            AgentsConfigCard.SetBounds(pad, cfgY, contentW, y);
-
-            // Card 2: Estado en vivo y pruebas rápidas
-            int liveY = cfgY + y + 16;
-            AgentsLiveHeadingLbl.Location = new Point(20, 14);
-            int liveSubH = MeasureWrappedHeight(AgentsLiveSubLbl.Text, MetaFont, innerW);
-            AgentsLiveSubLbl.SetBounds(20, 40, innerW, liveSubH);
-
-            int boxY = 40 + liveSubH + 12;
-            int boxH = 58;
-            AgentsLiveBox.SetBounds(20, boxY, innerW, boxH);
-            AgentsLiveDot.Location = new Point(16, 18);
-            AgentsLivePrimaryLbl.Location = new Point(32, 12);
-            AgentsLiveSecondaryLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
-            LayoutAgentsLiveBoxBadge();
-
-            int btnY = boxY + boxH + 14;
-            int btnGap = 8;
-            int pBtnW = Math.Max(92, (innerW - btnGap * 4) / 5);
-            int pBtnWLast = innerW - (pBtnW + btnGap) * 4;
-            AgentsDemoQueenBtn.SetBounds(20, btnY, pBtnW, 34);
-            AgentsDemoSwarmBtn.SetBounds(20 + (pBtnW + btnGap) * 1, btnY, pBtnW, 34);
-            AgentsDemoStatesBtn.SetBounds(20 + (pBtnW + btnGap) * 2, btnY, pBtnW, 34);
-            AgentsDemoFlowersBtn.SetBounds(20 + (pBtnW + btnGap) * 3, btnY, pBtnW, 34);
-            AgentsDemoLiveBtn.SetBounds(20 + (pBtnW + btnGap) * 4, btnY, pBtnWLast, 34);
-            SyncAgentsDemoButtonFonts();
-
-            int liveH = btnY + 34 + 18;
-            AgentsLiveCard.SetBounds(pad, liveY, contentW, liveH);
-
-            // Card 3: Guía visual y referencia (compacta)
-            int guideY = liveY + liveH + 16;
-            AgentsGuideHeadingLbl.Location = new Point(20, 14);
-            int guideSubH = MeasureWrappedHeight(AgentsGuideSubLbl.Text, MetaFont, innerW);
-            AgentsGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
-
-            int gBtnY = 40 + guideSubH + 14;
-            int gGap = 12;
-            int gBtnW = Math.Max(140, (innerW - gGap) / 2);
-            AgentsGuideHiveBtn.SetBounds(20, gBtnY, gBtnW, 38);
-            AgentsGuideFlowersBtn.SetBounds(20 + gBtnW + gGap, gBtnY, innerW - gBtnW - gGap, 38);
-
-            int guideH = gBtnY + 38 + 18;
-            AgentsGuideCard.SetBounds(pad, guideY, contentW, guideH);
-
-            int bottomY = guideY + guideH + 16;
-            AgentsBottomSpacer.SetBounds(pad, bottomY, 10, 14);
-
-            int totalH = bottomY + 22;
-            if (AgentsColumn.Width != colW || AgentsColumn.Height != totalH)
+            AgentsColumn.SuspendLayout();
+            try
             {
-                AgentsColumn.Size = new Size(colW, totalH);
+                AgentsPageTitleLbl.Location = new Point(pad, 18);
+                int subH = MeasureWrappedHeight(AgentsPageSubLbl.Text, BodyFont, contentW);
+                AgentsPageSubLbl.SetBounds(pad, 48, contentW, subH);
+
+                int divY = Math.Max(74, 48 + subH + 10);
+                AgentsPageDivider.SetBounds(pad, divY, contentW, 1);
+
+                // Card 1: Configuración
+                int cfgY = divY + 18;
+                AgentsConfigHeadingLbl.Location = new Point(20, 14);
+                AgentsSaveFeedbackLbl.SetBounds(contentW - 20 - 160, 17, 160, 18);
+
+                int y = 48;
+                AgentsEnabledToggle.SetBounds(20, y, innerW, 28);
+                y += 38;
+
+                int qLabelW = 174;
+                int qHostW = 206;
+                int qHostX = 20 + qLabelW;
+                int qHintX = qHostX + qHostW + 12;
+                int qHintW = Math.Max(80, 20 + innerW - qHintX);
+                AgentsQueenCaptionLbl.SetBounds(20, y + 6, qLabelW, 20);
+                AgentsQueenHost.SetBounds(qHostX, y, qHostW, 30);
+                AgentsQueenHintLbl.SetBounds(qHintX, y + 7, qHintW, 18);
+                y += 42;
+
+                AgentsConfigDiv1.SetBounds(20, y, innerW, 1);
+                y += 14;
+
+                int colGap = 24;
+                int halfW = Math.Max(180, (innerW - colGap) / 2);
+                AgentsShowTokensToggle.SetBounds(20, y, halfW, 26);
+                AgentsShowLabelsToggle.SetBounds(20 + halfW + colGap, y, halfW, 26);
+                y += 36;
+
+                AgentsQuotaAlertToggle.SetBounds(20, y, halfW, 26);
+                AgentsQuotaPctLbl.SetBounds(20 + halfW + colGap, y - 4, halfW, 18);
+                AgentsQuotaPctSlider.SetBounds(20 + halfW + colGap, y + 14, halfW, 24);
+                y += 48;
+
+                AgentsConfigDiv2.SetBounds(20, y, innerW, 1);
+                y += 14;
+
+                AgentsMaxFlowersLbl.SetBounds(20, y, halfW, 18);
+                AgentsMaxFlowersSlider.SetBounds(20, y + 20, halfW, 24);
+
+                int speedX = 20 + halfW + colGap;
+                AgentsSpeedLbl.SetBounds(speedX, y, halfW, 18);
+                int sGap = 8;
+                int sBtnW = Math.Max(60, (halfW - sGap * 2) / 3);
+                AgentsSpeedSlowBtn.SetBounds(speedX, y + 20, sBtnW, 30);
+                AgentsSpeedNormalBtn.SetBounds(speedX + sBtnW + sGap, y + 20, sBtnW, 30);
+                AgentsSpeedFastBtn.SetBounds(speedX + (sBtnW + sGap) * 2, y + 20, halfW - (sBtnW + sGap) * 2, 30);
+                y += 66;
+
+                AgentsConfigCard.SetBounds(pad, cfgY, contentW, y);
+
+                // Card 2: Estado en vivo y pruebas rápidas
+                int liveY = cfgY + y + 16;
+                AgentsLiveHeadingLbl.Location = new Point(20, 14);
+                int liveSubH = MeasureWrappedHeight(AgentsLiveSubLbl.Text, MetaFont, innerW);
+                AgentsLiveSubLbl.SetBounds(20, 40, innerW, liveSubH);
+
+                int boxY = 40 + liveSubH + 12;
+                int boxH = 58;
+                AgentsLiveBox.SetBounds(20, boxY, innerW, boxH);
+                AgentsLiveDot.Location = new Point(16, 18);
+                AgentsLivePrimaryLbl.Location = new Point(32, 12);
+                AgentsLiveSecondaryLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
+                LayoutAgentsLiveBoxBadge();
+
+                int btnY = boxY + boxH + 14;
+                int btnGap = 8;
+                int pBtnW = Math.Max(92, (innerW - btnGap * 4) / 5);
+                int pBtnWLast = innerW - (pBtnW + btnGap) * 4;
+                AgentsDemoQueenBtn.SetBounds(20, btnY, pBtnW, 34);
+                AgentsDemoSwarmBtn.SetBounds(20 + (pBtnW + btnGap) * 1, btnY, pBtnW, 34);
+                AgentsDemoStatesBtn.SetBounds(20 + (pBtnW + btnGap) * 2, btnY, pBtnW, 34);
+                AgentsDemoFlowersBtn.SetBounds(20 + (pBtnW + btnGap) * 3, btnY, pBtnW, 34);
+                AgentsDemoLiveBtn.SetBounds(20 + (pBtnW + btnGap) * 4, btnY, pBtnWLast, 34);
+                SyncAgentsDemoButtonFonts();
+
+                int liveH = btnY + 34 + 18;
+                AgentsLiveCard.SetBounds(pad, liveY, contentW, liveH);
+
+                // Card 3: Guía visual y referencia (compacta)
+                int guideY = liveY + liveH + 16;
+                AgentsGuideHeadingLbl.Location = new Point(20, 14);
+                int guideSubH = MeasureWrappedHeight(AgentsGuideSubLbl.Text, MetaFont, innerW);
+                AgentsGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
+
+                int gBtnY = 40 + guideSubH + 14;
+                int gGap = 12;
+                int gBtnW = Math.Max(140, (innerW - gGap) / 2);
+                AgentsGuideHiveBtn.SetBounds(20, gBtnY, gBtnW, 38);
+                AgentsGuideFlowersBtn.SetBounds(20 + gBtnW + gGap, gBtnY, innerW - gBtnW - gGap, 38);
+
+                int guideH = gBtnY + 38 + 18;
+                AgentsGuideCard.SetBounds(pad, guideY, contentW, guideH);
+
+                int bottomY = guideY + guideH + 16;
+                AgentsBottomSpacer.SetBounds(pad, bottomY, 10, 14);
+
+                int totalH = bottomY + 22;
+                if (AgentsColumn.Width != colW || AgentsColumn.Height != totalH)
+                {
+                    AgentsColumn.Size = new Size(colW, totalH);
+                }
+            }
+            finally
+            {
+                AgentsColumn.ResumeLayout(false);
             }
         }
 
@@ -2373,6 +2458,7 @@ namespace PCMonitor
             if (AgentsSaveFeedbackLbl != null)
             {
                 AgentsSaveFeedbackLbl.BackColor = Palette.Card;
+                AgentsSaveFeedbackLbl.ForeColor = (AgentsSaveFeedbackLbl.Text == "Guardando...") ? Palette.Muted : Palette.Accent;
             }
             if (AgentsEnabledToggle != null) AgentsEnabledToggle.ApplyPalette(Palette);
             if (AgentsQueenCaptionLbl != null)
@@ -2495,6 +2581,10 @@ namespace PCMonitor
                 AgentsGuideFlowersBtn.Invalidate();
             }
 
+            LastAgentsDemoMode = null;
+            string curDemoMode = "";
+            try { curDemoMode = AntigravityMonitor.GetRemoteDemoMode(); } catch { }
+            UpdateAgentsDemoButtons(curDemoMode);
             RefreshAgentsLiveStatus();
             LayoutAgentsView();
         }

@@ -448,17 +448,17 @@ namespace PCMonitor
             if (id == "phone_screenoff")
             {
                 bool ok = RunAdbCommand("-s " + ser + " shell input keyevent KEYCODE_SLEEP", 5000);
-                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"Pantalla del celular apagada\"}";
+                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"" + (ok ? "Pantalla del celular apagada" : "No se pudo aplicar por ADB") + "\"}";
             }
             if (id == "phone_screenshot")
             {
                 bool ok = RunAdbCommand("-s " + ser + " shell input keyevent 120", 5000);
-                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"Captura guardada en el celular\"}";
+                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"" + (ok ? "Captura guardada en el celular" : "No se pudo aplicar por ADB") + "\"}";
             }
             if (id == "phone_notifs")
             {
                 bool ok = RunAdbCommand("-s " + ser + " shell cmd statusbar expand-notifications", 5000);
-                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"Notificaciones abiertas\"}";
+                return "{\"ok\":" + (ok ? "true" : "false") + ",\"message\":\"" + (ok ? "Notificaciones abiertas" : "No se pudo aplicar por ADB") + "\"}";
             }
             return "{\"ok\":false,\"message\":\"Acción de celular desconocida\"}";
         }
@@ -476,7 +476,7 @@ namespace PCMonitor
                         ConnectedPhoneSerial = "";
                         ReverseActive = false;
                         lock (StateLock) { LastAuthorizedSerials.Clear(); }
-                        Thread.Sleep(4000);
+                        if (Program.ShutdownEvent.WaitOne(4000)) break;
                         continue;
                     }
 
@@ -549,10 +549,7 @@ namespace PCMonitor
                     AppLogger.LogError("UsbPhoneWatcher.RunLoop", ex);
                 }
 
-                for (int i = 0; i < 5 && Program.Running; i++)
-                {
-                    Thread.Sleep(500);
-                }
+                if (Program.ShutdownEvent.WaitOne(2500)) break;
             }
         }
     }

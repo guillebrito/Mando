@@ -465,8 +465,15 @@ namespace PCMonitor
                     try { ev.Dispose(); } catch { }
                 }
             }
-            if (op.Status == AsyncStatus.Completed) return op.GetResults();
-            return default(T);
+            try
+            {
+                if (op.Status == AsyncStatus.Completed) return op.GetResults();
+                return default(T);
+            }
+            finally
+            {
+                try { if (op.Status != AsyncStatus.Started) op.Close(); } catch { }
+            }
         }
 
         private static string NormalizeMac(string addrHex)
@@ -1256,6 +1263,7 @@ namespace PCMonitor
         private static string CachedBatteriesJson = "[]";
         private static DateTime CachedBatteriesUtc = DateTime.MinValue;
         private static bool CachedBatteriesRadioOn = false;
+        private static int BatteryRefreshInProgress = 0;
         private const int BATTERY_CACHE_TTL_MS = 30000;
 
         private static void InvalidateBatteryCache()
@@ -1268,9 +1276,84 @@ namespace PCMonitor
             }
         }
 
+        private static void RefreshConnectedBatteriesAsync()
+        {
+            if (Interlocked.CompareExchange(ref BatteryRefreshInProgress, 1, 0) != 0)
+            {
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string json = "[]";
+                    try
+                    {
+                        Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
+                        Dictionary<string, BtDeviceEntry> connected = new Dictionary<string, BtDeviceEntry>(StringComparer.OrdinalIgnoreCase);
+                        foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
+                        {
+                            if (kv.Value != null && kv.Value.Connected)
+                            {
+                                connected[kv.Key] = kv.Value;
+                            }
+                        }
+
+                        if (connected.Count > 0)
+                        {
+                            PopulateBatteries(connected);
+                            StringBuilder sb = new StringBuilder(256);
+                            sb.Append("[");
+                            bool first = true;
+                            foreach (KeyValuePair<string, BtDeviceEntry> kv in connected)
+                            {
+                                BtDeviceEntry d = kv.Value;
+                                if (d == null || !d.Battery.HasValue) continue;
+                                int pct = d.Battery.Value;
+                                if (pct < 0 || pct > 100) continue;
+                                if (!first) sb.Append(",");
+                                first = false;
+                                sb.Append("{\"mac\":\"");
+                                sb.Append(Program.Esc(d.Address));
+                                sb.Append("\",\"name\":\"");
+                                sb.Append(Program.Esc(d.Name));
+                                sb.Append("\",\"battery\":");
+                                sb.Append(pct);
+                                sb.Append(",\"charging\":");
+                                sb.Append(d.Charging ? "true" : "false");
+                                sb.Append(",\"category\":\"");
+                                sb.Append(Program.Esc(d.Category ?? "device"));
+                                sb.Append("\"}");
+                            }
+                            sb.Append("]");
+                            json = sb.ToString();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.LogError("BluetoothManager.GetConnectedBatteriesJson", ex);
+                        json = "[]";
+                    }
+
+                    lock (BatteryCacheLock)
+                    {
+                        CachedBatteriesJson = json;
+                        CachedBatteriesUtc = DateTime.UtcNow;
+                        CachedBatteriesRadioOn = true;
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref BatteryRefreshInProgress, 0);
+                }
+            });
+        }
+
         public static string GetConnectedBatteriesJson()
         {
             bool radioOn = GetCachedRadioOn(false);
+            bool needRefresh = false;
+            string currentJson;
             lock (BatteryCacheLock)
             {
                 DateTime now = DateTime.UtcNow;
@@ -1281,65 +1364,17 @@ namespace PCMonitor
                     CachedBatteriesRadioOn = false;
                     return "[]";
                 }
-                if (CachedBatteriesRadioOn && (now - CachedBatteriesUtc).TotalMilliseconds < BATTERY_CACHE_TTL_MS)
+                currentJson = CachedBatteriesJson;
+                if (!CachedBatteriesRadioOn || (now - CachedBatteriesUtc).TotalMilliseconds >= BATTERY_CACHE_TTL_MS)
                 {
-                    return CachedBatteriesJson;
+                    needRefresh = true;
                 }
-
-                string json = "[]";
-                try
-                {
-                    Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
-                    Dictionary<string, BtDeviceEntry> connected = new Dictionary<string, BtDeviceEntry>(StringComparer.OrdinalIgnoreCase);
-                    foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
-                    {
-                        if (kv.Value != null && kv.Value.Connected)
-                        {
-                            connected[kv.Key] = kv.Value;
-                        }
-                    }
-
-                    if (connected.Count > 0)
-                    {
-                        PopulateBatteries(connected);
-                        StringBuilder sb = new StringBuilder(256);
-                        sb.Append("[");
-                        bool first = true;
-                        foreach (KeyValuePair<string, BtDeviceEntry> kv in connected)
-                        {
-                            BtDeviceEntry d = kv.Value;
-                            if (d == null || !d.Battery.HasValue) continue;
-                            int pct = d.Battery.Value;
-                            if (pct < 0 || pct > 100) continue;
-                            if (!first) sb.Append(",");
-                            first = false;
-                            sb.Append("{\"mac\":\"");
-                            sb.Append(Program.Esc(d.Address));
-                            sb.Append("\",\"name\":\"");
-                            sb.Append(Program.Esc(d.Name));
-                            sb.Append("\",\"battery\":");
-                            sb.Append(pct);
-                            sb.Append(",\"charging\":");
-                            sb.Append(d.Charging ? "true" : "false");
-                            sb.Append(",\"category\":\"");
-                            sb.Append(Program.Esc(d.Category ?? "device"));
-                            sb.Append("\"}");
-                        }
-                        sb.Append("]");
-                        json = sb.ToString();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.LogError("BluetoothManager.GetConnectedBatteriesJson", ex);
-                    json = "[]";
-                }
-
-                CachedBatteriesJson = json;
-                CachedBatteriesUtc = DateTime.UtcNow;
-                CachedBatteriesRadioOn = true;
-                return json;
             }
+            if (needRefresh)
+            {
+                RefreshConnectedBatteriesAsync();
+            }
+            return currentJson;
         }
 
         public static string GetDevicesJson()
@@ -1516,136 +1551,141 @@ namespace PCMonitor
                 bool bleSubscribed = false;
                 try
                 {
-                    bleWatcher = new BluetoothLEAdvertisementWatcher();
-                    bleWatcher.ScanningMode = BluetoothLEScanningMode.Active;
-                    bleHandler = delegate(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
-                        {
-                            try
-                            {
-                                if (args == null || args.BluetoothAddress == 0) return;
-                                string localName = (args.Advertisement != null && args.Advertisement.LocalName != null)
-                                    ? args.Advertisement.LocalName.Trim()
-                                    : "";
-                                if (string.IsNullOrEmpty(localName)) return;
-                                string mac = FormatMac(args.BluetoothAddress);
-                                if (paired.ContainsKey(mac)) return;
-                                lock (foundLock)
-                                {
-                                    BtDeviceEntry exEntry;
-                                    if (found.TryGetValue(mac, out exEntry))
-                                    {
-                                        if (string.IsNullOrEmpty(exEntry.Name)) exEntry.Name = localName;
-                                    }
-                                    else
-                                    {
-                                        BtDeviceEntry ne = new BtDeviceEntry();
-                                        ne.Address = mac;
-                                        ne.Name = localName;
-                                        ne.ClassOfDevice = 0;
-                                        ne.Connected = false;
-                                        ne.Kind = "ble";
-                                        ne.Category = CategorizeDevice(0, localName);
-                                        found[mac] = ne;
-                                    }
-                                }
-                            }
-                            catch { }
-                        };
-                    bleWatcher.Received += bleHandler;
-                    bleSubscribed = true;
-                    bleWatcher.Start();
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.LogError("BluetoothManager.DiscoverBleStart", ex);
-                }
-
-                lock (DiscoverLock)
-                {
-                    List<IntPtr> radios = OpenRadioHandles();
                     try
                     {
-                        List<IntPtr> targets = new List<IntPtr>();
-                        if (radios.Count > 0) targets.AddRange(radios);
-                        else targets.Add(IntPtr.Zero);
-
-                        for (int t = 0; t < targets.Count; t++)
-                        {
-                            BLUETOOTH_DEVICE_SEARCH_PARAMS sp = new BLUETOOTH_DEVICE_SEARCH_PARAMS();
-                            sp.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_SEARCH_PARAMS));
-                            sp.fReturnAuthenticated = false;
-                            sp.fReturnRemembered = false;
-                            sp.fReturnUnknown = true;
-                            sp.fReturnConnected = false;
-                            sp.fIssueInquiry = true;
-                            sp.cTimeoutMultiplier = 3; // ~3.84s
-                            sp.hRadio = targets[t];
-
-                            BLUETOOTH_DEVICE_INFO info = new BLUETOOTH_DEVICE_INFO();
-                            info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
-
-                            IntPtr hFind = BluetoothFindFirstDevice(ref sp, ref info);
-                            if (hFind == IntPtr.Zero) continue;
-                            try
+                        bleWatcher = new BluetoothLEAdvertisementWatcher();
+                        bleWatcher.ScanningMode = BluetoothLEScanningMode.Active;
+                        bleHandler = delegate(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
                             {
-                                do
+                                try
                                 {
-                                    if (info.Address == 0) continue;
-                                    string mac = FormatMac(info.Address);
-                                    if (paired.ContainsKey(mac))
-                                    {
-                                        info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
-                                        continue;
-                                    }
-                                    string name = (info.szName ?? "").Trim();
+                                    if (args == null || args.BluetoothAddress == 0) return;
+                                    string localName = (args.Advertisement != null && args.Advertisement.LocalName != null)
+                                        ? args.Advertisement.LocalName.Trim()
+                                        : "";
+                                    if (string.IsNullOrEmpty(localName)) return;
+                                    string mac = FormatMac(args.BluetoothAddress);
+                                    if (paired.ContainsKey(mac)) return;
                                     lock (foundLock)
                                     {
                                         BtDeviceEntry exEntry;
                                         if (found.TryGetValue(mac, out exEntry))
                                         {
-                                            exEntry.Kind = "classic";
-                                            if (info.ulClassofDevice != 0) exEntry.ClassOfDevice = info.ulClassofDevice;
-                                            if (!string.IsNullOrEmpty(name)) exEntry.Name = name;
-                                            exEntry.Category = CategorizeDevice(exEntry.ClassOfDevice, exEntry.Name);
+                                            if (string.IsNullOrEmpty(exEntry.Name)) exEntry.Name = localName;
                                         }
                                         else
                                         {
                                             BtDeviceEntry ne = new BtDeviceEntry();
                                             ne.Address = mac;
-                                            ne.Name = name;
-                                            ne.ClassOfDevice = info.ulClassofDevice;
+                                            ne.Name = localName;
+                                            ne.ClassOfDevice = 0;
                                             ne.Connected = false;
-                                            ne.Kind = "classic";
-                                            ne.Category = CategorizeDevice(ne.ClassOfDevice, ne.Name);
+                                            ne.Kind = "ble";
+                                            ne.Category = CategorizeDevice(0, localName);
                                             found[mac] = ne;
                                         }
                                     }
-                                    info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
                                 }
-                                while (BluetoothFindNextDevice(hFind, ref info));
-                            }
-                            finally
-                            {
-                                try { BluetoothFindDeviceClose(hFind); } catch { }
-                            }
-                        }
+                                catch { }
+                            };
+                        bleWatcher.Received += bleHandler;
+                        bleSubscribed = true;
+                        bleWatcher.Start();
                     }
                     catch (Exception ex)
                     {
-                        AppLogger.LogError("BluetoothManager.DiscoverClassic", ex);
+                        AppLogger.LogError("BluetoothManager.DiscoverBleStart", ex);
                     }
-                    finally
+
+                    lock (DiscoverLock)
                     {
-                        CloseRadioHandles(radios);
+                        List<IntPtr> radios = OpenRadioHandles();
+                        try
+                        {
+                            List<IntPtr> targets = new List<IntPtr>();
+                            if (radios.Count > 0) targets.AddRange(radios);
+                            else targets.Add(IntPtr.Zero);
+
+                            for (int t = 0; t < targets.Count; t++)
+                            {
+                                BLUETOOTH_DEVICE_SEARCH_PARAMS sp = new BLUETOOTH_DEVICE_SEARCH_PARAMS();
+                                sp.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_SEARCH_PARAMS));
+                                sp.fReturnAuthenticated = false;
+                                sp.fReturnRemembered = false;
+                                sp.fReturnUnknown = true;
+                                sp.fReturnConnected = false;
+                                sp.fIssueInquiry = true;
+                                sp.cTimeoutMultiplier = 3; // ~3.84s
+                                sp.hRadio = targets[t];
+
+                                BLUETOOTH_DEVICE_INFO info = new BLUETOOTH_DEVICE_INFO();
+                                info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+
+                                IntPtr hFind = BluetoothFindFirstDevice(ref sp, ref info);
+                                if (hFind == IntPtr.Zero) continue;
+                                try
+                                {
+                                    do
+                                    {
+                                        if (info.Address == 0) continue;
+                                        string mac = FormatMac(info.Address);
+                                        if (paired.ContainsKey(mac))
+                                        {
+                                            info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+                                            continue;
+                                        }
+                                        string name = (info.szName ?? "").Trim();
+                                        lock (foundLock)
+                                        {
+                                            BtDeviceEntry exEntry;
+                                            if (found.TryGetValue(mac, out exEntry))
+                                            {
+                                                exEntry.Kind = "classic";
+                                                if (info.ulClassofDevice != 0) exEntry.ClassOfDevice = info.ulClassofDevice;
+                                                if (!string.IsNullOrEmpty(name)) exEntry.Name = name;
+                                                exEntry.Category = CategorizeDevice(exEntry.ClassOfDevice, exEntry.Name);
+                                            }
+                                            else
+                                            {
+                                                BtDeviceEntry ne = new BtDeviceEntry();
+                                                ne.Address = mac;
+                                                ne.Name = name;
+                                                ne.ClassOfDevice = info.ulClassofDevice;
+                                                ne.Connected = false;
+                                                ne.Kind = "classic";
+                                                ne.Category = CategorizeDevice(ne.ClassOfDevice, ne.Name);
+                                                found[mac] = ne;
+                                            }
+                                        }
+                                        info.dwSize = Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+                                    }
+                                    while (BluetoothFindNextDevice(hFind, ref info));
+                                }
+                                finally
+                                {
+                                    try { BluetoothFindDeviceClose(hFind); } catch { }
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLogger.LogError("BluetoothManager.DiscoverClassic", ex);
+                        }
+                        finally
+                        {
+                            CloseRadioHandles(radios);
+                        }
                     }
                 }
-
-                if (bleWatcher != null)
+                finally
                 {
-                    try { bleWatcher.Stop(); } catch { }
-                    if (bleSubscribed && bleHandler != null)
+                    if (bleWatcher != null)
                     {
-                        try { bleWatcher.Received -= bleHandler; } catch { }
+                        try { bleWatcher.Stop(); } catch { }
+                        if (bleSubscribed && bleHandler != null)
+                        {
+                            try { bleWatcher.Received -= bleHandler; } catch { }
+                        }
                     }
                 }
 
@@ -1812,6 +1852,7 @@ namespace PCMonitor
                 }
                 Thread.Sleep(450);
                 bool nowConnected = IsDeviceConnected(mac);
+                InvalidateBatteryCache();
                 string okMsg = nowConnected ? "Vinculado y conectado" : (triggered ? "Vinculado · conexion solicitada" : "Vinculado correctamente");
                 return "{\"ok\":true,\"paired\":true,\"connected\":" + (nowConnected ? "true" : "false") +
                        ",\"message\":\"" + Program.Esc(okMsg) + "\"}";

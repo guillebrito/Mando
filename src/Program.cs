@@ -52,7 +52,6 @@ namespace PCMonitor
 
         // 250ms /api/stats frame cache
         private static readonly object StatsCacheLock = new object();
-        private static string CachedStatsJson = "";
         private static byte[] CachedStatsUtf8 = null;
         private static byte[] CachedStatsGzip = null;
         private static bool CachedStatsGzipUsed = false;
@@ -175,28 +174,36 @@ namespace PCMonitor
 
         public static void WriteFileAtomically(string path, string content)
         {
-            string tmpPath = path + ".tmp";
+            string tmpPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             {
                 Directory.CreateDirectory(dir);
             }
-            File.WriteAllText(tmpPath, content, new UTF8Encoding(false));
-            if (File.Exists(path))
+            try
             {
-                try
+                File.WriteAllText(tmpPath, content, new UTF8Encoding(false));
+                if (File.Exists(path))
                 {
-                    File.Replace(tmpPath, path, null, true);
+                    try
+                    {
+                        File.Replace(tmpPath, path, null, true);
+                    }
+                    catch
+                    {
+                        File.Delete(path);
+                        File.Move(tmpPath, path);
+                    }
                 }
-                catch
+                else
                 {
-                    File.Delete(path);
                     File.Move(tmpPath, path);
                 }
             }
-            else
+            catch
             {
-                File.Move(tmpPath, path);
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                throw;
             }
         }
 
@@ -515,6 +522,8 @@ namespace PCMonitor
             try { if (UiWatcher != null) { UiWatcher.EnableRaisingEvents = false; UiWatcher.Dispose(); UiWatcher = null; } } catch { }
             try { PipManager.RestoreHiddenWindow(); } catch { }
             try { PhoneMicManager.StopActiveStream(); } catch { }
+            try { DiscordRpcManager.Shutdown(); } catch { }
+            try { DisplayBrightnessManager.Shutdown(); } catch { }
             try { if (Listener != null) Listener.Stop(); } catch { }
             StopNvidiaProcess();
         }
@@ -547,7 +556,7 @@ namespace PCMonitor
             InvalidateStatsCache();
             try
             {
-                File.WriteAllText(Path.Combine(BaseDir, "theme.txt"), normalized, Encoding.UTF8);
+                WriteFileAtomically(Path.Combine(BaseDir, "theme.txt"), normalized);
             }
             catch { }
         }
@@ -589,58 +598,60 @@ namespace PCMonitor
 
         public static Icon CreateAppIcon()
         {
-            Bitmap bmp = new Bitmap(64, 64);
-            using (Graphics g = Graphics.FromImage(bmp))
+            using (Bitmap bmp = new Bitmap(64, 64))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-
-                using (GraphicsPath bgPath = RoundedRect(new Rectangle(2, 2, 60, 60), 14))
-                using (SolidBrush bgBrush = new SolidBrush(Color.FromArgb(255, 11, 16, 27)))
+                using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.FillPath(bgBrush, bgPath);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+
+                    using (GraphicsPath bgPath = RoundedRect(new Rectangle(2, 2, 60, 60), 14))
+                    using (SolidBrush bgBrush = new SolidBrush(Color.FromArgb(255, 11, 16, 27)))
+                    {
+                        g.FillPath(bgBrush, bgPath);
+                    }
+
+                    using (GraphicsPath borderPath = RoundedRect(new Rectangle(5, 5, 54, 54), 10))
+                    using (Pen borderPen = new Pen(Color.FromArgb(110, 0, 229, 255), 2.5f))
+                    {
+                        g.DrawPath(borderPen, borderPath);
+                    }
+
+                    PointF[] pts = new PointF[]
+                    {
+                        new PointF(13f, 38f),
+                        new PointF(23f, 38f),
+                        new PointF(28f, 22f),
+                        new PointF(35f, 45f),
+                        new PointF(41f, 30f),
+                        new PointF(51f, 30f)
+                    };
+                    using (Pen wavePen = new Pen(Color.FromArgb(255, 0, 229, 255), 4.2f))
+                    {
+                        wavePen.StartCap = LineCap.Round;
+                        wavePen.EndCap = LineCap.Round;
+                        wavePen.LineJoin = LineJoin.Round;
+                        g.DrawLines(wavePen, pts);
+                    }
+
+                    using (SolidBrush dotBrush = new SolidBrush(Color.FromArgb(255, 0, 255, 157)))
+                    {
+                        g.FillEllipse(dotBrush, 47.5f, 26.5f, 7f, 7f);
+                    }
                 }
-
-                using (GraphicsPath borderPath = RoundedRect(new Rectangle(5, 5, 54, 54), 10))
-                using (Pen borderPen = new Pen(Color.FromArgb(110, 0, 229, 255), 2.5f))
+                IntPtr hIcon = bmp.GetHicon();
+                try
                 {
-                    g.DrawPath(borderPen, borderPath);
+                    using (Icon tmp = Icon.FromHandle(hIcon))
+                    {
+                        return (Icon)tmp.Clone();
+                    }
                 }
-
-                PointF[] pts = new PointF[]
+                finally
                 {
-                    new PointF(13f, 38f),
-                    new PointF(23f, 38f),
-                    new PointF(28f, 22f),
-                    new PointF(35f, 45f),
-                    new PointF(41f, 30f),
-                    new PointF(51f, 30f)
-                };
-                using (Pen wavePen = new Pen(Color.FromArgb(255, 0, 229, 255), 4.2f))
-                {
-                    wavePen.StartCap = LineCap.Round;
-                    wavePen.EndCap = LineCap.Round;
-                    wavePen.LineJoin = LineJoin.Round;
-                    g.DrawLines(wavePen, pts);
-                }
-
-                using (SolidBrush dotBrush = new SolidBrush(Color.FromArgb(255, 0, 255, 157)))
-                {
-                    g.FillEllipse(dotBrush, 47.5f, 26.5f, 7f, 7f);
+                    DestroyIcon(hIcon);
                 }
             }
-            IntPtr hIcon = bmp.GetHicon();
-            Icon ico;
-            try
-            {
-                ico = (Icon)Icon.FromHandle(hIcon).Clone();
-            }
-            finally
-            {
-                DestroyIcon(hIcon);
-                bmp.Dispose();
-            }
-            return ico;
         }
 
         private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
@@ -684,11 +695,6 @@ namespace PCMonitor
             else if (firstUrl != null) primaryUrl = firstUrl;
 
             return result;
-        }
-
-        private static byte[] GetSwgohIconPng()
-        {
-            return LoadCachedIconPng(AppConfig.SwgohPath);
         }
 
         private static void StartBackgroundWorkers()
@@ -834,11 +840,6 @@ namespace PCMonitor
             }
         }
 
-        public static byte[] ExtractExeIconPng(string exePath)
-        {
-            return ExtractExeIconPng(exePath, 128);
-        }
-
         public static byte[] ExtractExeIconPng(string exePath, int size)
         {
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return null;
@@ -923,6 +924,12 @@ namespace PCMonitor
             {
                 if (!string.IsNullOrEmpty(AppConfig.StremioPath) && File.Exists(AppConfig.StremioPath))
                     return AppConfig.StremioPath;
+                return "";
+            }
+            if (key == "swgoh")
+            {
+                if (!string.IsNullOrEmpty(AppConfig.SwgohPath) && File.Exists(AppConfig.SwgohPath))
+                    return AppConfig.SwgohPath;
                 return "";
             }
             if (key == "discord")
@@ -1309,11 +1316,6 @@ namespace PCMonitor
             return result;
         }
 
-        private static string HandleAction(string actionId)
-        {
-            return HandleAction(actionId, "toggle");
-        }
-
         private static string HandleAction(string actionId, string mode)
         {
             string id = (actionId ?? "").Trim().ToLowerInvariant();
@@ -1338,6 +1340,10 @@ namespace PCMonitor
                         return "{\"ok\":true,\"message\":\"Steam minimizado a la bandeja\"}";
                     }
                     if (m == "close") return "{\"ok\":true,\"message\":\"Steam ya está cerrado\"}";
+                    if (string.IsNullOrEmpty(AppConfig.SteamPath) || !File.Exists(AppConfig.SteamPath))
+                    {
+                        return "{\"ok\":false,\"message\":\"No se encontró Steam\"}";
+                    }
                     StartDetached(AppConfig.SteamPath);
                     WaitAndPlaceAsync(FindVisibleSteamWindows, ResolveBuiltinUseSecondary("steam", true), true);
                     return "{\"ok\":true,\"message\":\"Abriendo Steam\"}";
@@ -1513,6 +1519,10 @@ namespace PCMonitor
                         return "{\"ok\":true,\"message\":\"Cerrando SWGoH\"}";
                     }
                     if (m == "close") return "{\"ok\":true,\"message\":\"SWGoH ya está cerrado\"}";
+                    if (string.IsNullOrEmpty(AppConfig.SwgohPath) || !File.Exists(AppConfig.SwgohPath))
+                    {
+                        return "{\"ok\":false,\"message\":\"No se encontró SWGoH\"}";
+                    }
                     lock (SwgohEaLock) { SwgohLaunchUtc = DateTime.UtcNow; }
                     ProcessStartInfo psi = new ProcessStartInfo(AppConfig.SwgohPath);
                     psi.WorkingDirectory = Path.GetDirectoryName(AppConfig.SwgohPath);
@@ -1536,8 +1546,11 @@ namespace PCMonitor
                         return "{\"ok\":true,\"message\":\"Cerrando YouTube Music\"}";
                     }
                     if (m == "close") return "{\"ok\":true,\"message\":\"YouTube Music ya está cerrado\"}";
-                    string chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";
-                    if (!File.Exists(chrome)) chrome = @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe";
+                    string chrome = FindChromeExecutablePath();
+                    if (string.IsNullOrEmpty(chrome))
+                    {
+                        return "{\"ok\":false,\"message\":\"No se encontró Google Chrome\"}";
+                    }
                     ProcessStartInfo psi = new ProcessStartInfo(chrome, "--profile-directory=Default --app-id=cinhimbnkkaeohfgghhklpknlkffjgod");
                     psi.UseShellExecute = true;
                     StartDetached(psi);
@@ -1736,9 +1749,7 @@ namespace PCMonitor
                 }
                 if (id == "notepad")
                 {
-                    List<IntPtr> npWins = new List<IntPtr>();
-                    npWins.AddRange(FindVisibleWindowsForProcess("Notepad", null, false));
-                    npWins.AddRange(FindVisibleWindowsForProcess("notepad", null, false));
+                    List<IntPtr> npWins = FindVisibleWindowsForProcess("notepad", null, false);
                     if (npWins.Count > 0)
                     {
                         if (m == "open")
@@ -2477,7 +2488,8 @@ namespace PCMonitor
         private static bool IsExclusiveWriteRoute(string path)
         {
             return path == "/api/pip/hide" || path == "/api/pip/stop" ||
-                   path == "/api/media/playpause" || path == "/api/media/seek" ||
+                   path == "/api/media/playpause" || path == "/api/media/next" ||
+                   path == "/api/media/prev" || path == "/api/media/seek" ||
                    path == "/api/volume" || path == "/api/volume/step" ||
                    path == "/api/volume/mute" || path == "/api/audio/select" ||
                    path == "/api/audio/select-input" ||
@@ -2612,9 +2624,23 @@ namespace PCMonitor
                         else if (path == "/api/widgets")
                         {
                             TouchClient();
+                            long clientSince = 0;
+                            string sinceStr = GetQueryParam(query, "since");
+                            if (!string.IsNullOrEmpty(sinceStr))
+                            {
+                                long.TryParse(sinceStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out clientSince);
+                            }
                             bool useGzip;
-                            byte[] payload = WidgetManager.GetCachedWidgetsBytes(acceptGzip, out useGzip);
-                            WriteHttpResponse(stream, "200 OK", "application/json; charset=utf-8", payload, useGzip, keepAlive, 0, allowedOrigin);
+                            bool notModified;
+                            byte[] payload = WidgetManager.GetCachedWidgetsBytes(acceptGzip, clientSince, out useGzip, out notModified);
+                            if (notModified)
+                            {
+                                WriteHttpResponse(stream, "304 Not Modified", "", new byte[0], false, keepAlive, 0, allowedOrigin);
+                            }
+                            else
+                            {
+                                WriteHttpResponse(stream, "200 OK", "application/json; charset=utf-8", payload, useGzip, keepAlive, 0, allowedOrigin);
+                            }
                         }
                         else if (path == "/api/league")
                         {
@@ -2678,18 +2704,6 @@ namespace PCMonitor
                             else
                             {
                                 SendResponse(stream, "204 No Content", "text/plain", new byte[0], false, keepAlive, 0, allowedOrigin);
-                            }
-                        }
-                        else if (path == "/api/icon/swgoh")
-                        {
-                            byte[] img = GetSwgohIconPng();
-                            if (img != null && img.Length > 0)
-                            {
-                                SendResponse(stream, "200 OK", "image/png", img, false, keepAlive, 3600, allowedOrigin);
-                            }
-                            else
-                            {
-                                SendResponse(stream, "404 Not Found", "text/plain", new byte[0], false, keepAlive, 0, allowedOrigin);
                             }
                         }
                         else if (path == "/api/icon/custom")
@@ -2826,6 +2840,16 @@ namespace PCMonitor
                             else if (path == "/api/media/playpause")
                             {
                                 if (!MediaManager.Control("playpause")) SendMediaKey(VK_MEDIA_PLAY_PAUSE);
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/media/next")
+                            {
+                                if (!MediaManager.Control("next")) SendMediaKey(VK_MEDIA_NEXT_TRACK);
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/media/prev")
+                            {
+                                if (!MediaManager.Control("prev")) SendMediaKey(VK_MEDIA_PREV_TRACK);
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/media/seek")
@@ -3313,34 +3337,35 @@ namespace PCMonitor
 
         private static void WriteHttpResponse(NetworkStream stream, string status, string contentType, byte[] outBody, bool useGzip, bool keepAlive, int cacheSeconds, string allowedOrigin)
         {
-
+            bool isNoBody = status.StartsWith("304 ", StringComparison.Ordinal) || status.StartsWith("204 ", StringComparison.Ordinal);
             string cacheHdr = cacheSeconds > 0
                 ? ("public, max-age=" + cacheSeconds)
                 : "no-cache, no-store, must-revalidate";
             string connHdr = keepAlive
                 ? "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=100\r\n"
                 : "Connection: close\r\n";
-            string gzHdr = useGzip ? "Content-Encoding: gzip\r\n" : "";
-            string varyHdr = useGzip ? "Vary: Accept-Encoding, Origin\r\n" : "Vary: Origin\r\n";
+            string gzHdr = (!isNoBody && useGzip) ? "Content-Encoding: gzip\r\n" : "";
+            string varyHdr = (!isNoBody && useGzip) ? "Vary: Accept-Encoding, Origin\r\n" : "Vary: Origin\r\n";
             string corsHdr = !string.IsNullOrEmpty(allowedOrigin)
                 ? ("Access-Control-Allow-Origin: " + allowedOrigin + "\r\n" +
                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
                    "Access-Control-Allow-Headers: Content-Type, X-PCMonitor-Token\r\n")
                 : "";
+            string bodyHdrs = isNoBody
+                ? ""
+                : ("Content-Type: " + contentType + "\r\n" + gzHdr + "Content-Length: " + outBody.Length + "\r\n");
 
             string headers =
                 "HTTP/1.1 " + status + "\r\n" +
-                "Content-Type: " + contentType + "\r\n" +
-                gzHdr +
+                bodyHdrs +
                 varyHdr +
-                "Content-Length: " + outBody.Length + "\r\n" +
                 "Cache-Control: " + cacheHdr + "\r\n" +
                 corsHdr +
                 "Cross-Origin-Resource-Policy: cross-origin\r\n" +
                 connHdr + "\r\n";
             byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
             stream.Write(headerBytes, 0, headerBytes.Length);
-            if (outBody.Length > 0) stream.Write(outBody, 0, outBody.Length);
+            if (!isNoBody && outBody.Length > 0) stream.Write(outBody, 0, outBody.Length);
             stream.Flush();
         }
 

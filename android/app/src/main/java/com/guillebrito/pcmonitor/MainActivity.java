@@ -42,6 +42,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 import java.io.ByteArrayInputStream;
 import java.util.Collections;
+import java.util.Locale;
 
 /**
  * Fullscreen OLED WebView host for PCMonitor.
@@ -62,7 +63,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long LIGHT_RAMP_MIN_DURATION_MS = 4000L;
     private static final long LIGHT_RAMP_MAX_DURATION_MS = 12000L;
     private static final float LIGHT_RAMP_MS_PER_UNIT = 32000f;
-    private static final long LIGHT_RAMP_STEP_MS = 40L;
+    private static final long LIGHT_RAMP_STEP_MS = 60L;
     private static final long LUX_PUSH_MIN_INTERVAL_MS = 1500L;
     private static final long LUX_PUSH_HEARTBEAT_MS = 8000L;
     private static final float LUX_PUSH_MIN_REL_CHANGE = 0.12f;
@@ -95,7 +96,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long lightRampStartMs = 0L;
     private long lightRampDurationMs = LIGHT_RAMP_MIN_DURATION_MS;
     private long lastUserTouchMs = 0L;
-    private String pendingVoiceSource = "manual";
+    private volatile String pendingVoiceSource = "manual";
     private boolean pendingWidgetVoiceStart = false;
     private boolean batteryReceiverRegistered = false;
     private boolean powerReceiverRegistered = false;
@@ -355,24 +356,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             handleExitBackPress();
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            try {
-                webView.evaluateJavascript(
-                        "(function(){return !!(window.handleAndroidBackButton && window.handleAndroidBackButton());})()",
-                        new ValueCallback<String>() {
-                            @Override
-                            public void onReceiveValue(String value) {
-                                if (isFinishing() || isDestroyed()) return;
-                                if ("true".equals(value)) {
-                                    lastBackPressMs = 0L;
-                                    return;
-                                }
-                                handleExitBackPress();
+        try {
+            webView.evaluateJavascript(
+                    "(function(){return !!(window.handleAndroidBackButton && window.handleAndroidBackButton());})()",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if (isFinishing() || isDestroyed()) return;
+                            if ("true".equals(value)) {
+                                lastBackPressMs = 0L;
+                                return;
                             }
-                        });
-                return;
-            } catch (Exception ignored) {
-            }
+                            handleExitBackPress();
+                        }
+                    });
+            return;
+        } catch (Exception ignored) {
         }
         handleExitBackPress();
     }
@@ -438,7 +437,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         String autoIr = intent.getStringExtra("tv_auto_ir");
         if (autoIr != null) {
-            String norm = autoIr.trim().toLowerCase();
+            String norm = autoIr.trim().toLowerCase(Locale.US);
             if ("off".equals(norm) || "on".equals(norm)) {
                 intent.removeExtra("tv_auto_ir");
                 bridge.sendTvAutoPower(norm, true);
@@ -523,19 +522,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean isScreenInteractive() {
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm == null) return true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                return pm.isInteractive();
-            }
-            return isScreenOnLegacy(pm);
+            return pm == null || pm.isInteractive();
         } catch (Exception ignored) {
             return true;
         }
-    }
-
-    @SuppressWarnings("deprecation")
-    private boolean isScreenOnLegacy(PowerManager pm) {
-        return pm.isScreenOn();
     }
 
     public void scheduleDisconnectSleep(int seconds) {
@@ -591,7 +581,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             bridge.notifyStandbyBlackout(true);
         }
         try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)) {
+            if (Settings.System.canWrite(this)) {
                 SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 if (!prefs.contains(KEY_SAVED_SCREEN_TIMEOUT)) {
                     int currentTimeout = Settings.System.getInt(
@@ -615,7 +605,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 prefs.edit().remove(KEY_SAVED_SCREEN_TIMEOUT).apply();
                 return;
             }
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)) {
+            if (Settings.System.canWrite(this)) {
                 Settings.System.putInt(
                         getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, saved);
                 prefs.edit().remove(KEY_SAVED_SCREEN_TIMEOUT).commit();
@@ -730,7 +720,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         syncProximitySensor();
         syncLightSensor();
-        if (lightLastRawLux >= 0f && !inStandbyBlackout && bridge != null) {
+        if (lightRegistered && lightLastRawLux >= 0f && !inStandbyBlackout && bridge != null) {
             maybePushAmbientLuxToPc(lightLastRawLux, true);
         }
         maybeStartPendingWidgetVoice();
@@ -739,13 +729,14 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onPause() {
         isResumed = false;
+        boolean interactive = isScreenInteractive();
         mainHandler.removeCallbacks(widgetVoiceStartRunnable);
         unregisterProximitySensor();
         unregisterLightSensor();
         if (bridge != null) {
             bridge.stopVoiceCommand();
         }
-        if (!isScreenInteractive()) {
+        if (!interactive) {
             mainHandler.removeCallbacks(disconnectSleepRunnable);
             sleepScheduled = false;
         }
@@ -763,9 +754,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             webView.onPause();
             webView.pauseTimers();
         }
-        try {
-            PCMonitorWidgetProvider.requestRefresh(getApplicationContext());
-        } catch (Exception ignored) {
+        if (interactive) {
+            try {
+                PCMonitorWidgetProvider.requestRefresh(getApplicationContext());
+            } catch (Exception ignored) {
+            }
         }
         super.onPause();
     }
@@ -1089,16 +1082,6 @@ public class MainActivity extends Activity implements SensorEventListener {
                 ? pendingSource.trim()
                 : "manual";
         pendingVoiceSource = src;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            if (bridge != null) {
-                if ("phonemic".equals(src)) {
-                    bridge.startPhoneMic();
-                } else {
-                    bridge.startVoiceCommand(src);
-                }
-            }
-            return;
-        }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -1159,9 +1142,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     protected void onDestroy() {
         unregisterProximitySensor();
         unregisterLightSensor();
-        mainHandler.removeCallbacks(disconnectSleepRunnable);
-        mainHandler.removeCallbacks(restoreTimeoutRunnable);
-        mainHandler.removeCallbacks(widgetVoiceStartRunnable);
+        mainHandler.removeCallbacksAndMessages(null);
         restoreScreenOffTimeout();
         synchronized (wakeLockGuard) {
             if (wakeLock != null) {
@@ -1170,6 +1151,13 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
                 wakeLock = null;
             }
+        }
+        if (batteryReceiverRegistered) {
+            try {
+                unregisterReceiver(batteryReceiver);
+            } catch (Exception ignored) {
+            }
+            batteryReceiverRegistered = false;
         }
         if (powerReceiverRegistered) {
             try {

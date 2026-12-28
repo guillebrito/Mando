@@ -88,7 +88,7 @@ namespace PCMonitor
                 DemoSimulator.SetEnabled(on);
                 AppConfig.DemoMode = on;
                 AppConfig.Save(Program.BaseDir);
-                StatusWin.SyncDemoUi();
+                if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.SyncDemoUi();
             };
             TrayMenu.Items.Add(DemoMenuItem);
 
@@ -98,17 +98,17 @@ namespace PCMonitor
             StartupMenuItem.Click += delegate
             {
                 Program.SetStartupEnabled(StartupMenuItem.Checked);
-                StatusWin.SyncStartupCheckbox();
+                if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.SyncStartupCheckbox();
             };
             TrayMenu.Items.Add(StartupMenuItem);
 
             ThemeMenuItem = new ToolStripMenuItem("Tema");
             ThemeSlateItem = new ToolStripMenuItem("Matte Slate (Técnico)");
-            ThemeSlateItem.Click += delegate { StatusWin.SelectAppTheme("slate"); };
+            ThemeSlateItem.Click += delegate { if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.SelectAppTheme("slate"); };
             ThemeMossItem = new ToolStripMenuItem("Moss Carbon (Verde)");
-            ThemeMossItem.Click += delegate { StatusWin.SelectAppTheme("moss"); };
+            ThemeMossItem.Click += delegate { if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.SelectAppTheme("moss"); };
             ThemeStealthItem = new ToolStripMenuItem("Midnight Stealth (Noche)");
-            ThemeStealthItem.Click += delegate { StatusWin.SelectAppTheme("stealth"); };
+            ThemeStealthItem.Click += delegate { if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.SelectAppTheme("stealth"); };
             ThemeMenuItem.DropDownItems.Add(ThemeSlateItem);
             ThemeMenuItem.DropDownItems.Add(ThemeMossItem);
             ThemeMenuItem.DropDownItems.Add(ThemeStealthItem);
@@ -173,7 +173,6 @@ namespace PCMonitor
         public void ShowMainWindow()
         {
             if (StatusWin == null || StatusWin.IsDisposed) return;
-            StatusWin.RefreshInfo();
             StatusWin.SyncDemoUi();
             if (!StatusWin.Visible)
             {
@@ -184,6 +183,7 @@ namespace PCMonitor
                 StatusWin.WindowState = FormWindowState.Normal;
             }
             StatusWin.Activate();
+            StatusWin.RefreshInfo();
         }
 
         public void ExitApp()
@@ -208,6 +208,7 @@ namespace PCMonitor
             }
             if (Exiting) return;
             Exiting = true;
+            if (ActiveInstance == this) ActiveInstance = null;
             Program.AllowExit = true;
             if (StatusWin != null && !StatusWin.IsDisposed)
             {
@@ -221,7 +222,12 @@ namespace PCMonitor
             }
             Program.ShutdownAll();
             try { DisplayBrightnessManager.Shutdown(); } catch { }
-            try { if (StatusWin != null && !StatusWin.IsDisposed) StatusWin.Close(); } catch { }
+            if (StatusWin != null)
+            {
+                try { if (!StatusWin.IsDisposed && StatusWin.IsHandleCreated) StatusWin.Close(); } catch { }
+                try { if (!StatusWin.IsDisposed) StatusWin.Dispose(); } catch { }
+                StatusWin = null;
+            }
             try { if (Hotkeys != null) { Hotkeys.Dispose(); Hotkeys = null; } } catch { }
             if (openItemFont != null)
             {

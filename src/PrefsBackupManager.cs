@@ -54,8 +54,8 @@ namespace PCMonitor
                 {
                     return "{\"ok\":false,\"error\":\"JSON invalido\"}";
                 }
-                byte[] bytes = new UTF8Encoding(false).GetBytes(trimmed);
-                if (bytes.Length >= MaxBackupBytes)
+                int byteLen = Encoding.UTF8.GetByteCount(trimmed);
+                if (byteLen >= MaxBackupBytes)
                 {
                     return "{\"ok\":false,\"error\":\"Tamano excede 256 KB\"}";
                 }

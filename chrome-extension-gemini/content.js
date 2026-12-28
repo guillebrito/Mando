@@ -4,9 +4,14 @@
   var HASH_PREFIX = '#pcmon_q=';
   var STORAGE_KEY = 'pcmon_pending_gemini_q';
   var PENDING_TTL_MS = 45000;
-  var lastSubmittedSig = '';
+  var lastSubmittedQuery = '';
+  var lastSubmittedAt = 0;
   var activeTimer = null;
   var activeObserver = null;
+  var activeObserverThrottle = null;
+  var activeSubmitDelayTimer = null;
+  var activeSendTimer = null;
+  var domReadyBound = false;
 
   function safeDecode(raw) {
     try {
@@ -103,27 +108,48 @@
     return isVisible(btn);
   }
 
+  function isExcludedSendLabel(btn) {
+    var label = String((btn && btn.getAttribute && btn.getAttribute('aria-label')) || '').toLowerCase();
+    if (!label) return false;
+    return label.indexOf('stop') !== -1
+      || label.indexOf('detener') !== -1
+      || label.indexOf('cancel') !== -1
+      || label.indexOf('edit') !== -1
+      || label.indexOf('editar') !== -1
+      || label.indexOf('copy') !== -1
+      || label.indexOf('copiar') !== -1;
+  }
+
   function findSendButton() {
-    var selectors = [
+    var strictSelectors = [
       'button.send-button',
       'button[data-test-id="send-button"]',
       'button[aria-label*="Enviar"]',
       'button[aria-label*="Send"]',
-      'button[aria-label*="mensaje"]',
-      'button[aria-label*="message"]',
-      'button[aria-label*="prompt"]',
+      'button[aria-label*="Submit"]',
       'button.submit'
     ];
-    for (var i = 0; i < selectors.length; i++) {
-      var list = document.querySelectorAll(selectors[i]);
+    for (var i = 0; i < strictSelectors.length; i++) {
+      var list = document.querySelectorAll(strictSelectors[i]);
       for (var j = 0; j < list.length; j++) {
-        if (isButtonEnabled(list[j])) return list[j];
+        if (isButtonEnabled(list[j]) && !isExcludedSendLabel(list[j])) return list[j];
       }
     }
     var icons = document.querySelectorAll('mat-icon[fonticon="send"], mat-icon[data-mat-icon-name="send"]');
     for (var k = 0; k < icons.length; k++) {
       var parentBtn = icons[k].closest('button');
-      if (isButtonEnabled(parentBtn)) return parentBtn;
+      if (isButtonEnabled(parentBtn) && !isExcludedSendLabel(parentBtn)) return parentBtn;
+    }
+    var fallbackSelectors = [
+      'button[aria-label*="mensaje"]',
+      'button[aria-label*="message"]',
+      'button[aria-label*="prompt"]'
+    ];
+    for (var f = 0; f < fallbackSelectors.length; f++) {
+      var flist = document.querySelectorAll(fallbackSelectors[f]);
+      for (var m = 0; m < flist.length; m++) {
+        if (isButtonEnabled(flist[m]) && !isExcludedSendLabel(flist[m])) return flist[m];
+      }
     }
     return null;
   }
@@ -132,6 +158,18 @@
     if (activeTimer) {
       clearInterval(activeTimer);
       activeTimer = null;
+    }
+    if (activeObserverThrottle) {
+      clearTimeout(activeObserverThrottle);
+      activeObserverThrottle = null;
+    }
+    if (activeSubmitDelayTimer) {
+      clearTimeout(activeSubmitDelayTimer);
+      activeSubmitDelayTimer = null;
+    }
+    if (activeSendTimer) {
+      clearInterval(activeSendTimer);
+      activeSendTimer = null;
     }
     if (activeObserver) {
       try { activeObserver.disconnect(); } catch (e) {}
@@ -185,22 +223,28 @@
   }
 
   function clickSendOrEnter(editor) {
+    if (activeSendTimer) {
+      clearInterval(activeSendTimer);
+      activeSendTimer = null;
+    }
     var attempts = 0;
     var maxAttempts = 30; // 30 * 150ms = 4.5s
-    var sendTimer = setInterval(function () {
+    activeSendTimer = setInterval(function () {
       attempts++;
       var btn = findSendButton();
       if (btn) {
-        clearInterval(sendTimer);
+        clearInterval(activeSendTimer);
+        activeSendTimer = null;
         btn.click();
         return;
       }
       if (attempts >= maxAttempts) {
-        clearInterval(sendTimer);
+        clearInterval(activeSendTimer);
+        activeSendTimer = null;
         try {
           editor.focus();
-          editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-          editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
         } catch (e) {}
       }
     }, 150);
@@ -208,13 +252,14 @@
 
   function startSubmittingQuery(query) {
     if (!query) return;
-    var sig = query + '|' + Math.floor(Date.now() / 3000);
-    if (sig === lastSubmittedSig) return;
-    lastSubmittedSig = sig;
+    var now = Date.now();
+    if (query === lastSubmittedQuery && (now - lastSubmittedAt) < 3000) return;
+    lastSubmittedQuery = query;
+    lastSubmittedAt = now;
 
     stopWaiters();
     var handled = false;
-    var startedAt = Date.now();
+    var startedAt = now;
     var timeoutMs = 20000;
 
     function trySubmit() {
@@ -228,7 +273,8 @@
       }
       handled = true;
       stopWaiters();
-      setTimeout(function () {
+      activeSubmitDelayTimer = setTimeout(function () {
+        activeSubmitDelayTimer = null;
         var liveEditor = findPromptEditor() || editor;
         clearPendingQuery();
         insertTextIntoEditor(liveEditor, query);
@@ -236,16 +282,24 @@
       }, 350);
     }
 
+    function scheduleTrySubmit() {
+      if (handled || activeObserverThrottle) return;
+      activeObserverThrottle = setTimeout(function () {
+        activeObserverThrottle = null;
+        trySubmit();
+      }, 80);
+    }
+
     trySubmit();
     if (!handled) {
       var root = document.documentElement || document.body;
       if (root) {
-        activeObserver = new MutationObserver(trySubmit);
+        activeObserver = new MutationObserver(scheduleTrySubmit);
         try {
           activeObserver.observe(root, { childList: true, subtree: true });
         } catch (e) {}
       }
-      activeTimer = setInterval(trySubmit, 200);
+      activeTimer = setInterval(trySubmit, 250);
     }
   }
 
@@ -258,9 +312,13 @@
     if (!pending) return;
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function () {
-        startSubmittingQuery(loadPendingQuery() || pending);
-      }, { once: true });
+      if (!domReadyBound) {
+        domReadyBound = true;
+        document.addEventListener('DOMContentLoaded', function () {
+          domReadyBound = false;
+          startSubmittingQuery(loadPendingQuery() || pending);
+        }, { once: true });
+      }
     } else {
       startSubmittingQuery(pending);
     }
@@ -269,4 +327,5 @@
   // Capture immediately at document_start before Angular routers or /app -> /u/0/app redirects strip the hash.
   captureAndRun();
   window.addEventListener('hashchange', captureAndRun);
+  window.addEventListener('pagehide', stopWaiters);
 })();

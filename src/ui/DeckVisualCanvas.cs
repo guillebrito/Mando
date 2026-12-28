@@ -486,48 +486,58 @@ namespace PCMonitor
 
             if (BezelRect.IsEmpty) return;
 
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-            // Outer phone bezel
-            using (GraphicsPath bezelPath = ThemeHelper.CreateRoundedRect(BezelRect, Palette.CardRadius))
+            SmoothingMode prevSmooth = g.SmoothingMode;
+            PixelOffsetMode prevOffset = g.PixelOffsetMode;
+            try
             {
-                using (SolidBrush b = new SolidBrush(Palette.Bg))
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                // Outer phone bezel
+                using (GraphicsPath bezelPath = ThemeHelper.CreateRoundedRect(BezelRect, Palette.CardRadius))
                 {
-                    g.FillPath(b, bezelPath);
+                    using (SolidBrush b = new SolidBrush(Palette.Bg))
+                    {
+                        g.FillPath(b, bezelPath);
+                    }
+                    using (Pen p = new Pen(Palette.BorderStrong, 1f))
+                    {
+                        g.DrawPath(p, bezelPath);
+                    }
                 }
-                using (Pen p = new Pen(Palette.BorderStrong, 1f))
+
+                // Left panel (media player or slim rail)
+                if (_collapsedPreview)
                 {
-                    g.DrawPath(p, bezelPath);
+                    DrawCollapsedRail(g, LeftPanelRect);
+                }
+                else
+                {
+                    DrawExpandedPlayer(g, LeftPanelRect);
+                }
+
+                // Right panel (grid)
+                DrawRightGridPanel(g, RightPanelRect);
+
+                // Bottom swipe dots indicator
+                DrawSwipeDots(g, BezelRect);
+
+                // Hidden/disabled tray strip
+                if (!HiddenStripRect.IsEmpty && HiddenChips.Count > 0)
+                {
+                    DrawHiddenStrip(g);
+                }
+
+                // Floating drag ghost tile
+                if (IsDragging && DragSourceSlot >= 0 && DragSourceSlot < TileSlots.Count)
+                {
+                    DrawDragGhost(g, TileSlots[DragSourceSlot]);
                 }
             }
-
-            // Left panel (media player or slim rail)
-            if (_collapsedPreview)
+            finally
             {
-                DrawCollapsedRail(g, LeftPanelRect);
-            }
-            else
-            {
-                DrawExpandedPlayer(g, LeftPanelRect);
-            }
-
-            // Right panel (grid)
-            DrawRightGridPanel(g, RightPanelRect);
-
-            // Bottom swipe dots indicator
-            DrawSwipeDots(g, BezelRect);
-
-            // Hidden/disabled tray strip
-            if (!HiddenStripRect.IsEmpty && HiddenChips.Count > 0)
-            {
-                DrawHiddenStrip(g);
-            }
-
-            // Floating drag ghost tile
-            if (IsDragging && DragSourceSlot >= 0 && DragSourceSlot < TileSlots.Count)
-            {
-                DrawDragGhost(g, TileSlots[DragSourceSlot]);
+                g.SmoothingMode = prevSmooth;
+                g.PixelOffsetMode = prevOffset;
             }
         }
 
@@ -761,12 +771,13 @@ namespace PCMonitor
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
             // Empty placeholder slots
+            int emptyRad = Palette.ControlRadius > 0 ? Palette.ControlRadius : 8;
             for (int i = 0; i < EmptySlots.Count; i++)
             {
                 Rectangle er = EmptySlots[i];
-                using (GraphicsPath ep = ThemeHelper.CreateRoundedRect(er, 8))
-                using (SolidBrush eb = new SolidBrush(Color.FromArgb(26, 30, 37)))
-                using (Pen epen = new Pen(Color.FromArgb(37, 42, 52), 1f))
+                using (GraphicsPath ep = ThemeHelper.CreateRoundedRect(er, emptyRad))
+                using (SolidBrush eb = new SolidBrush(Palette.Bg))
+                using (Pen epen = new Pen(Palette.Border, 1f))
                 {
                     epen.DashStyle = DashStyle.Dot;
                     g.FillPath(eb, ep);
@@ -806,7 +817,7 @@ namespace PCMonitor
 
             if (isDragSource)
             {
-                fill = Color.FromArgb(22, 25, 31);
+                fill = Palette.Bg;
                 border = Palette.BorderStrong;
                 borderWidth = 1f;
             }
@@ -835,6 +846,10 @@ namespace PCMonitor
                 borderWidth = 1f;
             }
 
+            Color customCol = (!isDragSource && btn != null && !string.IsNullOrEmpty(btn.Color))
+                ? UiPalette.TryParseHexColor(btn.Color, Color.Empty)
+                : Color.Empty;
+
             int tileRad = Palette.ControlRadius > 0 ? Palette.ControlRadius : radius;
             using (GraphicsPath path = ThemeHelper.CreateRoundedRect(r, tileRad))
             {
@@ -844,21 +859,17 @@ namespace PCMonitor
                 }
 
                 // Bottom accent color bar if custom hex color is set
-                if (!isDragSource && btn != null && !string.IsNullOrEmpty(btn.Color))
+                if (!customCol.IsEmpty)
                 {
-                    Color customCol = UiPalette.TryParseHexColor(btn.Color, Color.Empty);
-                    if (!customCol.IsEmpty)
+                    Color barCol = isGhost ? Color.FromArgb(210, customCol.R, customCol.G, customCol.B) : customCol;
+                    int barInset = 8;
+                    if (r.Width > barInset * 2 + 6)
                     {
-                        Color barCol = isGhost ? Color.FromArgb(210, customCol.R, customCol.G, customCol.B) : customCol;
-                        int barInset = 8;
-                        if (r.Width > barInset * 2 + 6)
+                        Rectangle barR = new Rectangle(r.X + barInset, r.Bottom - 5, r.Width - barInset * 2, 3);
+                        using (GraphicsPath bp = ThemeHelper.CreateRoundedRect(barR, 1))
+                        using (SolidBrush bb = new SolidBrush(barCol))
                         {
-                            Rectangle barR = new Rectangle(r.X + barInset, r.Bottom - 5, r.Width - barInset * 2, 3);
-                            using (GraphicsPath bp = ThemeHelper.CreateRoundedRect(barR, 1))
-                            using (SolidBrush bb = new SolidBrush(barCol))
-                            {
-                                g.FillPath(bb, bp);
-                            }
+                            g.FillPath(bb, bp);
                         }
                     }
                 }
@@ -891,7 +902,7 @@ namespace PCMonitor
             // Compute icon & label layout
             bool showLabel = (r.Height >= 40 && r.Width >= 34);
             int labelH = showLabel ? 17 : 0;
-            int bottomBarPad = (!string.IsNullOrEmpty(btn.Color) && !UiPalette.TryParseHexColor(btn.Color, Color.Empty).IsEmpty) ? 5 : 2;
+            int bottomBarPad = !customCol.IsEmpty ? 5 : 2;
             int topPad = 4;
 
             int availIconH = r.Height - topPad - labelH - bottomBarPad - 2;
@@ -909,28 +920,33 @@ namespace PCMonitor
             Bitmap png = GetCachedIcon(btn);
             if (png != null)
             {
-                InterpolationMode prevInterp = g.InterpolationMode;
+                GraphicsState gState = g.Save();
                 try
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    if (isGhost)
+                    int iconRadius = Math.Max(4, iconSize / 4);
+                    using (GraphicsPath iconClip = ThemeHelper.CreateRoundedRect(iconRect, iconRadius))
                     {
-                        ColorMatrix cm = new ColorMatrix();
-                        cm.Matrix33 = 0.85f;
-                        using (ImageAttributes ia = new ImageAttributes())
+                        g.SetClip(iconClip, CombineMode.Intersect);
+                        if (isGhost)
                         {
-                            ia.SetColorMatrix(cm);
-                            g.DrawImage(png, iconRect, 0, 0, png.Width, png.Height, GraphicsUnit.Pixel, ia);
+                            ColorMatrix cm = new ColorMatrix();
+                            cm.Matrix33 = 0.85f;
+                            using (ImageAttributes ia = new ImageAttributes())
+                            {
+                                ia.SetColorMatrix(cm);
+                                g.DrawImage(png, iconRect, 0, 0, png.Width, png.Height, GraphicsUnit.Pixel, ia);
+                            }
                         }
-                    }
-                    else
-                    {
-                        g.DrawImage(png, iconRect);
+                        else
+                        {
+                            g.DrawImage(png, iconRect);
+                        }
                     }
                 }
                 finally
                 {
-                    g.InterpolationMode = prevInterp;
+                    g.Restore(gState);
                 }
             }
             else
@@ -1185,7 +1201,7 @@ namespace PCMonitor
                 }
                 else if (key == "volmute" || icon == "volmute")
                 {
-                    DrawSpeakerCore(g, x, y, w * 0.86f, h, pen, brush);
+                    DrawSpeakerCore(g, x, y, w * 0.86f, h, brush);
                     g.DrawLine(pen, x + w * 0.68f, cy - h * 0.16f, x + w * 0.92f, cy + h * 0.16f);
                     g.DrawLine(pen, x + w * 0.92f, cy - h * 0.16f, x + w * 0.68f, cy + h * 0.16f);
                 }
@@ -1265,7 +1281,10 @@ namespace PCMonitor
                         g.DrawPath(pen, op);
                     }
                     Rectangle inner = new Rectangle(outer.Right - Math.Max(6, (int)(w * 0.38f)) - 2, outer.Bottom - Math.Max(5, (int)(h * 0.30f)) - 2, Math.Max(6, (int)(w * 0.38f)), Math.Max(5, (int)(h * 0.30f)));
-                    g.FillRectangle(brush, inner);
+                    using (GraphicsPath ip = ThemeHelper.CreateRoundedRect(inner, 1))
+                    {
+                        g.FillPath(brush, ip);
+                    }
                 }
                 else if (key == "phone_dim" || icon == "phone_dim")
                 {
@@ -1509,12 +1528,12 @@ namespace PCMonitor
             {
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
-                DrawSpeakerCore(g, x, y, s, s, pen, brush);
+                DrawSpeakerCore(g, x, y, s, s, brush);
                 g.DrawArc(pen, x + s * 0.50f, y + s * 0.24f, s * 0.40f, s * 0.52f, -55, 110);
             }
         }
 
-        private void DrawSpeakerCore(Graphics g, float x, float y, float w, float h, Pen pen, SolidBrush brush)
+        private void DrawSpeakerCore(Graphics g, float x, float y, float w, float h, SolidBrush brush)
         {
             PointF[] spk = new PointF[]
             {
@@ -1629,7 +1648,7 @@ namespace PCMonitor
                     }
                 }
 
-                if (IsDragging)
+                if (IsDragging && e.Location != DragCurrentPt)
                 {
                     DragCurrentPt = e.Location;
                     DropTargetSlot = FindDropTargetSlot(e.Location);

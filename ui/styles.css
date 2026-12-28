@@ -469,14 +469,6 @@
     #pageWeather:not(.weather-anim-active) *::after {
       animation-play-state: paused !important;
     }
-    body.app-hidden .player-card.is-playing .player-eq i,
-    body.app-hidden .match-top .live-tag::before,
-    body.app-hidden .sk-line,
-    body.standby-blackout .player-card.is-playing .player-eq i,
-    body.standby-blackout .match-top .live-tag::before,
-    body.standby-blackout .sk-line {
-      animation-play-state: paused !important;
-    }
     .pet-click { cursor: pointer; pointer-events: bounding-box; }
     @keyframes petHop {
       0%, 100% { transform: translateY(0px); }
@@ -1864,11 +1856,6 @@
 
     .player-card.is-playing {
       border-color: var(--border-strong);
-    }
-
-    /* Flat Matte Slate: hide blurred ambient backdrop */
-    .player-backdrop {
-      display: none;
     }
 
     .player-expanded {
@@ -6027,6 +6014,9 @@
     body.app-hidden *,
     body.app-hidden *::before,
     body.app-hidden *::after,
+    body.standby-blackout *,
+    body.standby-blackout *::before,
+    body.standby-blackout *::after,
     body.eco-mode .player-eq i {
       animation-play-state: paused !important;
     }
@@ -6143,7 +6133,6 @@
   flex-shrink: 0;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
-.hdr-right-group { min-width: 0; }
 #fpsBadge { flex-shrink: 1; min-width: 0; max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 8px; padding-right: 8px; font-size: 11px; }
 .sess-open-btn:active { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text-primary); }
 .sessions-modal-box {
@@ -6665,9 +6654,6 @@
 }
 .game-card.is-running .game-running-pill {
   display: inline-flex;
-}
-body.app-hidden .game-running-pill::before {
-  animation-play-state: paused !important;
 }
 
 /* Unified IR Remote Modal (TV Philips + Aire Philco/Gree) */
@@ -7744,8 +7730,8 @@ body.app-hidden .game-running-pill::before {
   display: block;
   width: 18px;
   height: 15px;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   flex-shrink: 0;
 }
 #hiveEdgeLabel {
@@ -7858,8 +7844,8 @@ body.app-hidden .game-running-pill::before {
   display: block;
   width: 52px;
   height: 56px;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 .hive-home-alert {
   position: absolute;
@@ -7906,7 +7892,6 @@ body.app-hidden .game-running-pill::before {
   background: rgba(24, 18, 5, 0.78);
   color: #fde68a;
   border: 1px solid rgba(251, 191, 36, 0.60);
-  white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
@@ -7956,8 +7941,8 @@ body.app-hidden .game-running-pill::before {
   display: block;
   width: 46px;
   height: 50px;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   transform-origin: 50% 92%;
   animation: hiveFlowerSway 4.2s ease-in-out infinite;
 }
@@ -8020,8 +8005,8 @@ body.app-hidden .game-running-pill::before {
   display: block;
   width: 52px;
   height: 42px;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   opacity: 1;
   transform: scale(1);
   transition: opacity 320ms var(--ease-out), transform 340ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
@@ -8113,17 +8098,6 @@ body.app-hidden .game-running-pill::before {
   opacity: 0.45;
 }
 
-body.app-hidden .hive-edge-dot,
-body.standby-blackout .hive-edge-dot,
-body.app-hidden .hive-nest-canvas,
-body.standby-blackout .hive-nest-canvas,
-body.app-hidden .hive-home-alert,
-body.standby-blackout .hive-home-alert,
-body.app-hidden .hive-edge-alert,
-body.standby-blackout .hive-edge-alert {
-  animation-play-state: paused !important;
-}
-
 /* ==================== COLMENA INFO MODAL ==================== */
 .hive-info-modal-bg {
   z-index: 95;
@@ -8157,8 +8131,8 @@ body.standby-blackout .hive-edge-alert {
 .hive-info-canvas {
   width: 34px;
   height: 36px;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   flex-shrink: 0;
   filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.45));
 }

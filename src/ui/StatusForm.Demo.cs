@@ -49,6 +49,7 @@ namespace PCMonitor
         private Label DemoSummaryBodyLbl;
 
         private bool SuppressDemoEvent = false;
+        private int LastSyncedDemoBadgeState = -1;
 
         private void BuildTabDemo(Panel tab)
         {
@@ -307,7 +308,7 @@ namespace PCMonitor
             DemoColumn.SuspendLayout();
             try
             {
-                DemoColumn.Location = new Point(24, 24);
+                DemoColumn.Location = new Point(24 + DemoRootTab.AutoScrollPosition.X, 24 + DemoRootTab.AutoScrollPosition.Y);
                 DemoColumn.Width = colW;
 
                 int y = 0;
@@ -429,6 +430,9 @@ namespace PCMonitor
         private void UpdateDemoStateBadge(bool on)
         {
             if (DemoStateBadge == null || DemoStateBadgeLbl == null) return;
+            int stateVal = on ? 1 : 0;
+            if (LastSyncedDemoBadgeState == stateVal) return;
+            LastSyncedDemoBadgeState = stateVal;
             Color bg = on ? Palette.OkBg : Palette.Elevated;
             DemoStateBadge.BackColor = bg;
             DemoStateBadge.FillColor = bg;
@@ -526,6 +530,7 @@ namespace PCMonitor
             if (DemoSummaryHeadingLbl != null) DemoSummaryHeadingLbl.ForeColor = Palette.TextSecondary;
             if (DemoSummaryBodyLbl != null) DemoSummaryBodyLbl.ForeColor = Palette.Muted;
 
+            LastSyncedDemoBadgeState = -1;
             UpdateDemoStateBadge(DemoSimulator.Enabled);
         }
 

@@ -965,11 +965,6 @@
       return bestGame ? { game: bestGame, score: bestScore } : null;
     }
 
-    function findVoiceGameByTarget(targetNorm) {
-      const hit = findVoiceGameMatch(targetNorm, '', '');
-      return hit ? hit.game : null;
-    }
-
     function findBuiltinAppByVoiceTarget(targetNorm, rawBeforeArticle) {
       if (!targetNorm) return null;
       const builtinKeys = Object.keys(VOICE_APP_ALIASES);
@@ -1740,10 +1735,19 @@
         const q = String(queryText || '').trim();
         if (!q) return { ok: false, message: 'Falta qué buscar en ' + label };
         apiFetch('/api/search?engine=' + encodeURIComponent(engine) + '&q=' + encodeURIComponent(q), { method: 'POST' })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            if (d && d.message && !voiceIsListening && !voiceDangerTimer) {
-              setVoiceOverlayState(d.ok === false ? 'error' : 'ok', d.ok === false ? 'No disponible' : 'Listo', d.message, '', 2400);
+          .then(function (r) {
+            return r.json().catch(function () { return null; }).then(function (d) {
+              return { ok: r.ok, d: d };
+            });
+          })
+          .then(function (res) {
+            const d = res && res.d;
+            if (!voiceIsListening && !voiceDangerTimer) {
+              if (res && res.ok && d && d.ok !== false) {
+                if (d.message) setVoiceOverlayState('ok', 'Listo', d.message, '', 2400);
+              } else {
+                setVoiceOverlayState('error', 'No disponible', (d && d.message) ? d.message : ('No se pudo buscar en ' + label), 'Cerrar', 2600);
+              }
             }
           })
           .catch(function () {
@@ -1997,13 +2001,6 @@
       }
 
       return null;
-    }
-
-    function parseAndExecuteVoiceCommand(rawText) {
-      const m = matchVoiceCommand(rawText);
-      if (!m) return { matched: false, ok: false, message: 'No entendí: ' + rawText };
-      const res = m.run() || { ok: true, message: rawText };
-      return { matched: true, ok: res.ok !== false, danger: !!res.danger, message: res.message || rawText };
     }
 
     // ==================== NATIVE / WEB VOICE STATE PIPELINE ====================

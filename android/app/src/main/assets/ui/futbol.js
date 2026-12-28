@@ -751,7 +751,7 @@
     }
 
     function loadHiddenMatchesByTab() {
-      const map = { arg: new Set(), boca: new Set(), selecciones: new Set(), europa: new Set() };
+      const map = { arg: new Set(), boca: new Set(), selecciones: new Set(), europa: new Set(), otros: new Set() };
       try {
         const raw = localStorage.getItem(HIDDEN_MATCHES_KEY);
         if (raw) {
@@ -2312,39 +2312,32 @@
           theme = 'fav';
         }
       }
-      const trophySlug = opts.trophySlug || 'arg.1';
       const tourneyTxt = [opts.tournamentName || 'Campeón', opts.scoreLine || ''].filter(Boolean).join(' · ');
 
       const cfgMap = {
         boca: {
           badge: '💙💛 ¡BOCA CAMPEÓN! 💙💛',
-          motif: '🏟️ LA BOMBONERA DE FIESTA · ⭐ ¡DALE CAMPEÓN, DALE BOOO! ⭐',
-          colors: ['#facc15', '#0033a0', '#fef08a', '#60a5fa']
+          motif: '🏟️ LA BOMBONERA DE FIESTA · ⭐ ¡DALE CAMPEÓN, DALE BOOO! ⭐'
         },
         arg: {
           badge: '🇦🇷 ☀️ ¡ARGENTINA CAMPEÓN! ☀️ 🇦🇷',
-          motif: '⭐⭐⭐ ¡MUCHACHOS, OTRA VEZ CAMPEONES! · ¡VAMOS ARGENTINA! 🏆',
-          colors: ['#38bdf8', '#ffffff', '#facc15', '#7dd3fc']
+          motif: '⭐⭐⭐ ¡MUCHACHOS, OTRA VEZ CAMPEONES! · ¡VAMOS ARGENTINA! 🏆'
         },
         smt: {
           badge: '❤️🤍 ¡EL SANTO CAMPEÓN! ❤️🤍',
-          motif: '🏟️ LA CIUDADELA DE FIESTA · ¡DALE CIRUJA CAMPEÓN! 🔥',
-          colors: ['#ef4444', '#ffffff', '#fca5a5', '#f87171']
+          motif: '🏟️ LA CIUDADELA DE FIESTA · ¡DALE CIRUJA CAMPEÓN! 🔥'
         },
         miami: {
           badge: '🩷🖤 ¡INTER MIAMI CAMPEÓN! 🩷🖤',
-          motif: '🏟️ ¡CAMPEÓN EN MIAMI! ⭐',
-          colors: ['#F472B6', '#18181B', '#FBCFE8', '#FFFFFF']
+          motif: '🏟️ ¡CAMPEÓN EN MIAMI! ⭐'
         },
         fav: {
           badge: `⭐ ¡${String(teamName).toUpperCase()} CAMPEÓN! ⭐`,
-          motif: '🏆 ¡TU EQUIPO ES CAMPEÓN! ⭐',
-          colors: ['#5A9BF6', '#93C5FD', '#FACC15', '#FFFFFF']
+          motif: '🏆 ¡TU EQUIPO ES CAMPEÓN! ⭐'
         },
         default: {
           badge: '🏆 ¡CAMPEÓN! 🏆',
-          motif: '✨ NUEVO CAMPEÓN CORONADO ✨',
-          colors: ['#facc15', '#fef08a', '#f59e0b', '#ffffff']
+          motif: '✨ NUEVO CAMPEÓN CORONADO ✨'
         }
       };
       const cfg = cfgMap[theme] || cfgMap.default;
@@ -3264,7 +3257,8 @@
       const rowsHtml = entries.map((e, i) => {
         const tm = e.team || {};
         const tmId = String(tm.id || '');
-        const isFav = tmId === '5' || tmId === '202' || /boca|argentina/i.test(tm.displayName || '');
+        const tmNorm = normTeamText(tm.displayName || tm.shortDisplayName || '');
+        const isFav = configuredFavTeamsNorm.some(fav => teamMatchesFavNorm(tmId, tmNorm, fav));
         const logo = safeHttpUrl((Array.isArray(tm.logos) && tm.logos[0] && tm.logos[0].href) ? tm.logos[0].href : (tm.logo || ''));
         const noteColor = safeCssColor((e.note && e.note.color) ? e.note.color : '');
         const noteDesc = (e.note && e.note.description) ? e.note.description : '';
@@ -3644,7 +3638,6 @@
           ${renderBracketMatchCard(bracket.thirdTie, false, meta)}
         </div>` : '';
 
-      const seasonTag = new Date().getFullYear();
       return `<div class="bracket-wrap">
         <div class="bk-head">
           <span class="bk-title">ELIMINATORIAS · ${escMd(meta.name.toUpperCase())}</span>
@@ -3661,7 +3654,7 @@
                 <div class="bk-champ-label">CAMPEÓN</div>
                 ${champHtml}
               </div>
-              <div class="bk-trophy-wrap">${buildTrophyHtml(meta.slug, meta.name)}</div>
+              <div class="bk-trophy-wrap">${buildTrophyHtml()}</div>
               <div class="bk-center-block">
                 <div class="bk-champ-label" style="color:var(--muted);">FINAL</div>
                 ${renderBracketMatchCard(bracket.finalTie, true, meta)}
@@ -4607,10 +4600,16 @@
     }
 
     let widgetsInFlight = false;
+    let widgetsPendingRepoll = false;
 
     async function pollWidgets() {
-      if (appHidden || document.hidden || widgetsInFlight) return;
+      if (appHidden || document.hidden) return;
+      if (widgetsInFlight) {
+        widgetsPendingRepoll = true;
+        return;
+      }
       widgetsInFlight = true;
+      widgetsPendingRepoll = false;
       let hasLive = false;
       let usedStandalone = false;
       let widgetsTimer = null;
@@ -4627,10 +4626,19 @@
               widgetsTimer = setTimeout(() => { try { ac.abort(); } catch (_) {} }, 10000);
               fetchOpts.signal = ac.signal;
             }
-            const res = await apiFetch('/api/widgets', fetchOpts);
+            const useSince = (typeof lastWidgetsUpdatedAt === 'number' && lastWidgetsUpdatedAt > 0 && lastWidgetsData && lastWidgetsData.ready);
+            const widgetsUrl = useSince
+              ? ('/api/widgets?since=' + encodeURIComponent(String(lastWidgetsUpdatedAt)))
+              : '/api/widgets';
+            const res = await apiFetch(widgetsUrl, fetchOpts);
             if (widgetsTimer) { clearTimeout(widgetsTimer); widgetsTimer = null; }
-            if (res.ok) w = await res.json();
-            else throw new Error('HTTP ' + res.status);
+            if (res.status === 304) {
+              hasLive = !!(lastWidgetsData && lastWidgetsData.hasLive);
+            } else if (res.ok) {
+              w = await res.json();
+            } else {
+              throw new Error('HTTP ' + res.status);
+            }
           } catch (err) {
             if (widgetsTimer) { clearTimeout(widgetsTimer); widgetsTimer = null; }
             if (IS_NATIVE_APK) {
@@ -4653,6 +4661,11 @@
       }
       clearTimeout(widgetsPollTimer);
       if (appHidden || document.hidden) return;
+      if (widgetsPendingRepoll) {
+        widgetsPendingRepoll = false;
+        widgetsPollTimer = setTimeout(pollWidgets, 250);
+        return;
+      }
       const isEco = (typeof ecoModeOn !== 'undefined' && ecoModeOn);
       const nextMs = usedStandalone
         ? (hasLive ? (isEco ? 14000 : 10000) : (isEco ? 75000 : 60000))

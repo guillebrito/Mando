@@ -255,11 +255,6 @@ namespace PCMonitor
             }
         }
 
-        public static void HandleStream(TcpClient client, NetworkStream stream, string rateParam)
-        {
-            HandleStream(client, stream, rateParam, null);
-        }
-
         public static void HandleStream(TcpClient client, NetworkStream stream, string rateParam, string deviceNameParam)
         {
             if (!string.IsNullOrEmpty(deviceNameParam))
@@ -329,7 +324,7 @@ namespace PCMonitor
                 {
                     hWaveOut = IntPtr.Zero;
                     AppLogger.LogError("PhoneMicManager.waveOutOpen", new Exception("MMRESULT=" + openRes + " rate=" + sampleRate));
-                    SendUnavailable(stream, "VB-Cable no instalado");
+                    SendUnavailable(stream, "No se pudo abrir VB-Cable (error " + openRes + ")");
                     return;
                 }
 

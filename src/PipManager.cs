@@ -1,26 +1,15 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
-using System.IO.MemoryMappedFiles;
-using System.IO.Pipes;
-using System.Management;
-using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.Win32;
-using Windows.Media.Control;
-using Windows.Storage.Streams;
 
 
 namespace PCMonitor
@@ -532,7 +521,7 @@ namespace PCMonitor
                     {
                         if (isPaused && MediaManager.IsPlaying()) break;
                         int step = remaining > 40 ? 40 : remaining;
-                        Thread.Sleep(step);
+                        if (Program.ShutdownEvent.WaitOne(step)) break;
                         remaining = targetMs - (int)sw.ElapsedMilliseconds;
                     }
                 }

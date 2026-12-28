@@ -162,17 +162,6 @@ namespace PCMonitor
             }
         }
 
-        private static long GetRecentLaunchTs(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return 0;
-            lock (RecentLock)
-            {
-                Dictionary<string, long> map = LoadRecentGamesLocked();
-                long ts;
-                return map.TryGetValue(id, out ts) ? ts : 0;
-            }
-        }
-
         private static string GetSteamDir()
         {
             try
@@ -345,7 +334,7 @@ namespace PCMonitor
 
                             string installDir = mDir.Success ? Path.Combine(appsDir, "common", UnescapeVdf(mDir.Groups[1].Value)) : "";
                             long sizeBytes = 0;
-                            if (mSize.Success) long.TryParse(mSize.Groups[1].Value, out sizeBytes);
+                            if (mSize.Success) long.TryParse(mSize.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out sizeBytes);
                             long lastPlayed = 0;
                             if (mLastPlayed.Success) long.TryParse(mLastPlayed.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out lastPlayed);
 
@@ -951,13 +940,18 @@ namespace PCMonitor
             return found;
         }
 
-        public static bool IsGameRunning(string id)
+        public static string GetGameTitleById(string id)
         {
-            if (string.IsNullOrEmpty(id)) return false;
-            lock (RunningLock)
+            if (string.IsNullOrEmpty(id)) return "";
+            lock (LibraryLock)
             {
-                return RunningGameIds.Contains(id);
+                GameEntry g;
+                if (GamesById.TryGetValue(id, out g) && g != null)
+                {
+                    return g.Title ?? "";
+                }
             }
+            return "";
         }
 
         public static string GetLibraryJson()

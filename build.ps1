@@ -13,7 +13,7 @@ $IndexSrc = Join-Path $Root 'index.html'
 $IndexAsset = Join-Path $Root 'android\app\src\main\assets\index.html'
 $UiSrc = Join-Path $Root 'ui'
 $UiAsset = Join-Path $Root 'android\app\src\main\assets\ui'
-$TrophiesAsset = Join-Path $Root 'android\app\src\main\assets\trophies'
+$ChromeExtJs = Join-Path $Root 'chrome-extension-gemini\content.js'
 $SrcDir = Join-Path $Root 'src'
 $ExeOut = Join-Path $Root 'PCMonitor.exe'
 $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -26,7 +26,11 @@ if (Test-Path $UiSrc) {
         if ($LASTEXITCODE -ne 0) { throw "Error de sintaxis JS en $($jf.Name)" }
     }
 }
-$TmpJs = Join-Path ([System.IO.Path]::GetTempPath()) 'pcmonitor_check_js.js'
+if (Test-Path $ChromeExtJs) {
+    node --check $ChromeExtJs
+    if ($LASTEXITCODE -ne 0) { throw 'Error de sintaxis JS en chrome-extension-gemini\content.js' }
+}
+$TmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("pcmonitor_check_js_{0}.js" -f $PID)
 try {
     node -e "const fs=require('fs'),h=fs.readFileSync(process.argv[1],'utf8'),m=[...h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].filter(x=>x[1].trim().length>0);fs.writeFileSync(process.argv[2],m.map(x=>x[1]).join('\n;\n'));" $IndexSrc $TmpJs
     if ($LASTEXITCODE -ne 0) { throw 'Error extrayendo script de index.html' }
@@ -111,7 +115,6 @@ if (Test-Path -LiteralPath $UiSrc) {
         }
     }
 }
-if (Test-Path -LiteralPath $TrophiesAsset) { Remove-Item -Recurse -Force -LiteralPath $TrophiesAsset }
 Write-Host ("  Assets -> copiados: {0}, sin cambios: {1}, eliminados: {2}" -f $AssetCopied, $AssetUnchanged, $AssetRemoved) -ForegroundColor DarkGray
 
 Write-Host '[3/4] Compilando PCMonitor.exe desde src\*.cs...' -ForegroundColor Cyan
@@ -161,7 +164,13 @@ if ($Apk -or $Install) {
     }
     Push-Location (Join-Path $Root 'android')
     try {
-        & 'C:\Android\gradle\bin\gradle.bat' assembleDebug --no-daemon
+        $GradleBat = 'C:\Android\gradle\bin\gradle.bat'
+        if (-not (Test-Path $GradleBat)) {
+            $GradleCmd = Get-Command gradle -ErrorAction SilentlyContinue
+            if ($GradleCmd) { $GradleBat = $GradleCmd.Source }
+            else { throw 'No se encontro Gradle (ni C:\Android\gradle\bin\gradle.bat ni gradle en PATH)' }
+        }
+        & $GradleBat assembleDebug --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "Error compilando APK (exit $LASTEXITCODE)" }
     }
     finally { Pop-Location }
@@ -176,6 +185,7 @@ if ($Apk -or $Install) {
         & $Adb @AdbArgs install -r $ApkPath
         if ($LASTEXITCODE -ne 0) { throw 'Error instalando APK via ADB' }
         try { & $Adb @AdbArgs shell appops set com.guillebrito.pcmonitor WRITE_SETTINGS allow 2>$null } catch { }
+        try { & $Adb @AdbArgs shell appops set com.guillebrito.pcmonitor SCHEDULE_EXACT_ALARM allow 2>$null } catch { }
         try { & $Adb @AdbArgs shell pm grant com.guillebrito.pcmonitor android.permission.RECORD_AUDIO 2>$null } catch { }
         & $Adb @AdbArgs shell am force-stop com.guillebrito.pcmonitor
         & $Adb @AdbArgs shell am start -n com.guillebrito.pcmonitor/.MainActivity

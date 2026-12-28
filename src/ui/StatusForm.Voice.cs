@@ -25,7 +25,6 @@ namespace PCMonitor
             public Label BadgeLbl;
             public Panel HeaderDiv;
             public List<VoiceCommandRow> Rows;
-            public string Title;
             public string BadgeText;
             public bool WorksOffline;
             public bool IsWarnBadge;
@@ -382,7 +381,6 @@ namespace PCMonitor
             string[] examples)
         {
             VoiceCategoryBlock block = new VoiceCategoryBlock();
-            block.Title = title;
             block.BadgeText = badgeText;
             block.WorksOffline = worksOffline;
             block.IsWarnBadge = isWarnBadge;
@@ -565,105 +563,113 @@ namespace PCMonitor
             int colW = Math.Max(availW, pad * 2 + contentW);
             int innerW = contentW - 40;
 
-            // Header
-            VoicePageTitleLbl.Location = new Point(pad, 18);
-            bool dirtyVisible = (VoiceDirtyBar != null && VoiceDirtyBar.Visible);
-            if (VoiceDirtyBar != null)
+            VoiceColumn.SuspendLayout();
+            try
             {
-                VoiceDirtyBar.Location = new Point(pad + contentW - VoiceDirtyBar.Width, 20);
-            }
-            int subW = dirtyVisible ? Math.Max(200, contentW - VoiceDirtyBar.Width - 16) : contentW;
-            int subH = MeasureWrappedHeight(VoicePageSubLbl.Text, BodyFont, subW);
-            VoicePageSubLbl.SetBounds(pad, 48, subW, subH);
-
-            int divY = Math.Max(74, 48 + subH + 10);
-            VoicePageDivider.SetBounds(pad, divY, contentW, 1);
-
-            // Card 1: Activación de voz
-            int triggersY = divY + 18;
-            VoiceTriggersHeadingLbl.Location = new Point(20, 14);
-            VoiceFeedbackLbl.SetBounds(Math.Max(240, contentW - 310), 17, 290, 18);
-
-            VoiceProxToggle.SetBounds(20, 48, innerW, 26);
-            int proxDescH = MeasureWrappedHeight(VoiceProxDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-            VoiceProxDescLbl.SetBounds(67, 75, Math.Max(180, innerW - 47), proxDescH);
-
-            int tDivY = 75 + proxDescH + 12;
-            VoiceTriggersDiv.SetBounds(20, tDivY, innerW, 1);
-
-            int dtY = tDivY + 12;
-            VoiceDoubleTapToggle.SetBounds(20, dtY, innerW, 26);
-            int dtDescH = MeasureWrappedHeight(VoiceDoubleTapDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-            VoiceDoubleTapDescLbl.SetBounds(67, dtY + 27, Math.Max(180, innerW - 47), dtDescH);
-
-            int tDiv2Y = dtY + 27 + dtDescH + 12;
-            VoiceTriggersDiv2.SetBounds(20, tDiv2Y, innerW, 1);
-
-            int hkY = tDiv2Y + 12;
-            VoiceHotkeyToggle.SetBounds(20, hkY, innerW, 26);
-            int hkDescH = MeasureWrappedHeight(VoiceHotkeyDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-            VoiceHotkeyDescLbl.SetBounds(67, hkY + 27, Math.Max(180, innerW - 47), hkDescH);
-
-            int triggersH = hkY + 27 + hkDescH + 18;
-            VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
-
-            // Card 2: Guía completa de comandos de voz
-            int guideY = triggersY + triggersH + 16;
-            VoiceGuideHeadingLbl.Location = new Point(20, 14);
-            int guideSubH = MeasureWrappedHeight(VoiceGuideSubLbl.Text, MetaFont, innerW);
-            VoiceGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
-
-            int catY = 40 + guideSubH + 14;
-            int actionColW = 160;
-            int rowLeft = 18;
-            int colGap = 14;
-            int rightPad = 16;
-            int examplesColW = Math.Max(180, innerW - rowLeft - actionColW - colGap - rightPad);
-
-            for (int i = 0; i < VoiceCategories.Count; i++)
-            {
-                VoiceCategoryBlock block = VoiceCategories[i];
-                Size badgeTextSize = TextRenderer.MeasureText(block.BadgeText, MetaBoldFont);
-                int badgeW = Math.Max(92, Math.Min(178, badgeTextSize.Width + 20));
-                int badgeH = 22;
-
-                block.TitleLbl.Location = new Point(rowLeft, 11);
-                block.BadgeCard.SetBounds(innerW - rightPad - badgeW, 9, badgeW, badgeH);
-                block.BadgeLbl.SetBounds(4, 2, badgeW - 8, badgeH - 4);
-                block.HeaderDiv.SetBounds(rowLeft, 38, innerW - rowLeft - rightPad, 1);
-
-                int ry = 48;
-                for (int r = 0; r < block.Rows.Count; r++)
+                // Header
+                VoicePageTitleLbl.Location = new Point(pad, 18);
+                bool dirtyVisible = (VoiceDirtyBar != null && VoiceDirtyBar.Visible);
+                if (VoiceDirtyBar != null)
                 {
-                    VoiceCommandRow row = block.Rows[r];
-                    int actH = MeasureWrappedHeight(row.ActionText, MetaBoldFont, actionColW);
-                    int exH = MeasureWrappedHeight(row.ExamplesText, BodyFont, examplesColW);
-                    int rowH = Math.Max(20, Math.Max(actH, exH));
+                    VoiceDirtyBar.Location = new Point(pad + contentW - VoiceDirtyBar.Width, 20);
+                }
+                int subW = dirtyVisible ? Math.Max(200, contentW - VoiceDirtyBar.Width - 16) : contentW;
+                int subH = MeasureWrappedHeight(VoicePageSubLbl.Text, BodyFont, subW);
+                VoicePageSubLbl.SetBounds(pad, 48, subW, subH);
 
-                    row.ActionLbl.SetBounds(rowLeft, ry + 1, actionColW, rowH);
-                    row.ExamplesLbl.SetBounds(rowLeft + actionColW + colGap, ry, examplesColW, rowH);
-                    ry += rowH + 8;
+                int divY = Math.Max(74, 48 + subH + 10);
+                VoicePageDivider.SetBounds(pad, divY, contentW, 1);
+
+                // Card 1: Activación de voz
+                int triggersY = divY + 18;
+                VoiceTriggersHeadingLbl.Location = new Point(20, 14);
+                VoiceFeedbackLbl.SetBounds(Math.Max(240, contentW - 310), 17, 290, 18);
+
+                VoiceProxToggle.SetBounds(20, 48, innerW, 26);
+                int proxDescH = MeasureWrappedHeight(VoiceProxDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                VoiceProxDescLbl.SetBounds(67, 75, Math.Max(180, innerW - 47), proxDescH);
+
+                int tDivY = 75 + proxDescH + 12;
+                VoiceTriggersDiv.SetBounds(20, tDivY, innerW, 1);
+
+                int dtY = tDivY + 12;
+                VoiceDoubleTapToggle.SetBounds(20, dtY, innerW, 26);
+                int dtDescH = MeasureWrappedHeight(VoiceDoubleTapDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                VoiceDoubleTapDescLbl.SetBounds(67, dtY + 27, Math.Max(180, innerW - 47), dtDescH);
+
+                int tDiv2Y = dtY + 27 + dtDescH + 12;
+                VoiceTriggersDiv2.SetBounds(20, tDiv2Y, innerW, 1);
+
+                int hkY = tDiv2Y + 12;
+                VoiceHotkeyToggle.SetBounds(20, hkY, innerW, 26);
+                int hkDescH = MeasureWrappedHeight(VoiceHotkeyDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                VoiceHotkeyDescLbl.SetBounds(67, hkY + 27, Math.Max(180, innerW - 47), hkDescH);
+
+                int triggersH = hkY + 27 + hkDescH + 18;
+                VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
+
+                // Card 2: Guía completa de comandos de voz
+                int guideY = triggersY + triggersH + 16;
+                VoiceGuideHeadingLbl.Location = new Point(20, 14);
+                int guideSubH = MeasureWrappedHeight(VoiceGuideSubLbl.Text, MetaFont, innerW);
+                VoiceGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
+
+                int catY = 40 + guideSubH + 14;
+                int actionColW = 160;
+                int rowLeft = 18;
+                int colGap = 14;
+                int rightPad = 16;
+                int examplesColW = Math.Max(180, innerW - rowLeft - actionColW - colGap - rightPad);
+
+                for (int i = 0; i < VoiceCategories.Count; i++)
+                {
+                    VoiceCategoryBlock block = VoiceCategories[i];
+                    Size badgeTextSize = TextRenderer.MeasureText(block.BadgeText, MetaBoldFont);
+                    int badgeW = Math.Max(92, Math.Min(178, badgeTextSize.Width + 20));
+                    int badgeH = 22;
+
+                    block.TitleLbl.Location = new Point(rowLeft, 11);
+                    block.BadgeCard.SetBounds(innerW - rightPad - badgeW, 9, badgeW, badgeH);
+                    block.BadgeLbl.SetBounds(4, 2, badgeW - 8, badgeH - 4);
+                    block.HeaderDiv.SetBounds(rowLeft, 38, innerW - rowLeft - rightPad, 1);
+
+                    int ry = 48;
+                    for (int r = 0; r < block.Rows.Count; r++)
+                    {
+                        VoiceCommandRow row = block.Rows[r];
+                        int actH = MeasureWrappedHeight(row.ActionText, MetaBoldFont, actionColW);
+                        int exH = MeasureWrappedHeight(row.ExamplesText, BodyFont, examplesColW);
+                        int rowH = Math.Max(20, Math.Max(actH, exH));
+
+                        row.ActionLbl.SetBounds(rowLeft, ry + 1, actionColW, rowH);
+                        row.ExamplesLbl.SetBounds(rowLeft + actionColW + colGap, ry, examplesColW, rowH);
+                        ry += rowH + 8;
+                    }
+
+                    int boxH = ry + 6;
+                    block.AccentBar.SetBounds(1, 1, 3, boxH - 2);
+                    block.Container.SetBounds(20, catY, innerW, boxH);
+                    catY += boxH + 12;
                 }
 
-                int boxH = ry + 6;
-                block.AccentBar.SetBounds(1, 1, 3, boxH - 2);
-                block.Container.SetBounds(20, catY, innerW, boxH);
-                catY += boxH + 12;
+                int tipH = MeasureWrappedHeight(VoiceTipLbl.Text, MetaFont, innerW);
+                VoiceTipLbl.SetBounds(20, catY + 2, innerW, tipH);
+
+                int guideH = catY + 2 + tipH + 16;
+                VoiceGuideCard.SetBounds(pad, guideY, contentW, guideH);
+
+                int bottomY = guideY + guideH + 16;
+                VoiceBottomSpacer.SetBounds(pad, bottomY, 10, 12);
+
+                int totalH = bottomY + 20;
+                if (VoiceColumn.Width != colW || VoiceColumn.Height != totalH)
+                {
+                    VoiceColumn.Size = new Size(colW, totalH);
+                }
             }
-
-            int tipH = MeasureWrappedHeight(VoiceTipLbl.Text, MetaFont, innerW);
-            VoiceTipLbl.SetBounds(20, catY + 2, innerW, tipH);
-
-            int guideH = catY + 2 + tipH + 16;
-            VoiceGuideCard.SetBounds(pad, guideY, contentW, guideH);
-
-            int bottomY = guideY + guideH + 16;
-            VoiceBottomSpacer.SetBounds(pad, bottomY, 10, 12);
-
-            int totalH = bottomY + 20;
-            if (VoiceColumn.Width != colW || VoiceColumn.Height != totalH)
+            finally
             {
-                VoiceColumn.Size = new Size(colW, totalH);
+                VoiceColumn.ResumeLayout(false);
             }
         }
 

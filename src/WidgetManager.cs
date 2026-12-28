@@ -1,26 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
-using System.IO.MemoryMappedFiles;
-using System.IO.Pipes;
-using System.Management;
 using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
-using Windows.Media.Control;
-using Windows.Storage.Streams;
 
 
 namespace PCMonitor
@@ -90,12 +75,445 @@ namespace PCMonitor
             return list;
         }
 
+        private class HistEntry
+        {
+            public string Tag;
+            public bool Arg1Only;
+            public string CompactData;
+            public HistEntry(string tag, bool arg1Only, string compactData)
+            {
+                Tag = tag;
+                Arg1Only = arg1Only;
+                CompactData = compactData;
+            }
+        }
+
         private static readonly object LockObj = new object();
         private static readonly object GeoLock = new object();
         private static bool HasReady = false;
+        private static long CachedUpdatedAt = 0;
+        private static string LastPayloadBody = null;
         private static byte[] CachedJsonBytes = Encoding.UTF8.GetBytes("{\"ready\":false}");
         private static byte[] CachedJsonGzipBytes = null;
         private static bool CachedJsonGzipUsed = false;
+
+        private static void AppendStrProp(StringBuilder sb, ref bool needComma, string key, string val)
+        {
+            if (string.IsNullOrEmpty(val)) return;
+            if (needComma) sb.Append(',');
+            sb.Append('"').Append(key).Append("\":\"").Append(Program.Esc(val)).Append('"');
+            needComma = true;
+        }
+
+        private static void AppendBoolTrueProp(StringBuilder sb, ref bool needComma, string jsonObj, string key)
+        {
+            bool b;
+            if (JsonMini.TryExtractBool(jsonObj, key, out b) && b)
+            {
+                if (needComma) sb.Append(',');
+                sb.Append('"').Append(key).Append("\":true");
+                needComma = true;
+            }
+        }
+
+        private static string CompactStatusObj(string statusObj)
+        {
+            if (string.IsNullOrEmpty(statusObj)) return null;
+            StringBuilder sb = new StringBuilder(128);
+            sb.Append('{');
+            bool needComma = false;
+
+            string displayClock = JsonMini.ExtractString(statusObj, "displayClock");
+            AppendStrProp(sb, ref needComma, "displayClock", displayClock);
+
+            int period = JsonMini.ExtractInt(statusObj, "period", 0);
+            if (period > 0)
+            {
+                if (needComma) sb.Append(',');
+                sb.Append("\"period\":").Append(period.ToString(CultureInfo.InvariantCulture));
+                needComma = true;
+            }
+
+            string typeObj = JsonMini.ExtractObject(statusObj, "type");
+            if (!string.IsNullOrEmpty(typeObj))
+            {
+                StringBuilder tsb = new StringBuilder(96);
+                tsb.Append('{');
+                bool tComma = false;
+                AppendStrProp(tsb, ref tComma, "state", JsonMini.ExtractString(typeObj, "state"));
+                AppendStrProp(tsb, ref tComma, "name", JsonMini.ExtractString(typeObj, "name"));
+                AppendStrProp(tsb, ref tComma, "shortDetail", JsonMini.ExtractString(typeObj, "shortDetail"));
+                AppendStrProp(tsb, ref tComma, "description", JsonMini.ExtractString(typeObj, "description"));
+                AppendStrProp(tsb, ref tComma, "detail", JsonMini.ExtractString(typeObj, "detail"));
+                bool completed;
+                if (JsonMini.TryExtractBool(typeObj, "completed", out completed))
+                {
+                    if (tComma) tsb.Append(',');
+                    tsb.Append("\"completed\":").Append(completed ? "true" : "false");
+                    tComma = true;
+                }
+                tsb.Append('}');
+                if (tComma)
+                {
+                    if (needComma) sb.Append(',');
+                    sb.Append("\"type\":").Append(tsb.ToString());
+                    needComma = true;
+                }
+            }
+
+            sb.Append('}');
+            return needComma ? sb.ToString() : null;
+        }
+
+        private static string ExtractStatusState(string evStatusObj, string compStatusObj)
+        {
+            if (!string.IsNullOrEmpty(evStatusObj))
+            {
+                string t = JsonMini.ExtractObject(evStatusObj, "type");
+                if (!string.IsNullOrEmpty(t))
+                {
+                    string s = JsonMini.ExtractString(t, "state");
+                    if (!string.IsNullOrEmpty(s)) return s;
+                }
+            }
+            if (!string.IsNullOrEmpty(compStatusObj))
+            {
+                string t = JsonMini.ExtractObject(compStatusObj, "type");
+                if (!string.IsNullOrEmpty(t))
+                {
+                    string s = JsonMini.ExtractString(t, "state");
+                    if (!string.IsNullOrEmpty(s)) return s;
+                }
+            }
+            return null;
+        }
+
+        private static string CompactEspnDataJson(string rawJson, bool pruneOldFinished, HashSet<string> skipEventIds, HashSet<string> recordEventIds, out int keptCount)
+        {
+            keptCount = 0;
+            if (string.IsNullOrEmpty(rawJson) || rawJson == "null") return "null";
+            int firstNonWs = 0;
+            while (firstNonWs < rawJson.Length && char.IsWhiteSpace(rawJson[firstNonWs])) firstNonWs++;
+            if (firstNonWs >= rawJson.Length || rawJson[firstNonWs] != '{') return "null";
+
+            List<string> events = JsonMini.ExtractArrayObjects(rawJson, "events");
+            if (events.Count == 0) return "{\"events\":[]}";
+
+            DateTime cutoffUtc = DateTime.UtcNow.AddDays(-50.0);
+            StringBuilder sb = new StringBuilder(Math.Min(rawJson.Length, 65536));
+            sb.Append("{\"events\":[");
+
+            for (int e = 0; e < events.Count; e++)
+            {
+                string evJson = events[e];
+                string evId = JsonMini.ExtractScalarAsString(evJson, "id");
+                if (!string.IsNullOrEmpty(evId) && skipEventIds != null && skipEventIds.Contains(evId)) continue;
+
+                string evDate = JsonMini.ExtractString(evJson, "date");
+                List<string> comps = JsonMini.ExtractArrayObjects(evJson, "competitions");
+                string compJson = (comps.Count > 0) ? comps[0] : null;
+                string evStatusObj = JsonMini.ExtractObject(evJson, "status");
+                string compStatusObj = (compJson != null) ? JsonMini.ExtractObject(compJson, "status") : null;
+
+                if (pruneOldFinished && !string.IsNullOrEmpty(evDate))
+                {
+                    string state = ExtractStatusState(evStatusObj, compStatusObj);
+                    if (string.Equals(state, "post", StringComparison.OrdinalIgnoreCase))
+                    {
+                        DateTime evUtc;
+                        if (DateTime.TryParse(evDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out evUtc))
+                        {
+                            if (evUtc < cutoffUtc) continue;
+                        }
+                    }
+                }
+
+                if (keptCount > 0) sb.Append(',');
+                sb.Append('{');
+                bool evComma = false;
+
+                AppendStrProp(sb, ref evComma, "id", evId);
+                AppendStrProp(sb, ref evComma, "date", evDate);
+                AppendStrProp(sb, ref evComma, "name", JsonMini.ExtractString(evJson, "name"));
+
+                string seasonObj = JsonMini.ExtractObject(evJson, "season");
+                if (!string.IsNullOrEmpty(seasonObj))
+                {
+                    string sSlug = JsonMini.ExtractString(seasonObj, "slug");
+                    if (!string.IsNullOrEmpty(sSlug))
+                    {
+                        if (evComma) sb.Append(',');
+                        sb.Append("\"season\":{\"slug\":\"").Append(Program.Esc(sSlug)).Append("\"}");
+                        evComma = true;
+                    }
+                }
+
+                string seasonTypeObj = JsonMini.ExtractObject(evJson, "seasonType");
+                if (!string.IsNullOrEmpty(seasonTypeObj))
+                {
+                    string stName = JsonMini.ExtractString(seasonTypeObj, "name");
+                    if (!string.IsNullOrEmpty(stName))
+                    {
+                        if (evComma) sb.Append(',');
+                        sb.Append("\"seasonType\":{\"name\":\"").Append(Program.Esc(stName)).Append("\"}");
+                        evComma = true;
+                    }
+                }
+
+                string leagueObj = JsonMini.ExtractObject(evJson, "league");
+                if (!string.IsNullOrEmpty(leagueObj))
+                {
+                    StringBuilder lsb = new StringBuilder(96);
+                    lsb.Append('{');
+                    bool lComma = false;
+                    AppendStrProp(lsb, ref lComma, "slug", JsonMini.ExtractString(leagueObj, "slug"));
+                    AppendStrProp(lsb, ref lComma, "abbreviation", JsonMini.ExtractString(leagueObj, "abbreviation"));
+                    AppendStrProp(lsb, ref lComma, "name", JsonMini.ExtractString(leagueObj, "name"));
+                    AppendStrProp(lsb, ref lComma, "shortName", JsonMini.ExtractString(leagueObj, "shortName"));
+                    lsb.Append('}');
+                    if (lComma)
+                    {
+                        if (evComma) sb.Append(',');
+                        sb.Append("\"league\":").Append(lsb.ToString());
+                        evComma = true;
+                    }
+                }
+
+                string cEvStatus = CompactStatusObj(evStatusObj);
+                if (!string.IsNullOrEmpty(cEvStatus))
+                {
+                    if (evComma) sb.Append(',');
+                    sb.Append("\"status\":").Append(cEvStatus);
+                    evComma = true;
+                }
+
+                if (!string.IsNullOrEmpty(compJson))
+                {
+                    if (evComma) sb.Append(',');
+                    sb.Append("\"competitions\":[{");
+                    bool cComma = false;
+
+                    string cCompStatus = CompactStatusObj(compStatusObj);
+                    if (!string.IsNullOrEmpty(cCompStatus))
+                    {
+                        sb.Append("\"status\":").Append(cCompStatus);
+                        cComma = true;
+                    }
+
+                    string legObj = JsonMini.ExtractObject(compJson, "leg");
+                    if (!string.IsNullOrEmpty(legObj))
+                    {
+                        string legDv = JsonMini.ExtractString(legObj, "displayValue");
+                        if (!string.IsNullOrEmpty(legDv))
+                        {
+                            if (cComma) sb.Append(',');
+                            sb.Append("\"leg\":{\"displayValue\":\"").Append(Program.Esc(legDv)).Append("\"}");
+                            cComma = true;
+                        }
+                    }
+
+                    List<string> notes = JsonMini.ExtractArrayObjects(compJson, "notes");
+                    if (notes.Count > 0)
+                    {
+                        StringBuilder nsb = new StringBuilder();
+                        int nCount = 0;
+                        for (int n = 0; n < notes.Count; n++)
+                        {
+                            string hl = JsonMini.ExtractString(notes[n], "headline");
+                            if (string.IsNullOrEmpty(hl)) continue;
+                            if (nCount > 0) nsb.Append(',');
+                            nsb.Append("{\"headline\":\"").Append(Program.Esc(hl)).Append("\"}");
+                            nCount++;
+                        }
+                        if (nCount > 0)
+                        {
+                            if (cComma) sb.Append(',');
+                            sb.Append("\"notes\":[").Append(nsb.ToString()).Append(']');
+                            cComma = true;
+                        }
+                    }
+
+                    string venueObj = JsonMini.ExtractObject(compJson, "venue");
+                    if (!string.IsNullOrEmpty(venueObj))
+                    {
+                        string fullName = JsonMini.ExtractString(venueObj, "fullName");
+                        if (!string.IsNullOrEmpty(fullName))
+                        {
+                            if (cComma) sb.Append(',');
+                            sb.Append("\"venue\":{\"fullName\":\"").Append(Program.Esc(fullName)).Append('"');
+                            string addrObj = JsonMini.ExtractObject(venueObj, "address");
+                            if (!string.IsNullOrEmpty(addrObj))
+                            {
+                                string vCity = JsonMini.ExtractString(addrObj, "city");
+                                if (!string.IsNullOrEmpty(vCity))
+                                {
+                                    sb.Append(",\"address\":{\"city\":\"").Append(Program.Esc(vCity)).Append("\"}");
+                                }
+                            }
+                            sb.Append('}');
+                            cComma = true;
+                        }
+                    }
+
+                    List<string> competitors = JsonMini.ExtractArrayObjects(compJson, "competitors");
+                    if (competitors.Count > 0)
+                    {
+                        if (cComma) sb.Append(',');
+                        sb.Append("\"competitors\":[");
+                        for (int ci = 0; ci < competitors.Count; ci++)
+                        {
+                            string compItem = competitors[ci];
+                            if (ci > 0) sb.Append(',');
+                            sb.Append('{');
+                            bool cmComma = false;
+                            AppendStrProp(sb, ref cmComma, "id", JsonMini.ExtractScalarAsString(compItem, "id"));
+                            AppendStrProp(sb, ref cmComma, "homeAway", JsonMini.ExtractString(compItem, "homeAway"));
+                            AppendStrProp(sb, ref cmComma, "score", JsonMini.ExtractScalarAsString(compItem, "score"));
+                            AppendStrProp(sb, ref cmComma, "shootoutScore", JsonMini.ExtractScalarAsString(compItem, "shootoutScore"));
+                            AppendBoolTrueProp(sb, ref cmComma, compItem, "winner");
+
+                            string teamObj = JsonMini.ExtractObject(compItem, "team");
+                            if (!string.IsNullOrEmpty(teamObj))
+                            {
+                                StringBuilder tsb = new StringBuilder(192);
+                                tsb.Append('{');
+                                bool tComma = false;
+                                AppendStrProp(tsb, ref tComma, "id", JsonMini.ExtractScalarAsString(teamObj, "id"));
+                                AppendStrProp(tsb, ref tComma, "displayName", JsonMini.ExtractString(teamObj, "displayName"));
+                                AppendStrProp(tsb, ref tComma, "shortDisplayName", JsonMini.ExtractString(teamObj, "shortDisplayName"));
+                                AppendStrProp(tsb, ref tComma, "name", JsonMini.ExtractString(teamObj, "name"));
+                                AppendStrProp(tsb, ref tComma, "abbreviation", JsonMini.ExtractString(teamObj, "abbreviation"));
+                                AppendStrProp(tsb, ref tComma, "color", JsonMini.ExtractString(teamObj, "color"));
+                                string logo = JsonMini.ExtractString(teamObj, "logo");
+                                if (string.IsNullOrEmpty(logo))
+                                {
+                                    List<string> logos = JsonMini.ExtractArrayObjects(teamObj, "logos");
+                                    if (logos.Count > 0) logo = JsonMini.ExtractString(logos[0], "href");
+                                }
+                                AppendStrProp(tsb, ref tComma, "logo", logo);
+                                tsb.Append('}');
+                                if (tComma)
+                                {
+                                    if (cmComma) sb.Append(',');
+                                    sb.Append("\"team\":").Append(tsb.ToString());
+                                    cmComma = true;
+                                }
+                            }
+                            sb.Append('}');
+                        }
+                        sb.Append(']');
+                        cComma = true;
+                    }
+
+                    List<string> details = JsonMini.ExtractArrayObjects(compJson, "details");
+                    if (details.Count > 0)
+                    {
+                        StringBuilder dsb = new StringBuilder();
+                        int dCount = 0;
+                        for (int di = 0; di < details.Count; di++)
+                        {
+                            string dt = details[di];
+                            StringBuilder itemSb = new StringBuilder(128);
+                            itemSb.Append('{');
+                            bool dtComma = false;
+
+                            string clkObj = JsonMini.ExtractObject(dt, "clock");
+                            if (!string.IsNullOrEmpty(clkObj))
+                            {
+                                string clkDv = JsonMini.ExtractString(clkObj, "displayValue");
+                                if (!string.IsNullOrEmpty(clkDv))
+                                {
+                                    itemSb.Append("\"clock\":{\"displayValue\":\"").Append(Program.Esc(clkDv)).Append("\"}");
+                                    dtComma = true;
+                                }
+                            }
+
+                            string dtTeamObj = JsonMini.ExtractObject(dt, "team");
+                            if (!string.IsNullOrEmpty(dtTeamObj))
+                            {
+                                string dtTeamId = JsonMini.ExtractScalarAsString(dtTeamObj, "id");
+                                if (!string.IsNullOrEmpty(dtTeamId))
+                                {
+                                    if (dtComma) itemSb.Append(',');
+                                    itemSb.Append("\"team\":{\"id\":\"").Append(Program.Esc(dtTeamId)).Append("\"}");
+                                    dtComma = true;
+                                }
+                            }
+
+                            string dtTypeObj = JsonMini.ExtractObject(dt, "type");
+                            if (!string.IsNullOrEmpty(dtTypeObj))
+                            {
+                                string dtTypeText = JsonMini.ExtractString(dtTypeObj, "text");
+                                if (!string.IsNullOrEmpty(dtTypeText))
+                                {
+                                    if (dtComma) itemSb.Append(',');
+                                    itemSb.Append("\"type\":{\"text\":\"").Append(Program.Esc(dtTypeText)).Append("\"}");
+                                    dtComma = true;
+                                }
+                            }
+
+                            AppendBoolTrueProp(itemSb, ref dtComma, dt, "scoringPlay");
+                            AppendBoolTrueProp(itemSb, ref dtComma, dt, "ownGoal");
+                            AppendBoolTrueProp(itemSb, ref dtComma, dt, "penaltyKick");
+                            AppendBoolTrueProp(itemSb, ref dtComma, dt, "redCard");
+                            AppendBoolTrueProp(itemSb, ref dtComma, dt, "yellowCard");
+
+                            List<string> athletes = JsonMini.ExtractArrayObjects(dt, "athletesInvolved");
+                            if (athletes.Count > 0)
+                            {
+                                StringBuilder asb = new StringBuilder(64);
+                                asb.Append('{');
+                                bool aComma = false;
+                                AppendStrProp(asb, ref aComma, "displayName", JsonMini.ExtractString(athletes[0], "displayName"));
+                                AppendStrProp(asb, ref aComma, "shortName", JsonMini.ExtractString(athletes[0], "shortName"));
+                                asb.Append('}');
+                                if (aComma)
+                                {
+                                    if (dtComma) itemSb.Append(',');
+                                    itemSb.Append("\"athletesInvolved\":[").Append(asb.ToString()).Append(']');
+                                    dtComma = true;
+                                }
+                            }
+
+                            itemSb.Append('}');
+                            if (dtComma)
+                            {
+                                if (dCount > 0) dsb.Append(',');
+                                dsb.Append(itemSb.ToString());
+                                dCount++;
+                            }
+                        }
+                        if (dCount > 0)
+                        {
+                            if (cComma) sb.Append(',');
+                            sb.Append("\"details\":[").Append(dsb.ToString()).Append(']');
+                        }
+                    }
+
+                    sb.Append("}]");
+                }
+
+                sb.Append('}');
+                if (recordEventIds != null && !string.IsNullOrEmpty(evId)) recordEventIds.Add(evId);
+                keptCount++;
+            }
+
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private static void AppendCompactGroup(StringBuilder sb, ref bool first, string tag, bool arg1Only, string rawOrCompactData, HashSet<string> seenTabIds)
+        {
+            if (string.IsNullOrEmpty(rawOrCompactData) || rawOrCompactData == "null") return;
+            int kept;
+            string compact = CompactEspnDataJson(rawOrCompactData, false, seenTabIds, arg1Only ? null : seenTabIds, out kept);
+            if (kept <= 0) return;
+            if (!first) sb.Append(',');
+            sb.Append("{\"tag\":\"").Append(Program.Esc(tag)).Append('"');
+            if (arg1Only) sb.Append(",\"arg1Only\":true");
+            sb.Append(",\"data\":").Append(compact).Append('}');
+            first = false;
+        }
         private static string City = "Tucumán";
         private static string Lat = "-26.816";
         private static string Lon = "-65.2154";
@@ -203,7 +621,7 @@ namespace PCMonitor
                 req.UserAgent = "PCMonitor/1.0";
                 req.Timeout = 6000;
                 req.ReadWriteTimeout = 6000;
-                req.AutomaticDecompression = DecompressionMethods.GZip;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                 req.Headers["Cache-Control"] = "no-cache";
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 using (Stream st = resp.GetResponseStream())
@@ -389,7 +807,7 @@ namespace PCMonitor
             };
             string[] argData  = new string[argSlugs.Length];
             for (int i = 0; i < argData.Length; i++) argData[i] = "null";
-            List<string> argHistory = new List<string>();
+            List<HistEntry> argHistory = new List<HistEntry>();
 
             // Dynamic ARG.* cup discovery & Primera División roster (refreshed every 6h)
             List<string> arg1TeamIds = new List<string>();
@@ -400,7 +818,7 @@ namespace PCMonitor
 
             // Club friendlies + today/tomorrow all/scoreboard catch-all (filtered to Primera División clubs)
             string clubFriendlyData = "null";
-            List<string> clubFriendlyHistory = new List<string>();
+            List<HistEntry> clubFriendlyHistory = new List<HistEntry>();
             string allTodayData = "null";
             string allTomorrowData = "null";
             bool clubFriendlyLive = false;
@@ -411,8 +829,8 @@ namespace PCMonitor
             string smtArg2Schedule = "null";
             string smtAllFixtures = "null";
             string arg2Board = "null";
-            Dictionary<string, List<string>> extraFavByTeam = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            List<string> extraFavSchedules = new List<string>();
+            Dictionary<string, List<HistEntry>> extraFavByTeam = new Dictionary<string, List<HistEntry>>(StringComparer.Ordinal);
+            List<HistEntry> extraFavSchedules = new List<HistEntry>();
             string lastFavScheduleSig = null;
             DateTime lastFavScheduleUtc = DateTime.MinValue;
             DateTime lastFavScheduleAttemptUtc = DateTime.MinValue;
@@ -421,19 +839,19 @@ namespace PCMonitor
             string[] selSlugs = new string[] { "fifa.world", "conmebol.america", "fifa.worldq.conmebol", "fifa.worldq.uefa", "uefa.nations", "uefa.euro", "fifa.friendly" };
             string[] selTags  = new string[] { "MUNDIAL", "COPA AMÉRICA", "ELIM. SUD.", "ELIM. UEFA", "NATIONS", "EUROCOPA", "AMISTOSO" };
             string[] selData  = new string[] { "null", "null", "null", "null", "null", "null", "null" };
-            List<string> selHistory = new List<string>();
+            List<HistEntry> selHistory = new List<HistEntry>();
 
             // 4) EUROPA (Champions, Europa League, Top 4 Leagues)
             string[] eurSlugs = new string[] { "uefa.champions", "uefa.europa", "eng.1", "esp.1", "ita.1", "ger.1" };
             string[] eurTags  = new string[] { "CHAMPIONS", "EUROPA LG", "PREMIER", "LALIGA", "SERIE A", "BUNDESLIGA" };
             string[] eurData  = new string[] { "null", "null", "null", "null", "null", "null" };
-            List<string> eurHistory = new List<string>();
+            List<HistEntry> eurHistory = new List<HistEntry>();
 
             // 5) OTROS (Option A curated external leagues & cups: Brasileirao, FA Cup, Copa del Rey, Coppa Italia, MLS, Portugal, Saudi)
             string[] otrosSlugs = new string[] { "bra.1", "eng.fa", "esp.copa_del_rey", "ita.coppa_italia", "usa.1", "por.1", "ksa.1" };
             string[] otrosTags  = new string[] { "BRASILEIRÃO", "FA CUP", "COPA REY", "COPPA ITA", "MLS", "PORTUGAL", "SAUDÍ" };
             string[] otrosData  = new string[] { "null", "null", "null", "null", "null", "null", "null" };
-            List<string> otrosHistory = new List<string>();
+            List<HistEntry> otrosHistory = new List<HistEntry>();
 
             ServicePointManager.DefaultConnectionLimit = 16;
 
@@ -617,7 +1035,7 @@ namespace PCMonitor
                         if (favSpecs.Count == 0)
                         {
                             extraFavByTeam.Clear();
-                            extraFavSchedules = new List<string>();
+                            extraFavSchedules = new List<HistEntry>();
                             lastFavScheduleSig = curFavSig;
                             lastFavScheduleUtc = DateTime.UtcNow;
                         }
@@ -647,31 +1065,34 @@ namespace PCMonitor
                             for (int s = 0; s < staleIds.Count; s++) extraFavByTeam.Remove(staleIds[s]);
 
                             string[] favRes = FetchUrlsParallel(favUrls, 6);
-                            Dictionary<string, List<string>> fetchedByTeam = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                            Dictionary<string, List<HistEntry>> fetchedByTeam = new Dictionary<string, List<HistEntry>>(StringComparer.Ordinal);
                             for (int i = 0; i < favRes.Length; i++)
                             {
                                 if (IsPlausibleJsonObject(favRes[i]))
                                 {
+                                    int favKept;
+                                    string favCompact = CompactEspnDataJson(favRes[i], true, null, null, out favKept);
+                                    if (favKept <= 0) continue;
                                     string tid = favUrlTeamIds[i];
-                                    List<string> bucket;
+                                    List<HistEntry> bucket;
                                     if (!fetchedByTeam.TryGetValue(tid, out bucket))
                                     {
-                                        bucket = new List<string>();
+                                        bucket = new List<HistEntry>();
                                         fetchedByTeam[tid] = bucket;
                                     }
-                                    bucket.Add("{\"tag\":\"FAV\",\"data\":" + favRes[i] + "}");
+                                    bucket.Add(new HistEntry("FAV", false, favCompact));
                                 }
                             }
-                            foreach (KeyValuePair<string, List<string>> kv in fetchedByTeam)
+                            foreach (KeyValuePair<string, List<HistEntry>> kv in fetchedByTeam)
                             {
                                 extraFavByTeam[kv.Key] = kv.Value;
                             }
 
-                            List<string> rebuilt = new List<string>();
+                            List<HistEntry> rebuilt = new List<HistEntry>();
                             bool allPresent = true;
                             for (int f = 0; f < favSpecs.Count; f++)
                             {
-                                List<string> teamEntries;
+                                List<HistEntry> teamEntries;
                                 if (extraFavByTeam.TryGetValue(favSpecs[f].TeamId, out teamEntries))
                                 {
                                     rebuilt.AddRange(teamEntries);
@@ -702,10 +1123,11 @@ namespace PCMonitor
                             "https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/17814/schedule?fixture=true"
                         };
                         string[] coreSchedRes = FetchUrlsParallel(coreSchedUrls, 4);
-                        if (IsPlausibleJsonObject(coreSchedRes[0])) bocaLpfSchedule = coreSchedRes[0];
-                        if (IsPlausibleJsonObject(coreSchedRes[1])) bocaAllFixtures = coreSchedRes[1];
-                        if (IsPlausibleJsonObject(coreSchedRes[2])) smtArg2Schedule = coreSchedRes[2];
-                        if (IsPlausibleJsonObject(coreSchedRes[3])) smtAllFixtures = coreSchedRes[3];
+                        int coreKept;
+                        if (IsPlausibleJsonObject(coreSchedRes[0])) bocaLpfSchedule = CompactEspnDataJson(coreSchedRes[0], true, null, null, out coreKept);
+                        if (IsPlausibleJsonObject(coreSchedRes[1])) bocaAllFixtures = CompactEspnDataJson(coreSchedRes[1], true, null, null, out coreKept);
+                        if (IsPlausibleJsonObject(coreSchedRes[2])) smtArg2Schedule = CompactEspnDataJson(coreSchedRes[2], true, null, null, out coreKept);
+                        if (IsPlausibleJsonObject(coreSchedRes[3])) smtAllFixtures = CompactEspnDataJson(coreSchedRes[3], true, null, null, out coreKept);
 
                         List<string> histUrls = new List<string>();
                         List<string> histBuckets = new List<string>();
@@ -806,11 +1228,11 @@ namespace PCMonitor
                         }
 
                         string[] histResults = FetchUrlsParallel(histUrls, 6);
-                        List<string> newArgHist = new List<string>();
-                        List<string> newCfHist = new List<string>();
-                        List<string> newSelHist = new List<string>();
-                        List<string> newEurHist = new List<string>();
-                        List<string> newOtrosHist = new List<string>();
+                        List<HistEntry> newArgHist = new List<HistEntry>();
+                        List<HistEntry> newCfHist = new List<HistEntry>();
+                        List<HistEntry> newSelHist = new List<HistEntry>();
+                        List<HistEntry> newEurHist = new List<HistEntry>();
+                        List<HistEntry> newOtrosHist = new List<HistEntry>();
 
                         for (int i = 0; i < histResults.Length; i++)
                         {
@@ -818,8 +1240,13 @@ namespace PCMonitor
                             if (!IsPlausibleJsonObject(hJson)) continue;
                             if (histRequireEvents[i] && hJson.IndexOf("\"events\":[{", StringComparison.Ordinal) < 0) continue;
 
+                            int hKept;
+                            string hCompact = CompactEspnDataJson(hJson, false, null, null, out hKept);
+                            if (hKept <= 0 && histRequireEvents[i]) continue;
+                            if (hKept <= 0) continue;
+
                             string bucket = histBuckets[i];
-                            string entry = "{\"tag\":\"" + histTags[i] + "\"" + (histArg1Only[i] ? ",\"arg1Only\":true" : "") + ",\"data\":" + hJson + "}";
+                            HistEntry entry = new HistEntry(histTags[i], histArg1Only[i], hCompact);
                             if (bucket == "arg") newArgHist.Add(entry);
                             else if (bucket == "cf") newCfHist.Add(entry);
                             else if (bucket == "sel") newSelHist.Add(entry);
@@ -836,10 +1263,8 @@ namespace PCMonitor
                         lastHistoryUtc = DateTime.UtcNow;
                     }
 
-                    long tsMs = UnixTime.NowMs();
-                    StringBuilder sb = new StringBuilder();
-                    sb.Append("{\"ready\":true,");
-                    sb.Append("\"updatedAt\":").Append(tsMs).Append(",");
+                    // Build payload body without ready/updatedAt so we skip bumping updatedAt & re-gzipping when unchanged
+                    StringBuilder sb = new StringBuilder(65536);
                     sb.Append("\"hasLive\":").Append(hasLiveMatch ? "true" : "false").Append(",");
                     sb.Append("\"city\":\"").Append(Program.Esc(curCity)).Append("\",");
                     sb.Append("\"arg1TeamIds\":[");
@@ -851,75 +1276,117 @@ namespace PCMonitor
                     sb.Append("],");
                     sb.Append("\"weather\":").Append(lastWeather).Append(",");
 
-                    // Grouped football lists
+                    // Grouped football lists (compacted & deduplicated per tab)
                     sb.Append("\"futbolLists\":{");
 
                     sb.Append("\"arg\":[");
+                    bool firstItem = true;
+                    HashSet<string> seenTabIds = new HashSet<string>(StringComparer.Ordinal);
                     for (int c = 0; c < argSlugs.Length; c++)
                     {
-                        if (c > 0) sb.Append(",");
                         bool onlyArg1 = (argSlugs[c] == "fifa.cwc");
-                        sb.Append("{\"tag\":\"").Append(argTags[c]).Append("\"").Append(onlyArg1 ? ",\"arg1Only\":true" : "").Append(",\"data\":").Append(argData[c]).Append("}");
+                        AppendCompactGroup(sb, ref firstItem, argTags[c], onlyArg1, argData[c], seenTabIds);
                     }
                     for (int d = 0; d < dynamicArgSlugs.Count && d < dynamicArgData.Count; d++)
                     {
-                        sb.Append(",{\"tag\":\"").Append(Program.Esc(dynamicArgTags[d])).Append("\",\"data\":").Append(dynamicArgData[d]).Append("}");
+                        AppendCompactGroup(sb, ref firstItem, dynamicArgTags[d], false, dynamicArgData[d], seenTabIds);
                     }
-                    sb.Append(",{\"tag\":\"AMISTOSO\",\"arg1Only\":true,\"data\":").Append(clubFriendlyData).Append("}");
-                    for (int ch = 0; ch < clubFriendlyHistory.Count; ch++) sb.Append(",").Append(clubFriendlyHistory[ch]);
-                    sb.Append(",{\"tag\":\"AUTO\",\"arg1Only\":true,\"data\":").Append(allTodayData).Append("}");
-                    sb.Append(",{\"tag\":\"AUTO\",\"arg1Only\":true,\"data\":").Append(allTomorrowData).Append("}");
-                    for (int h = 0; h < argHistory.Count; h++) sb.Append(",").Append(argHistory[h]);
+                    AppendCompactGroup(sb, ref firstItem, "AMISTOSO", true, clubFriendlyData, seenTabIds);
+                    for (int ch = 0; ch < clubFriendlyHistory.Count; ch++)
+                    {
+                        HistEntry he = clubFriendlyHistory[ch];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
+                    AppendCompactGroup(sb, ref firstItem, "AUTO", true, allTodayData, seenTabIds);
+                    AppendCompactGroup(sb, ref firstItem, "AUTO", true, allTomorrowData, seenTabIds);
+                    for (int h = 0; h < argHistory.Count; h++)
+                    {
+                        HistEntry he = argHistory[h];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
                     sb.Append("],");
 
                     sb.Append("\"boca\":[");
-                    sb.Append("{\"tag\":\"BOCA\",\"data\":").Append(bocaAllFixtures).Append("},");
-                    sb.Append("{\"tag\":\"LPF\",\"data\":").Append(bocaLpfSchedule).Append("},");
-                    sb.Append("{\"tag\":\"PRIMERA NAC.\",\"data\":").Append(arg2Board).Append("},");
-                    sb.Append("{\"tag\":\"SAN MARTÍN\",\"data\":").Append(smtAllFixtures).Append("},");
-                    sb.Append("{\"tag\":\"PRIMERA NAC.\",\"data\":").Append(smtArg2Schedule).Append("}");
-                    for (int ef = 0; ef < extraFavSchedules.Count; ef++) sb.Append(",").Append(extraFavSchedules[ef]);
+                    firstItem = true;
+                    seenTabIds.Clear();
+                    AppendCompactGroup(sb, ref firstItem, "BOCA", false, bocaAllFixtures, seenTabIds);
+                    AppendCompactGroup(sb, ref firstItem, "LPF", false, bocaLpfSchedule, seenTabIds);
+                    AppendCompactGroup(sb, ref firstItem, "PRIMERA NAC.", false, arg2Board, seenTabIds);
+                    AppendCompactGroup(sb, ref firstItem, "SAN MARTÍN", false, smtAllFixtures, seenTabIds);
+                    AppendCompactGroup(sb, ref firstItem, "PRIMERA NAC.", false, smtArg2Schedule, seenTabIds);
+                    for (int ef = 0; ef < extraFavSchedules.Count; ef++)
+                    {
+                        HistEntry he = extraFavSchedules[ef];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
                     sb.Append("],");
 
                     sb.Append("\"selecciones\":[");
+                    firstItem = true;
+                    seenTabIds.Clear();
                     for (int c = 0; c < selSlugs.Length; c++)
                     {
-                        if (c > 0) sb.Append(",");
-                        sb.Append("{\"tag\":\"").Append(selTags[c]).Append("\",\"data\":").Append(selData[c]).Append("}");
+                        AppendCompactGroup(sb, ref firstItem, selTags[c], false, selData[c], seenTabIds);
                     }
-                    for (int h = 0; h < selHistory.Count; h++) sb.Append(",").Append(selHistory[h]);
+                    for (int h = 0; h < selHistory.Count; h++)
+                    {
+                        HistEntry he = selHistory[h];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
                     sb.Append("],");
 
                     sb.Append("\"europa\":[");
+                    firstItem = true;
+                    seenTabIds.Clear();
                     for (int c = 0; c < eurSlugs.Length; c++)
                     {
-                        if (c > 0) sb.Append(",");
-                        sb.Append("{\"tag\":\"").Append(eurTags[c]).Append("\",\"data\":").Append(eurData[c]).Append("}");
+                        AppendCompactGroup(sb, ref firstItem, eurTags[c], false, eurData[c], seenTabIds);
                     }
-                    for (int h = 0; h < eurHistory.Count; h++) sb.Append(",").Append(eurHistory[h]);
+                    for (int h = 0; h < eurHistory.Count; h++)
+                    {
+                        HistEntry he = eurHistory[h];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
                     sb.Append("],");
 
                     sb.Append("\"otros\":[");
+                    firstItem = true;
+                    seenTabIds.Clear();
                     for (int c = 0; c < otrosSlugs.Length; c++)
                     {
-                        if (c > 0) sb.Append(",");
-                        sb.Append("{\"tag\":\"").Append(otrosTags[c]).Append("\",\"data\":").Append(otrosData[c]).Append("}");
+                        AppendCompactGroup(sb, ref firstItem, otrosTags[c], false, otrosData[c], seenTabIds);
                     }
-                    for (int h = 0; h < otrosHistory.Count; h++) sb.Append(",").Append(otrosHistory[h]);
+                    for (int h = 0; h < otrosHistory.Count; h++)
+                    {
+                        HistEntry he = otrosHistory[h];
+                        AppendCompactGroup(sb, ref firstItem, he.Tag, he.Arg1Only, he.CompactData, seenTabIds);
+                    }
                     sb.Append("]");
 
                     sb.Append("}}");
 
-                    string freshJson = sb.ToString();
-                    byte[] freshBytes = Encoding.UTF8.GetBytes(freshJson);
-                    bool freshGzUsed;
-                    byte[] freshGzip = GzipIfSmaller(freshBytes, out freshGzUsed);
+                    string body = sb.ToString();
+                    bool unchanged;
                     lock (LockObj)
                     {
-                        HasReady = true;
-                        CachedJsonBytes = freshBytes;
-                        CachedJsonGzipBytes = freshGzip;
-                        CachedJsonGzipUsed = freshGzUsed;
+                        unchanged = (HasReady && string.Equals(body, LastPayloadBody, StringComparison.Ordinal));
+                    }
+                    if (!unchanged)
+                    {
+                        long tsMs = UnixTime.NowMs();
+                        string freshJson = "{\"ready\":true,\"updatedAt\":" + tsMs.ToString(CultureInfo.InvariantCulture) + "," + body;
+                        byte[] freshBytes = Encoding.UTF8.GetBytes(freshJson);
+                        bool freshGzUsed;
+                        byte[] freshGzip = GzipIfSmaller(freshBytes, out freshGzUsed);
+                        lock (LockObj)
+                        {
+                            HasReady = true;
+                            CachedUpdatedAt = tsMs;
+                            LastPayloadBody = body;
+                            CachedJsonBytes = freshBytes;
+                            CachedJsonGzipBytes = freshGzip;
+                            CachedJsonGzipUsed = freshGzUsed;
+                        }
                     }
                 }
                 catch { }
@@ -930,15 +1397,16 @@ namespace PCMonitor
                 {
                     if (WeatherDirty) break;
                     if (!Program.IsClientActive(120)) break;
-                    Thread.Sleep(1000);
+                    if (Program.ShutdownEvent.WaitOne(1000)) break;
                 }
             }
         }
 
-        public static byte[] GetCachedWidgetsBytes(bool acceptGzip, out bool usedGzip)
+        public static byte[] GetCachedWidgetsBytes(bool acceptGzip, long clientSince, out bool usedGzip, out bool notModified)
         {
             if (DemoSimulator.Enabled)
             {
+                notModified = false;
                 byte[] demoBytes = Encoding.UTF8.GetBytes(DemoSimulator.BuildWidgetsJson());
                 if (acceptGzip)
                 {
@@ -950,6 +1418,13 @@ namespace PCMonitor
             }
             lock (LockObj)
             {
+                if (HasReady && clientSince > 0 && clientSince == CachedUpdatedAt)
+                {
+                    notModified = true;
+                    usedGzip = false;
+                    return null;
+                }
+                notModified = false;
                 usedGzip = (acceptGzip && CachedJsonGzipUsed && CachedJsonGzipBytes != null);
                 return usedGzip ? CachedJsonGzipBytes : CachedJsonBytes;
             }

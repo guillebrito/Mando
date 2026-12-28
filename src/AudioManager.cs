@@ -1,26 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.Globalization;
 using System.IO;
-using System.IO.Compression;
-using System.IO.MemoryMappedFiles;
-using System.IO.Pipes;
-using System.Management;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
-using Windows.Media.Control;
-using Windows.Storage.Streams;
 
 
 namespace PCMonitor
@@ -179,6 +162,8 @@ namespace PCMonitor
 
         public static void SetMasterVolume(int pct)
         {
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
             IMMDeviceEnumerator en = null;
             IMMDevice dev = null;
             IAudioEndpointVolume vol = null;
@@ -658,47 +643,6 @@ namespace PCMonitor
             return "";
         }
 
-        public static string GetCaptureDeviceNameById(string targetId)
-        {
-            if (string.IsNullOrEmpty(targetId)) return "";
-            IMMDeviceEnumerator enumerator = null;
-            IMMDeviceCollection col = null;
-            try
-            {
-                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-                if (enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
-                    return "";
-                uint count;
-                if (col.GetCount(out count) < 0) return "";
-                for (uint i = 0; i < count; i++)
-                {
-                    IMMDevice d = null;
-                    try
-                    {
-                        if (col.Item(i, out d) >= 0 && d != null)
-                        {
-                            string id;
-                            if (d.GetId(out id) >= 0 && string.Equals(id, targetId, StringComparison.OrdinalIgnoreCase))
-                            {
-                                return GetDeviceFriendlyName(d);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        ReleaseCom(d);
-                    }
-                }
-            }
-            catch { }
-            finally
-            {
-                ReleaseCom(col);
-                ReleaseCom(enumerator);
-            }
-            return "";
-        }
-
         public static string SelectPlaybackDevice(string targetId)
         {
             return SelectDeviceByFlow(targetId, eRender);
@@ -1023,9 +967,12 @@ namespace PCMonitor
                             try
                             {
                                 if (en.GetSession(i, out ctrl) < 0 || ctrl == null) continue;
+                                int state = 0;
+                                if (ctrl.GetState(out state) < 0 || state == 2) continue;
                                 IAudioSessionControl2 c2 = ctrl as IAudioSessionControl2;
                                 ISimpleAudioVolume sav = ctrl as ISimpleAudioVolume;
                                 if (c2 == null || sav == null) continue;
+                                if (c2.IsSystemSoundsSession() == 0) continue;
 
                                 uint pid = 0;
                                 if (c2.GetProcessId(out pid) < 0 || pid == 0) continue;
@@ -1079,9 +1026,12 @@ namespace PCMonitor
                             try
                             {
                                 if (en.GetSession(i, out ctrl) < 0 || ctrl == null) continue;
+                                int state = 0;
+                                if (ctrl.GetState(out state) < 0 || state == 2) continue;
                                 IAudioSessionControl2 c2 = ctrl as IAudioSessionControl2;
                                 ISimpleAudioVolume sav = ctrl as ISimpleAudioVolume;
                                 if (c2 == null || sav == null) continue;
+                                if (c2.IsSystemSoundsSession() == 0) continue;
 
                                 uint pid = 0;
                                 if (c2.GetProcessId(out pid) < 0 || pid == 0) continue;

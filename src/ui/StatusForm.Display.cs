@@ -129,7 +129,21 @@ namespace PCMonitor
             protected override void OnMouseUp(MouseEventArgs e)
             {
                 base.OnMouseUp(e);
-                _dragging = false;
+                if (_dragging)
+                {
+                    _dragging = false;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnMouseCaptureChanged(EventArgs e)
+            {
+                base.OnMouseCaptureChanged(e);
+                if (!this.Capture && _dragging)
+                {
+                    _dragging = false;
+                    Invalidate();
+                }
             }
 
             protected override void OnMouseEnter(EventArgs e)
@@ -233,7 +247,6 @@ namespace PCMonitor
         {
             private double _currentPct = 0.0;
             private double _targetPct = 0.0;
-            private int _maxPct = 75;
             private UiPalette _pal;
             private bool _hasPal = false;
 
@@ -249,11 +262,16 @@ namespace PCMonitor
                 this.Height = 8;
             }
 
-            public void SetValues(double currentPct, double targetPct, int maxPct)
+            public void SetValues(double currentPct, double targetPct)
             {
-                _currentPct = Math.Max(0.0, Math.Min(100.0, currentPct));
-                _targetPct = Math.Max(0.0, Math.Min(100.0, targetPct));
-                _maxPct = Math.Max(15, Math.Min(100, maxPct));
+                double nextCur = Math.Max(0.0, Math.Min(100.0, currentPct));
+                double nextTgt = Math.Max(0.0, Math.Min(100.0, targetPct));
+                if (Math.Abs(_currentPct - nextCur) < 0.05 && Math.Abs(_targetPct - nextTgt) < 0.05)
+                {
+                    return;
+                }
+                _currentPct = nextCur;
+                _targetPct = nextTgt;
                 Invalidate();
             }
 
@@ -813,7 +831,7 @@ namespace PCMonitor
                 RoundedDimBar dimBar = new RoundedDimBar();
                 dimBar.BackColor = Palette.Elevated;
                 dimBar.ApplyPalette(Palette);
-                dimBar.SetValues(s.CurrentDimPct, s.TargetDimPct, s.MaxDimPct);
+                dimBar.SetValues(s.CurrentDimPct, s.TargetDimPct);
                 card.Controls.Add(dimBar);
                 r.DimBar = dimBar;
 
@@ -986,36 +1004,55 @@ namespace PCMonitor
 
             if (DisplayLuxReadoutLbl != null && DisplayLuxAgeLbl != null)
             {
+                Color nextDotColor;
+                string nextReadout;
+                string nextAge;
                 if (!snap.HasLux)
                 {
-                    DisplayLuxDotColor = Palette.Muted;
-                    DisplayLuxReadoutLbl.Text = "Luz del celular: esperando lectura...";
-                    DisplayLuxAgeLbl.Text = "Abrí la app en el Xiaomi Mi A1 para enviar datos de luz ambiental.";
+                    nextDotColor = Palette.Muted;
+                    nextReadout = "Luz del celular: esperando lectura...";
+                    nextAge = "Abrí la app en el Xiaomi Mi A1 para enviar datos de luz ambiental.";
                 }
                 else
                 {
                     double ageSec = Math.Max(0.0, (DateTime.UtcNow - snap.LastLuxUtc).TotalSeconds);
-                    DisplayLuxDotColor = (ageSec <= 25.0) ? Palette.Ok : Palette.Warn;
-                    DisplayLuxReadoutLbl.Text = string.Format(CultureInfo.InvariantCulture, "Luz del celular: {0:F1} lux", snap.Lux);
+                    nextDotColor = (ageSec <= 25.0) ? Palette.Ok : Palette.Warn;
+                    nextReadout = string.Format(CultureInfo.InvariantCulture, "Luz del celular: {0:F1} lux", snap.Lux);
                     string ageText;
                     if (ageSec < 2.0) ageText = "Actualizado recién";
                     else if (ageSec < 60.0) ageText = string.Format(CultureInfo.InvariantCulture, "Última lectura hace {0} s", (int)Math.Round(ageSec));
                     else ageText = string.Format(CultureInfo.InvariantCulture, "Última lectura hace {0} min", (int)Math.Round(ageSec / 60.0));
                     if (!snap.Enabled) ageText = ageText + " · Brillo automático desactivado";
-                    DisplayLuxAgeLbl.Text = ageText;
+                    nextAge = ageText;
                 }
-                if (DisplayLuxDot != null) DisplayLuxDot.Invalidate();
+                if (!string.Equals(DisplayLuxReadoutLbl.Text, nextReadout, StringComparison.Ordinal))
+                {
+                    DisplayLuxReadoutLbl.Text = nextReadout;
+                }
+                if (!string.Equals(DisplayLuxAgeLbl.Text, nextAge, StringComparison.Ordinal))
+                {
+                    DisplayLuxAgeLbl.Text = nextAge;
+                }
+                if (DisplayLuxDotColor.ToArgb() != nextDotColor.ToArgb())
+                {
+                    DisplayLuxDotColor = nextDotColor;
+                    if (DisplayLuxDot != null) DisplayLuxDot.Invalidate();
+                }
             }
 
             if (DisplayGameOverrideBadge != null && DisplayGameOverrideLbl != null)
             {
                 bool showGame = snap.GameOverridePrimary && snap.IgnoreGamesPrimary;
-                DisplayGameOverrideBadge.Visible = showGame;
+                if (DisplayGameOverrideBadge.Visible != showGame) DisplayGameOverrideBadge.Visible = showGame;
                 if (showGame)
                 {
                     string gName = string.IsNullOrEmpty(snap.RunningGameName) ? "Juego" : snap.RunningGameName;
                     if (gName.Length > 20) gName = gName.Substring(0, 19) + "…";
-                    DisplayGameOverrideLbl.Text = gName + " · 0%";
+                    string badgeTxt = gName + " · 0%";
+                    if (!string.Equals(DisplayGameOverrideLbl.Text, badgeTxt, StringComparison.Ordinal))
+                    {
+                        DisplayGameOverrideLbl.Text = badgeTxt;
+                    }
                 }
             }
 
@@ -1037,7 +1074,7 @@ namespace PCMonitor
                     if (s == null) continue;
 
                     r.EnabledToggle.SetCheckedSilent(s.Enabled);
-                    r.GameBadge.Visible = s.GameBlocked;
+                    if (r.GameBadge.Visible != s.GameBlocked) r.GameBadge.Visible = s.GameBlocked;
 
                     string statusSuffix = "";
                     if (!snap.Enabled) statusSuffix = " · Desactivado";
@@ -1046,23 +1083,29 @@ namespace PCMonitor
                     else if (s.Ramping) statusSuffix = " · Transición suave";
                     else if (s.HasPending) statusSuffix = string.Format(CultureInfo.InvariantCulture, " · Esperando ({0:F0}%)", s.PendingDimPct);
 
-                    r.LiveDimLbl.Text = string.Format(
+                    string liveTxt = string.Format(
                         CultureInfo.InvariantCulture,
                         "Atenuación actual: {0:F1}% · Objetivo: {1:F1}%{2}",
                         s.CurrentDimPct,
                         s.TargetDimPct,
                         statusSuffix
                     );
-                    r.DimBar.SetValues(s.CurrentDimPct, s.TargetDimPct, s.MaxDimPct);
-                    r.CurveLbl.Text = string.Format(CultureInfo.InvariantCulture, "Sensibilidad de curva: {0:F2}×", s.CurveScale);
+                    if (!string.Equals(r.LiveDimLbl.Text, liveTxt, StringComparison.Ordinal)) r.LiveDimLbl.Text = liveTxt;
+                    r.DimBar.SetValues(s.CurrentDimPct, s.TargetDimPct);
+
+                    string curveTxt = string.Format(CultureInfo.InvariantCulture, "Sensibilidad de curva: {0:F2}×", s.CurveScale);
+                    if (!string.Equals(r.CurveLbl.Text, curveTxt, StringComparison.Ordinal)) r.CurveLbl.Text = curveTxt;
                     r.CurveSlider.SetValueSilent((int)Math.Round(AppConfig.PcDisplayBrightConfig.ClampCurveScale(s.CurveScale) * 100.0));
-                    r.MaxDimLbl.Text = string.Format(CultureInfo.InvariantCulture, "Máximo oscurecimiento: {0}%", s.MaxDimPct);
+
+                    string maxTxt = string.Format(CultureInfo.InvariantCulture, "Máximo oscurecimiento: {0}%", s.MaxDimPct);
+                    if (!string.Equals(r.MaxDimLbl.Text, maxTxt, StringComparison.Ordinal)) r.MaxDimLbl.Text = maxTxt;
                     r.MaxDimSlider.SetValueSilent(AppConfig.PcDisplayBrightConfig.ClampMaxDimPct(s.MaxDimPct));
 
                     bool controlsActive = snap.Enabled && s.Enabled;
-                    r.CurveSlider.Enabled = controlsActive;
-                    r.MaxDimSlider.Enabled = controlsActive;
-                    r.AccentBar.BackColor = (!controlsActive) ? Palette.BorderStrong : (s.GameBlocked ? Palette.Warn : (s.Primary ? Palette.Accent : Palette.Ok));
+                    if (r.CurveSlider.Enabled != controlsActive) r.CurveSlider.Enabled = controlsActive;
+                    if (r.MaxDimSlider.Enabled != controlsActive) r.MaxDimSlider.Enabled = controlsActive;
+                    Color nextAccent = (!controlsActive) ? Palette.BorderStrong : (s.GameBlocked ? Palette.Warn : (s.Primary ? Palette.Accent : Palette.Ok));
+                    if (r.AccentBar.BackColor.ToArgb() != nextAccent.ToArgb()) r.AccentBar.BackColor = nextAccent;
                 }
             }
             finally
@@ -1081,121 +1124,126 @@ namespace PCMonitor
             int colW = Math.Max(availW, pad * 2 + contentW);
             int innerW = contentW - 40;
 
-            DisplayPageTitleLbl.Location = new Point(pad, 18);
-            int subH = MeasureWrappedHeight(DisplayPageSubLbl.Text, BodyFont, contentW);
-            DisplayPageSubLbl.SetBounds(pad, 48, contentW, subH);
-
-            int divY = Math.Max(74, 48 + subH + 10);
-            DisplayPageDivider.SetBounds(pad, divY, contentW, 1);
-
-            // Card 1: Control automático
-            int genY = divY + 18;
-            DisplayGeneralHeadingLbl.Location = new Point(20, 14);
-            DisplayRefreshScreensBtn.SetBounds(contentW - 20 - 166, 12, 166, 30);
-
-            DisplayGlobalToggle.SetBounds(20, 50, innerW, 28);
-            DisplayIgnoreGamesToggle.SetBounds(20, 86, innerW, 28);
-            int descH = MeasureWrappedHeight(DisplayIgnoreGamesDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-            DisplayIgnoreGamesDescLbl.SetBounds(67, 114, Math.Max(180, innerW - 47), descH);
-
-            int speedRowY = 114 + descH + 12;
-            DisplaySpeedLbl.SetBounds(20, speedRowY + 5, 190, 22);
-            int btnW = 96;
-            int btnH = 30;
-            int btnGap = 8;
-            int btnX = 216;
-            DisplaySpeedSlowBtn.SetBounds(btnX, speedRowY, btnW, btnH);
-            DisplaySpeedMediumBtn.SetBounds(btnX + btnW + btnGap, speedRowY, btnW, btnH);
-            DisplaySpeedFastBtn.SetBounds(btnX + (btnW + btnGap) * 2, speedRowY, btnW, btnH);
-
-            int speedHintY = speedRowY + 36;
-            int speedHintH = MeasureWrappedHeight(DisplaySpeedHintLbl.Text, MetaFont, Math.Max(180, innerW));
-            DisplaySpeedHintLbl.SetBounds(20, speedHintY, innerW, speedHintH);
-
-            int genDivY = speedHintY + speedHintH + 12;
-            DisplayGenDiv.SetBounds(20, genDivY, innerW, 1);
-
-            int luxBoxY = genDivY + 14;
-            int luxBoxH = 58;
-            DisplayLuxBox.SetBounds(20, luxBoxY, innerW, luxBoxH);
-            DisplayLuxDot.Location = new Point(16, 18);
-            int badgeW = 166;
-            int readoutW = Math.Max(180, innerW - 36 - badgeW - 24);
-            DisplayLuxReadoutLbl.SetBounds(32, 12, readoutW, 20);
-            DisplayLuxAgeLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
-            DisplayGameOverrideBadge.SetBounds(innerW - 14 - badgeW, 16, badgeW, 26);
-            DisplayGameOverrideLbl.SetBounds(4, 2, badgeW - 8, 22);
-
-            int genH = luxBoxY + luxBoxH + 18;
-            DisplayGeneralCard.SetBounds(pad, genY, contentW, genH);
-
-            // Card 2: Pantallas detectadas
-            int scrCardY = genY + genH + 16;
-            DisplayScreensHeadingLbl.Location = new Point(20, 14);
-            int scrSubH = MeasureWrappedHeight(DisplayScreensSubLbl.Text, MetaFont, innerW);
-            DisplayScreensSubLbl.SetBounds(20, 40, innerW, scrSubH);
-
-            int cy = 40 + scrSubH + 14;
-            if (DisplayScreenCards.Count == 0)
+            DisplayColumn.SuspendLayout();
+            try
             {
-                DisplayNoScreensLbl.Location = new Point(20, cy + 4);
-                cy += 34;
-            }
-            else
-            {
-                for (int i = 0; i < DisplayScreenCards.Count; i++)
+                DisplayPageTitleLbl.Location = new Point(pad, 18);
+                int subH = MeasureWrappedHeight(DisplayPageSubLbl.Text, BodyFont, contentW);
+                DisplayPageSubLbl.SetBounds(pad, 48, contentW, subH);
+
+                int divY = Math.Max(74, 48 + subH + 10);
+                DisplayPageDivider.SetBounds(pad, divY, contentW, 1);
+
+                // Card 1: Control automático
+                int genY = divY + 18;
+                DisplayGeneralHeadingLbl.Location = new Point(20, 14);
+                DisplayRefreshScreensBtn.SetBounds(contentW - 20 - 166, 12, 166, 30);
+
+                DisplayGlobalToggle.SetBounds(20, 50, innerW, 28);
+                DisplayIgnoreGamesToggle.SetBounds(20, 86, innerW, 28);
+                int descH = MeasureWrappedHeight(DisplayIgnoreGamesDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                DisplayIgnoreGamesDescLbl.SetBounds(67, 114, Math.Max(180, innerW - 47), descH);
+
+                int speedRowY = 114 + descH + 12;
+                DisplaySpeedLbl.SetBounds(20, speedRowY + 5, 190, 22);
+                int btnW = 96;
+                int btnH = 30;
+                int btnGap = 8;
+                int btnX = 216;
+                DisplaySpeedSlowBtn.SetBounds(btnX, speedRowY, btnW, btnH);
+                DisplaySpeedMediumBtn.SetBounds(btnX + btnW + btnGap, speedRowY, btnW, btnH);
+                DisplaySpeedFastBtn.SetBounds(btnX + (btnW + btnGap) * 2, speedRowY, btnW, btnH);
+
+                int speedHintY = speedRowY + 36;
+                int speedHintH = MeasureWrappedHeight(DisplaySpeedHintLbl.Text, MetaFont, Math.Max(180, innerW));
+                DisplaySpeedHintLbl.SetBounds(20, speedHintY, innerW, speedHintH);
+
+                int genDivY = speedHintY + speedHintH + 12;
+                DisplayGenDiv.SetBounds(20, genDivY, innerW, 1);
+
+                int luxBoxY = genDivY + 14;
+                int luxBoxH = 58;
+                DisplayLuxBox.SetBounds(20, luxBoxY, innerW, luxBoxH);
+                DisplayLuxDot.Location = new Point(16, 18);
+                int badgeW = 166;
+                int readoutW = Math.Max(180, innerW - 36 - badgeW - 24);
+                DisplayLuxReadoutLbl.SetBounds(32, 12, readoutW, 20);
+                DisplayLuxAgeLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
+                DisplayGameOverrideBadge.SetBounds(innerW - 14 - badgeW, 16, badgeW, 26);
+                DisplayGameOverrideLbl.SetBounds(4, 2, badgeW - 8, 22);
+
+                int genH = luxBoxY + luxBoxH + 18;
+                DisplayGeneralCard.SetBounds(pad, genY, contentW, genH);
+
+                // Card 2: Pantallas detectadas
+                int scrCardY = genY + genH + 16;
+                DisplayScreensHeadingLbl.Location = new Point(20, 14);
+                int scrSubH = MeasureWrappedHeight(DisplayScreensSubLbl.Text, MetaFont, innerW);
+                DisplayScreensSubLbl.SetBounds(20, 40, innerW, scrSubH);
+
+                int cy = 40 + scrSubH + 14;
+                if (DisplayScreenCards.Count == 0)
                 {
-                    DisplayScreenCardRefs r = DisplayScreenCards[i];
-                    int cardH = 148;
-                    r.Card.SetBounds(20, cy, innerW, cardH);
-                    r.AccentBar.SetBounds(1, 1, 3, cardH - 2);
-
-                    int leftX = 18;
-                    int rightPad = 16;
-                    r.NameLbl.Location = new Point(leftX, 12);
-                    int nameRight = r.NameLbl.Left + r.NameLbl.PreferredWidth + 10;
-
-                    if (r.PrimaryBadge.Visible)
+                    DisplayNoScreensLbl.Location = new Point(20, cy + 4);
+                    cy += 34;
+                }
+                else
+                {
+                    for (int i = 0; i < DisplayScreenCards.Count; i++)
                     {
+                        DisplayScreenCardRefs r = DisplayScreenCards[i];
+                        int cardH = 148;
+                        r.Card.SetBounds(20, cy, innerW, cardH);
+                        r.AccentBar.SetBounds(1, 1, 3, cardH - 2);
+
+                        int leftX = 18;
+                        int rightPad = 16;
+                        r.NameLbl.Location = new Point(leftX, 12);
+                        int nameRight = r.NameLbl.Left + r.NameLbl.PreferredWidth + 10;
+
                         r.PrimaryBadge.SetBounds(nameRight, 11, 74, 21);
                         r.PrimaryBadgeLbl.SetBounds(4, 1, 66, 18);
-                        nameRight += 82;
-                    }
-                    if (r.GameBadge.Visible)
-                    {
+                        if (r.Primary)
+                        {
+                            nameRight += 82;
+                        }
                         r.GameBadge.SetBounds(nameRight, 11, 128, 21);
                         r.GameBadgeLbl.SetBounds(4, 1, 120, 18);
+
+                        r.EnabledToggle.SetBounds(innerW - rightPad - 104, 10, 104, 26);
+                        r.DeviceLbl.SetBounds(leftX, 33, Math.Max(180, innerW - leftX - rightPad - 110), 17);
+
+                        r.LiveDimLbl.SetBounds(leftX, 58, innerW - leftX - rightPad, 18);
+                        r.DimBar.SetBounds(leftX, 78, innerW - leftX - rightPad, 8);
+
+                        int colGap = 24;
+                        int halfW = Math.Max(160, (innerW - leftX - rightPad - colGap) / 2);
+                        r.CurveLbl.SetBounds(leftX, 95, halfW, 18);
+                        r.CurveSlider.SetBounds(leftX, 114, halfW, 24);
+
+                        int rightColX = leftX + halfW + colGap;
+                        r.MaxDimLbl.SetBounds(rightColX, 95, halfW, 18);
+                        r.MaxDimSlider.SetBounds(rightColX, 114, halfW, 24);
+
+                        cy += cardH + 12;
                     }
+                }
 
-                    r.EnabledToggle.SetBounds(innerW - rightPad - 104, 10, 104, 26);
-                    r.DeviceLbl.SetBounds(leftX, 33, Math.Max(180, innerW - leftX - rightPad - 110), 17);
+                int scrCardH = cy + 6;
+                DisplayScreensCard.SetBounds(pad, scrCardY, contentW, scrCardH);
 
-                    r.LiveDimLbl.SetBounds(leftX, 58, innerW - leftX - rightPad, 18);
-                    r.DimBar.SetBounds(leftX, 78, innerW - leftX - rightPad, 8);
+                int bottomY = scrCardY + scrCardH + 16;
+                DisplayBottomSpacer.SetBounds(pad, bottomY, 10, 12);
 
-                    int colGap = 24;
-                    int halfW = Math.Max(160, (innerW - leftX - rightPad - colGap) / 2);
-                    r.CurveLbl.SetBounds(leftX, 95, halfW, 18);
-                    r.CurveSlider.SetBounds(leftX, 114, halfW, 24);
-
-                    int rightColX = leftX + halfW + colGap;
-                    r.MaxDimLbl.SetBounds(rightColX, 95, halfW, 18);
-                    r.MaxDimSlider.SetBounds(rightColX, 114, halfW, 24);
-
-                    cy += cardH + 12;
+                int totalH = bottomY + 20;
+                if (DisplayColumn.Width != colW || DisplayColumn.Height != totalH)
+                {
+                    DisplayColumn.Size = new Size(colW, totalH);
                 }
             }
-
-            int scrCardH = cy + 6;
-            DisplayScreensCard.SetBounds(pad, scrCardY, contentW, scrCardH);
-
-            int bottomY = scrCardY + scrCardH + 16;
-            DisplayBottomSpacer.SetBounds(pad, bottomY, 10, 12);
-
-            int totalH = bottomY + 20;
-            if (DisplayColumn.Width != colW || DisplayColumn.Height != totalH)
+            finally
             {
-                DisplayColumn.Size = new Size(colW, totalH);
+                DisplayColumn.ResumeLayout(false);
             }
         }
 

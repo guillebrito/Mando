@@ -18,6 +18,7 @@
     let pipHiddenOnPc = false;
     let pipAutoHideDone = false;
     let pipPollTimer = null;
+    let pipPollInFlight = false;
     let pipHudTimer = null;
     let pipMediaDuration = 0;
 
@@ -146,11 +147,13 @@
     }
 
     async function pollPipStatus() {
-      if (!pipActiveMode) return;
+      if (!pipActiveMode || pipPollInFlight || appHidden || document.hidden) return;
+      pipPollInFlight = true;
       try {
         const res = await apiFetch('/api/pip/status', { cache: 'no-store' });
         if (!res.ok || !pipActiveMode) return;
         const st = await res.json();
+        if (!pipActiveMode) return;
         pipHiddenOnPc = !!st.hidden;
         const resEl = document.getElementById('pipRes');
         if (resEl) {
@@ -163,9 +166,11 @@
             if (!st.hidden) {
               try {
                 const hRes = await apiFetch('/api/pip/hide?state=1', { method: 'POST', cache: 'no-store' });
-                const hSt = await hRes.json();
-                pipHiddenOnPc = !!hSt.hidden;
-                syncPipButtonsUI();
+                if (hRes.ok) {
+                  const hSt = await hRes.json();
+                  pipHiddenOnPc = !!hSt.hidden;
+                  syncPipButtonsUI();
+                }
               } catch (e) {}
             }
           }
@@ -184,7 +189,10 @@
             disconnectPipStream('Buscando PiP en Chrome...');
           }
         }
-      } catch (e) {}
+      } catch (e) {
+      } finally {
+        pipPollInFlight = false;
+      }
     }
 
     function startPipMode() {
@@ -483,6 +491,8 @@
         ov.classList.toggle('on', oledDimOn);
       }
       if (btn) btn.textContent = oledDimOn ? 'Atenuado Nocturno: ON' : 'Atenuado Nocturno: OFF';
+      const dimDeckBtn = document.getElementById('btn-phone_dim');
+      if (dimDeckBtn) dimDeckBtn.classList.toggle('is-open', oledDimOn);
       if (IS_NATIVE_APK) {
         applyNativeBrightness(oledDimOn ? 0.06 : userBrightnessPref);
       }
@@ -507,6 +517,8 @@
         btn.classList.toggle('on', ecoModeOn);
         btn.textContent = ecoModeOn ? 'Modo Ahorro (Eco): ON' : 'Modo Ahorro (Eco): OFF';
       }
+      const ecoDeckBtn = document.getElementById('btn-phone_eco');
+      if (ecoDeckBtn) ecoDeckBtn.classList.toggle('is-open', ecoModeOn);
     }
 
     function toggleEcoMode() {
@@ -580,6 +592,7 @@
       appHidden = !!hidden;
       document.body.classList.toggle('app-hidden', appHidden);
       if (typeof syncWeatherAnimState === 'function') syncWeatherAnimState();
+      if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
       if (appHidden) {
         clearTimeout(pollTimerId);
         pollTimerId = null;
@@ -768,7 +781,7 @@
         if (s) s.style.display = 'none';
       };
       img.onerror = function () {
-        if (img.dataset.iconMode === 'cache') {
+        if (img.dataset.iconMode === 'cache' && desiredUrl) {
           img.dataset.iconMode = 'direct';
           img.src = desiredUrl;
           return;
@@ -788,11 +801,14 @@
             img.style.display = '';
             if (curSvg) curSvg.style.display = 'none';
           }
-        } else {
+        } else if (desiredUrl) {
           img.dataset.iconMode = 'direct';
           img.style.display = 'none';
           if (curSvg) curSvg.style.display = '';
           img.src = desiredUrl;
+        } else {
+          img.style.display = 'none';
+          if (curSvg) curSvg.style.display = '';
         }
       } else if (img.complete && img.naturalWidth > 0) {
         img.style.display = '';
@@ -1196,10 +1212,6 @@
       } catch (e) {}
     }
 
-    function cancelAcTimerUi() {
-      cancelAllAcTimersUi();
-    }
-
     function openIrRemoteModal() {
       acState = loadAcState();
       renderAcRemoteUI();
@@ -1523,7 +1535,6 @@
           if (key === 'games' || key === 'steam') el.onclick = () => openGamesModal();
           else if (key === 'discord') el.onclick = () => openDiscordModal();
           else if (key === 'audiohub') el.onclick = function () { flashBtn(this); openAudioHubModal(); };
-          else if (key === 'bluetooth') el.onclick = function () { flashBtn(this); openBluetoothModal(); };
           else if (key === 'power') el.onclick = () => openPowerModal();
           else if (key === 'screenshot') el.onclick = function () { flashBtn(this); runAction('screenshot'); };
           else el.onclick = () => runAction(key);
@@ -1667,7 +1678,6 @@
 
     // ==================== FEATURE #6: DISCORD AVANZADO (HUB) ====================
     let lastDiscordData = null;
-    let discordModalPollTimer = null;
     let dcIpcDragging = false;
     let dcIpcDragTimer = null;
     let dcUserDraggingId = null;
@@ -1879,6 +1889,11 @@
           const vol = (typeof p.volume === 'number') ? p.volume : 100;
           const localMute = !!p.localMute;
           row.classList.toggle('speaking', speaking);
+          const nameEl = row.querySelector('.dc-name');
+          if (nameEl) {
+            const nextName = String(p.name || 'Usuario');
+            if (nameEl.textContent !== nextName) nameEl.textContent = nextName;
+          }
           const badgesEl = row.querySelector('.dc-badges');
           if (badgesEl) {
             const badges = [];
@@ -2005,17 +2020,11 @@
       modal.classList.add('open');
       renderDiscordModal(lastDiscordData);
       refreshDiscordDetails();
-      if (discordModalPollTimer) {
-        clearInterval(discordModalPollTimer);
-        discordModalPollTimer = null;
-      }
     }
 
     function closeDiscordModal() {
       const modal = document.getElementById('discordModal');
       if (modal) modal.classList.remove('open');
-      clearInterval(discordModalPollTimer);
-      discordModalPollTimer = null;
       dcUserDraggingId = null;
       dcIpcDragging = false;
     }
@@ -3373,11 +3382,16 @@
       renderTempHistory();
     }
 
+    let _thResizeRaf = null;
     window.addEventListener('resize', () => {
-      const modal = document.getElementById('tempHistoryModal');
-      if (modal && modal.classList.contains('open') && thData) {
-        renderTempHistory();
-      }
+      if (_thResizeRaf) return;
+      _thResizeRaf = requestAnimationFrame(() => {
+        _thResizeRaf = null;
+        const modal = document.getElementById('tempHistoryModal');
+        if (modal && modal.classList.contains('open') && thData) {
+          renderTempHistory();
+        }
+      });
     });
 
     async function loadTempHistory(deferRaf) {
@@ -3821,6 +3835,8 @@
 
     let _btScanOpen = false;
     let _btScanInFlight = false;
+    let _btScanAbort = null;
+    let _btLoadAbort = null;
 
     function _syncBtScanSectionUI() {
       const sec = document.getElementById('btScanSection');
@@ -3834,6 +3850,9 @@
       _syncBtScanSectionUI();
       if (_btScanOpen) {
         scanUnknownBluetoothDevices();
+      } else if (_btScanAbort) {
+        try { _btScanAbort.abort(); } catch (e) {}
+        _btScanAbort = null;
       }
     }
 
@@ -3844,10 +3863,16 @@
       _btScanInFlight = true;
       if (rescanBtn) rescanBtn.disabled = true;
       list.innerHTML = '<div class="empty-state" style="padding:10px 0;">Buscando dispositivos cercanos...</div>';
+      const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      _btScanAbort = ac;
       try {
-        const res = await apiFetch('/api/bluetooth/discover', { cache: 'no-store' });
+        const opts = { cache: 'no-store' };
+        if (ac) opts.signal = ac.signal;
+        const res = await apiFetch('/api/bluetooth/discover', opts);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
+        const modal = document.getElementById('bluetoothModal');
+        if (!_btScanOpen || (modal && !modal.classList.contains('open'))) return;
         if (d && d.radioOn === false) {
           list.innerHTML = '<div class="empty-state" style="padding:10px 0;">Bluetooth apagado en la PC</div>';
           return;
@@ -3906,8 +3931,11 @@
           list.appendChild(row);
         });
       } catch (e) {
-        list.innerHTML = '<div class="empty-state" style="padding:10px 0;">No se pudo escanear Bluetooth</div>';
+        if (!e || e.name !== 'AbortError') {
+          list.innerHTML = '<div class="empty-state" style="padding:10px 0;">No se pudo escanear Bluetooth</div>';
+        }
       } finally {
+        if (_btScanAbort === ac) _btScanAbort = null;
         _btScanInFlight = false;
         if (rescanBtn) rescanBtn.disabled = false;
       }
@@ -3965,6 +3993,14 @@
       if (modal) modal.classList.remove('open');
       _btScanOpen = false;
       _syncBtScanSectionUI();
+      if (_btScanAbort) {
+        try { _btScanAbort.abort(); } catch (e) {}
+        _btScanAbort = null;
+      }
+      if (_btLoadAbort) {
+        try { _btLoadAbort.abort(); } catch (e) {}
+        _btLoadAbort = null;
+      }
       if (_btReloadTimer) {
         clearTimeout(_btReloadTimer);
         _btReloadTimer = null;
@@ -3992,11 +4028,21 @@
         clearTimeout(_btReloadTimer);
         _btReloadTimer = null;
       }
+      if (_btLoadAbort) {
+        try { _btLoadAbort.abort(); } catch (e) {}
+        _btLoadAbort = null;
+      }
+      const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      _btLoadAbort = ac;
       list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>';
       try {
-        const res = await apiFetch('/api/bluetooth/devices', { cache: 'no-store' });
+        const opts = { cache: 'no-store' };
+        if (ac) opts.signal = ac.signal;
+        const res = await apiFetch('/api/bluetooth/devices', opts);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
+        const modal = document.getElementById('bluetoothModal');
+        if (modal && !modal.classList.contains('open')) return;
         _syncBtRadioBtn(!!(d && d.radioOn));
         const devs = (d && Array.isArray(d.devices)) ? d.devices : [];
         if (!devs.length) {
@@ -4061,8 +4107,11 @@
           list.appendChild(row);
         });
       } catch (e) {
+        if (e && e.name === 'AbortError') return;
         _syncBtRadioBtn(null);
         list.innerHTML = '<div class="empty-state">No se pudo leer Bluetooth de la PC</div>';
+      } finally {
+        if (_btLoadAbort === ac) _btLoadAbort = null;
       }
     }
 
