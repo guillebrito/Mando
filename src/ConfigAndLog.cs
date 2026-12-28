@@ -14,7 +14,6 @@ namespace PCMonitor
         public static string StremioPath = @"C:\Users\Guiie\AppData\Local\Programs\LNV\Stremio-4\stremio.exe";
         public static string SwgohPath = @"E:\Program Files\EA Games\SWGoH\SWGoH.exe";
         public static string StremioAudioDevice = "Altavoces 2.1";
-        public static string ApiToken = "";
         public static int IdleTimeoutSeconds = 20;
 
         // Customization & USB Fixed-IP settings
@@ -114,6 +113,14 @@ namespace PCMonitor
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceDoubleTapEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
+
+        // Desktop StatusForm window geometry & last tab persistence
+        public static int WindowX = -1;
+        public static int WindowY = -1;
+        public static int WindowWidth = 1020;
+        public static int WindowHeight = 680;
+        public static bool WindowMaximized = false;
+        public static int LastActiveTab = 0;
 
         // PC auto-brightness (per-screen click-through dimmer overlays driven by phone lux sensor)
         public static bool PcAutoBrightEnabled = true;
@@ -506,9 +513,6 @@ namespace PCMonitor
                 s = ExtractJsonString(json, "stremioAudioDevice");
                 if (!string.IsNullOrEmpty(s)) StremioAudioDevice = s;
 
-                s = ExtractJsonString(json, "apiToken");
-                if (s != null) ApiToken = s.Trim();
-
                 int idleSec = ExtractJsonInt(json, "idleTimeoutSeconds", IdleTimeoutSeconds);
                 if (idleSec >= 5 && idleSec <= 600) IdleTimeoutSeconds = idleSec;
 
@@ -576,6 +580,15 @@ namespace PCMonitor
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
+                WindowX = ExtractJsonInt(json, "windowX", -1);
+                WindowY = ExtractJsonInt(json, "windowY", -1);
+                int wW = ExtractJsonInt(json, "windowWidth", 1020);
+                WindowWidth = (wW >= 800 && wW <= 4096) ? wW : 1020;
+                int wH = ExtractJsonInt(json, "windowHeight", 680);
+                WindowHeight = (wH >= 520 && wH <= 2160) ? wH : 680;
+                WindowMaximized = ExtractJsonBool(json, "windowMaximized", false);
+                int lastTab = ExtractJsonInt(json, "lastActiveTab", 0);
+                LastActiveTab = (lastTab >= 0 && lastTab <= 7) ? lastTab : 0;
                 PcAutoBrightEnabled = ExtractJsonBool(json, "pcAutoBrightEnabled", true);
                 PcAutoBrightIgnoreGamesPrimary = ExtractJsonBool(json, "pcAutoBrightIgnoreGamesPrimary", true);
                 s = ExtractJsonString(json, "pcAutoBrightTransitionSpeed");
@@ -621,7 +634,6 @@ namespace PCMonitor
                     sb.AppendLine("  \"stremioPath\": \"" + Program.Esc(StremioPath) + "\",");
                     sb.AppendLine("  \"swgohPath\": \"" + Program.Esc(SwgohPath) + "\",");
                     sb.AppendLine("  \"stremioAudioDevice\": \"" + Program.Esc(StremioAudioDevice) + "\",");
-                    sb.AppendLine("  \"apiToken\": \"" + Program.Esc(ApiToken) + "\",");
                     sb.AppendLine("  \"idleTimeoutSeconds\": " + IdleTimeoutSeconds + ",");
                     sb.AppendLine("  \"weatherAuto\": " + (WeatherAuto ? "true" : "false") + ",");
                     sb.AppendLine("  \"weatherCity\": \"" + Program.Esc(WeatherCity) + "\",");
@@ -665,6 +677,12 @@ namespace PCMonitor
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"windowX\": " + WindowX + ",");
+                    sb.AppendLine("  \"windowY\": " + WindowY + ",");
+                    sb.AppendLine("  \"windowWidth\": " + Math.Max(800, WindowWidth) + ",");
+                    sb.AppendLine("  \"windowHeight\": " + Math.Max(520, WindowHeight) + ",");
+                    sb.AppendLine("  \"windowMaximized\": " + (WindowMaximized ? "true" : "false") + ",");
+                    sb.AppendLine("  \"lastActiveTab\": " + ((LastActiveTab >= 0 && LastActiveTab <= 7) ? LastActiveTab : 0) + ",");
                     sb.AppendLine("  \"pcAutoBrightEnabled\": " + (PcAutoBrightEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"pcAutoBrightIgnoreGamesPrimary\": " + (PcAutoBrightIgnoreGamesPrimary ? "true" : "false") + ",");
                     sb.AppendLine("  \"pcAutoBrightTransitionSpeed\": \"" + Program.Esc(NormalizePcBrightTransitionSpeed(PcAutoBrightTransitionSpeed)) + "\",");
@@ -952,7 +970,6 @@ namespace PCMonitor
             sb.Append("\"nvidiaRunning\":").Append(nvidiaRunning ? "true" : "false").Append(",");
             sb.Append("\"usbConnected\":").Append(usbConnected ? "true" : "false").Append(",");
             sb.Append("\"usbSerial\":\"").Append(Program.Esc(usbSerial ?? "")).Append("\",");
-            sb.Append("\"authEnabled\":").Append(!string.IsNullOrEmpty(AppConfig.ApiToken) ? "true" : "false").Append(",");
             sb.Append("\"statsCacheHits\":").Append(cacheHits).Append(",");
             sb.Append("\"statsCacheMisses\":").Append(cacheMisses).Append(",");
             sb.Append("\"processSnapshots\":").Append(processSnapshots).Append(",");

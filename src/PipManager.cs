@@ -399,7 +399,7 @@ namespace PCMonitor
                 string corsHdr = !string.IsNullOrEmpty(allowedOrigin)
                     ? ("Access-Control-Allow-Origin: " + allowedOrigin + "\r\n" +
                        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-                       "Access-Control-Allow-Headers: Content-Type, X-PCMonitor-Token\r\n")
+                       "Access-Control-Allow-Headers: Content-Type\r\n")
                     : "";
                 byte[] hdr = Encoding.ASCII.GetBytes(
                     "HTTP/1.1 200 OK\r\n" +

@@ -1,7 +1,6 @@
-    // ==================== NATIVE ANDROID APK BRIDGE & HYBRID MODE ====================
+    // ==================== NATIVE ANDROID APK BRIDGE & HYBRID MODE (USB ONLY) ====================
     const IS_NATIVE_APK = !!(typeof window !== 'undefined' && window.PCMonitorNative);
-    const API_TOKEN_KEY = 'pcmonitor_api_token';
-    let _lastApiTokenToastTs = 0;
+    const USB_SERVER_URL = 'http://127.0.0.1:8080';
 
     function escMd(s) {
       return String(s || '')
@@ -27,77 +26,27 @@
       return '';
     }
 
-    function getApiToken() {
-      try {
-        return String(localStorage.getItem(API_TOKEN_KEY) || '').trim();
-      } catch (e) {
-        return '';
-      }
-    }
-
-    function setApiToken(tok) {
-      const clean = String(tok || '').trim();
-      try {
-        if (clean) localStorage.setItem(API_TOKEN_KEY, clean);
-        else localStorage.removeItem(API_TOKEN_KEY);
-      } catch (e) {}
-    }
-
-    try {
-      if (typeof window !== 'undefined' && window.location && window.location.search) {
-        const sp = new URLSearchParams(window.location.search);
-        const urlTok = sp.get('token');
-        if (urlTok && String(urlTok).trim()) {
-          setApiToken(urlTok);
-        }
-      }
-    } catch (e) {}
-
     let pcOfflineMode = false;
     let pcConsecutiveFailures = 0;
     let pcOfflineInitialJumpDone = false;
     let pcSuccessOnce = false;
-    let lastDiscoverAttemptTs = 0;
     let pcWasConnectedOnceForTv = false;
+    let manualUsbReconnectPending = false;
 
     function getNativeServerUrl() {
-      if (!IS_NATIVE_APK || typeof window.PCMonitorNative.getServerUrl !== 'function') return '';
-      try {
-        return String(window.PCMonitorNative.getServerUrl() || '').trim().replace(/\/+$/, '');
-      } catch (e) { return ''; }
+      return IS_NATIVE_APK ? USB_SERVER_URL : '';
     }
 
     function apiUrl(path) {
       if (!path) return path;
       if (!IS_NATIVE_APK || !String(path).startsWith('/api/')) return path;
-      const base = getNativeServerUrl();
-      return base ? (base + path) : '';
+      return USB_SERVER_URL + path;
     }
 
     function apiFetch(path, opts) {
       const target = apiUrl(path);
       if (!target) return Promise.reject(new Error('PC server URL not configured'));
-      const fetchOpts = Object.assign({}, opts);
-      const tok = getApiToken();
-      if (tok) {
-        if (typeof Headers !== 'undefined') {
-          const headers = new Headers(fetchOpts.headers || undefined);
-          headers.set('X-PCMonitor-Token', tok);
-          fetchOpts.headers = headers;
-        } else {
-          fetchOpts.headers = Object.assign({}, fetchOpts.headers || {}, { 'X-PCMonitor-Token': tok });
-        }
-      }
-      return fetch(target, fetchOpts).then(res => {
-        if (res && res.status === 401 && typeof showToast === 'function') {
-          const now = Date.now();
-          if (now - _lastApiTokenToastTs > 8000) {
-            _lastApiTokenToastTs = now;
-            showToast('Token de API requerido (configuralo en IP PC)', 'error');
-          }
-        }
-        return res;
-      });
+      return fetch(target, opts);
     }
 
     function nativeVibrate(level, fallbackPattern) {
@@ -150,48 +99,6 @@
     async function nativeHttpJson(url) {
       const txt = await nativeHttpGet(url);
       return JSON.parse(txt);
-    }
-
-    const _nativeDiscoverPending = {};
-    let _nativeDiscoverSeq = 1;
-    window.__onNativeDiscover = function (reqId, foundUrl) {
-      const entry = _nativeDiscoverPending[String(reqId)];
-      if (!entry) return;
-      delete _nativeDiscoverPending[String(reqId)];
-      clearTimeout(entry.timer);
-      entry.resolve(String(foundUrl || '').trim().replace(/\/+$/, ''));
-    };
-
-    function nativeDiscoverPcUrl(fastOnly) {
-      if (!IS_NATIVE_APK) return Promise.resolve('');
-      const hasAsync = fastOnly
-        ? (typeof window.PCMonitorNative.discoverPcUrlFastAsync === 'function')
-        : (typeof window.PCMonitorNative.discoverPcUrlAsync === 'function');
-      if (hasAsync) {
-        return new Promise((resolve) => {
-          const reqId = 'd_' + (_nativeDiscoverSeq++) + '_' + Date.now();
-          const timer = setTimeout(() => {
-            if (_nativeDiscoverPending[reqId]) {
-              delete _nativeDiscoverPending[reqId];
-              resolve('');
-            }
-          }, fastOnly ? 4500 : 12000);
-          _nativeDiscoverPending[reqId] = { resolve, timer };
-          try {
-            if (fastOnly) window.PCMonitorNative.discoverPcUrlFastAsync(reqId);
-            else window.PCMonitorNative.discoverPcUrlAsync(reqId);
-          } catch (e) {
-            clearTimeout(timer);
-            delete _nativeDiscoverPending[reqId];
-            resolve('');
-          }
-        });
-      }
-      return Promise.resolve('');
-    }
-
-    function nativeDiscoverPcUrlFast() {
-      return nativeDiscoverPcUrl(true);
     }
 
     const ICON_CACHE_KEY = 'pcmon_icon_cache_v1';
@@ -474,106 +381,26 @@
       });
     }
 
-    function normalizePcServerInput(raw) {
-      let s = String(raw || '').trim();
-      if (!s) return '';
-      if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
-      s = s.replace(/\/+$/, '');
-      if (/^https?:\/\/[^/:]+$/i.test(s)) s += ':8080';
-      return s;
-    }
-
     function onConnBadgeClick() {
-      if (!IS_NATIVE_APK) return;
-      openPcIpModal();
-    }
-
-    function openPcIpModal() {
-      const modal = document.getElementById('pcIpModal');
-      const inp = document.getElementById('pcIpInput');
-      const tokInp = document.getElementById('pcTokenInput');
-      const st = document.getElementById('pcIpStatusTxt');
-      if (!modal) return;
-      if (inp) inp.value = getNativeServerUrl();
-      if (tokInp) tokInp.value = getApiToken();
-      if (st) {
-        st.textContent = pcOfflineMode ? 'PC APAGADA (Modo autónomo)' : 'LIVE · Conectado a la PC';
-        st.style.color = pcOfflineMode ? '#94a3b8' : '#4DB388';
-      }
-      modal.classList.add('open');
-    }
-
-    function closePcIpModal() {
-      const modal = document.getElementById('pcIpModal');
-      if (modal) modal.classList.remove('open');
-    }
-
-    function savePcIpFromModal() {
-      const inp = document.getElementById('pcIpInput');
-      const tokInp = document.getElementById('pcTokenInput');
-      if (tokInp) setApiToken(tokInp.value);
-      const norm = normalizePcServerInput(inp ? inp.value : '');
-      if (!norm) {
-        showToast('Ingresá una IP o URL válida');
-        return;
-      }
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.setServerUrl === 'function') {
-        try { window.PCMonitorNative.setServerUrl(norm); } catch (e) {}
-      }
+      manualUsbReconnectPending = true;
       pcConsecutiveFailures = 0;
       lastCoverVersion = -1;
       syncSwgohIconSrc(true);
-      closePcIpModal();
-      showToast('Conectando a ' + norm);
-      if (typeof schedulePoll === 'function') schedulePoll(true);
-    }
-
-    async function discoverPcFromModal() {
-      const btn = document.getElementById('pcDiscoverBtn');
-      const inp = document.getElementById('pcIpInput');
-      const st = document.getElementById('pcIpStatusTxt');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Buscando PC...';
+      if (typeof showToast === 'function') {
+        showToast(pcOfflineMode ? 'Reconectando por USB...' : 'Verificando conexión USB...');
       }
-      if (st) {
-        st.textContent = 'Escaneando red local / USB...';
-        st.style.color = 'var(--cyan)';
-      }
-      try {
-        const found = await nativeDiscoverPcUrl();
-        if (found) {
-          if (inp) inp.value = found;
-          if (IS_NATIVE_APK && typeof window.PCMonitorNative.setServerUrl === 'function') {
-            try { window.PCMonitorNative.setServerUrl(found); } catch (e) {}
-          }
-          pcConsecutiveFailures = 0;
-          lastCoverVersion = -1;
-          syncSwgohIconSrc(true);
-          closePcIpModal();
-          showToast('PC encontrada: ' + found);
-          if (typeof schedulePoll === 'function') schedulePoll(true);
-        } else {
-          if (st) {
-            st.textContent = 'No se encontró la PC encendida';
-            st.style.color = '#D49B4B';
-          }
-          showToast('No se encontró la PC en la red');
-        }
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Buscar PC automáticamente';
-        }
+      closeSse();
+      if (typeof schedulePoll === 'function') {
+        schedulePoll(true, true);
+      } else {
+        poll();
       }
     }
 
-    if (IS_NATIVE_APK) {
-      ['connBadge1', 'connBadge2'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.classList.add('conn-badge-clickable');
-      });
-    }
+    ['connBadge1', 'connBadge2'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('conn-badge-clickable');
+    });
 
     const MAX_PTS = 70;
     const fpsHistory = [];
@@ -1019,7 +846,9 @@
         if (typeof stopClockTimer === 'function') stopClockTimer();
         if (typeof stopAutoRotateTimer === 'function') stopAutoRotateTimer();
       }
-      if (idx === 0 && typeof schedulePoll === 'function') {
+      if (typeof syncSsePage === 'function' && typeof isSseHealthy === 'function' && isSseHealthy()) {
+        syncSsePage(idx);
+      } else if (idx === 0 && typeof schedulePoll === 'function') {
         schedulePoll(true);
       } else if (typeof schedulePoll === 'function') {
         schedulePoll(false);
@@ -2360,6 +2189,22 @@
       document.body.classList.toggle('standby-blackout', standbyBlackoutActive);
       syncWeatherAnimState();
       if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
+      if (standbyBlackoutActive) {
+        if (typeof closeSse === 'function') closeSse();
+        if (typeof pollTimerId !== 'undefined' && pollTimerId) {
+          clearTimeout(pollTimerId);
+          pollTimerId = null;
+        }
+        if (typeof widgetsPollTimer !== 'undefined' && widgetsPollTimer) {
+          clearTimeout(widgetsPollTimer);
+          widgetsPollTimer = null;
+        }
+        if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
+      } else if (!appHidden && !document.hidden) {
+        if (typeof resumeStatsTransport === 'function') resumeStatsTransport();
+        if (typeof pollWidgets === 'function') pollWidgets();
+        if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
+      }
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
       if (active) {
@@ -2494,7 +2339,6 @@
         else if (tid === 'tempHistoryModal' && typeof closeTempHistoryModal === 'function') closeTempHistoryModal();
         else if (tid === 'hourlyModal' && typeof closeHourlyModal === 'function') closeHourlyModal();
         else if (tid === 'dayForecastModal' && typeof closeDayForecastModal === 'function') closeDayForecastModal();
-        else if (tid === 'pcIpModal' && typeof closePcIpModal === 'function') closePcIpModal();
         else topModal.classList.remove('open');
         return true;
       }
@@ -2747,26 +2591,34 @@
       el.innerHTML = `<div class="disk-top"><span class="disk-label"><strong>${arrow}</strong> RED</span><span class="net-val${upCls}${idleCls}">${txt}</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:${pct}%; background:${barBg};"></div></div>`;
     }
 
-    function renderDiskRow(elId, dk, label) {
-      const el = document.getElementById(elId);
-      if (!el) return;
-      if (!dk) {
-        if (el.dataset.lastKey === 'empty') return;
-        el.dataset.lastKey = 'empty';
-        el.innerHTML = `<div class="disk-top"><span class="disk-label"><strong>${label}</strong> --</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div>`;
+    function renderDisksStrip(disks) {
+      const strip = document.getElementById('diskStrip');
+      if (!strip) return;
+      const list = Array.isArray(disks)
+        ? disks.filter(dk => dk && dk.drive && Number(dk.totalGB) > 0)
+        : [];
+      if (!list.length) {
+        if (strip.dataset.diskSig === 'empty') return;
+        strip.dataset.diskSig = 'empty';
+        strip.style.gridTemplateColumns = '1fr';
+        strip.innerHTML = '<div class="disk-item"><div class="disk-top"><span class="disk-label"><strong>--</strong> Sin discos</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>';
         return;
       }
-      const free = Math.round(dk.freeGB || 0);
-      const usedPct = Math.max(0, Math.min(100, Math.round(dk.usedPct || 0)));
-      const key = free + '|' + usedPct;
-      if (el.dataset.lastKey === key) return;
-      el.dataset.lastKey = key;
-      const isCrit = usedPct >= 90 || free < 15;
-      const isWarn = !isCrit && (usedPct >= 75 || free < 30);
-      const lvlCls = isCrit ? ' crit' : (isWarn ? ' warn' : '');
-      const freeStyle = isCrit ? ' style="color:var(--red);"' : (isWarn ? ' style="color:var(--amber);"' : '');
-      const barBg = isCrit ? '#E57B84' : (isWarn ? '#D49B4B' : '#5A9BF6');
-      el.innerHTML = `<div class="disk-top"><span class="disk-label"><strong>${label}</strong> <span${freeStyle}>${free} GB lib.</span></span><span class="disk-used${lvlCls}">${usedPct}%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:${usedPct}%; background:${barBg};"></div></div>`;
+      const sig = list.map(dk => `${dk.drive}:${Math.round(dk.freeGB || 0)}:${Math.max(0, Math.min(100, Math.round(dk.usedPct || 0)))}`).join('|');
+      if (strip.dataset.diskSig === sig) return;
+      strip.dataset.diskSig = sig;
+      strip.style.gridTemplateColumns = list.length === 1 ? '1fr' : (list.length === 3 ? 'repeat(3, 1fr)' : '1fr 1fr');
+      strip.innerHTML = list.map(dk => {
+        const label = escMd(dk.drive);
+        const free = Math.round(dk.freeGB || 0);
+        const usedPct = Math.max(0, Math.min(100, Math.round(dk.usedPct || 0)));
+        const isCrit = usedPct >= 90 || free < 15;
+        const isWarn = !isCrit && (usedPct >= 75 || free < 30);
+        const lvlCls = isCrit ? ' crit' : (isWarn ? ' warn' : '');
+        const freeStyle = isCrit ? ' style="color:var(--red);"' : (isWarn ? ' style="color:var(--amber);"' : '');
+        const barBg = isCrit ? '#E57B84' : (isWarn ? '#D49B4B' : '#5A9BF6');
+        return `<div class="disk-item"><div class="disk-top"><span class="disk-label"><strong>${label}</strong> <span${freeStyle}>${free} GB lib.</span></span><span class="disk-used${lvlCls}">${usedPct}%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:${usedPct}%; background:${barBg};"></div></div></div>`;
+      }).join('');
     }
 
     function renderPage0Stats(d) {
@@ -2888,54 +2740,65 @@
         ramSpdEl.style.display = 'inline-block';
       }
 
-      // DISKS (C: & E:)
+      // DISKS (dynamic fixed drives)
       if (Array.isArray(d.disks)) {
-        const mapDisk = {};
-        d.disks.forEach(dk => { mapDisk[dk.drive] = dk; });
-        renderDiskRow('diskC', mapDisk['C:'], 'C:');
-        renderDiskRow('diskE', mapDisk['E:'], 'E:');
+        renderDisksStrip(d.disks);
       }
     }
 
     let runningGamesOrder = [];
+
+    function syncRunningGamesOrder(rGames) {
+      const list = Array.isArray(rGames) ? rGames : [];
+      const activeIds = {};
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (g && g.id) activeIds[String(g.id)] = true;
+      }
+      runningGamesOrder = runningGamesOrder.filter(function (entry) {
+        return entry && activeIds[entry.id];
+      });
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (!g || !g.id) continue;
+        const gid = String(g.id);
+        const gplat = String(g.platform || '').toLowerCase();
+        const gtitle = String(g.title || '');
+        let exists = false;
+        for (let j = 0; j < runningGamesOrder.length; j++) {
+          if (runningGamesOrder[j].id === gid) {
+            runningGamesOrder[j].platform = gplat;
+            if (gtitle) runningGamesOrder[j].title = gtitle;
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          runningGamesOrder.push({ id: gid, platform: gplat, title: gtitle });
+        }
+      }
+    }
+
+    function getFallbackLauncherPlat(apps) {
+      if (!apps) return '';
+      const order = ['steam', 'xbox', 'epic', 'ea', 'ubisoft'];
+      for (let i = 0; i < order.length; i++) {
+        if (apps[order[i]]) return order[i];
+      }
+      return '';
+    }
 
     function renderPage1Stats(d) {
       if (!d) return;
       if (d.apps) {
         const gamesBtn = document.getElementById('btn-games');
         if (gamesBtn) {
-          const rGames = Array.isArray(d.runningGames) ? d.runningGames : [];
-          const hasRunningGame = rGames.length > 0;
-          const activeIds = {};
-          for (let i = 0; i < rGames.length; i++) {
-            const g = rGames[i];
-            if (g && g.id) activeIds[String(g.id)] = true;
-          }
-          runningGamesOrder = runningGamesOrder.filter(function (entry) {
-            return entry && activeIds[entry.id];
-          });
-          for (let i = 0; i < rGames.length; i++) {
-            const g = rGames[i];
-            if (!g || !g.id) continue;
-            const gid = String(g.id);
-            const gplat = String(g.platform || '').toLowerCase();
-            let exists = false;
-            for (let j = 0; j < runningGamesOrder.length; j++) {
-              if (runningGamesOrder[j].id === gid) {
-                runningGamesOrder[j].platform = gplat;
-                exists = true;
-                break;
-              }
-            }
-            if (!exists) {
-              runningGamesOrder.push({ id: gid, platform: gplat });
-            }
-          }
-          const latestGame = runningGamesOrder.length > 0 ? runningGamesOrder[runningGamesOrder.length - 1] : null;
+          syncRunningGamesOrder(d.runningGames);
+          const hasRunningGame = runningGamesOrder.length > 0;
           gamesBtn.classList.toggle('is-open', !!(hasRunningGame || d.apps.steam || d.apps.xbox || d.apps.epic || d.apps.ea || d.apps.ubisoft || d.apps.swgoh || d.activeApp));
           gamesBtn.removeAttribute('data-running-plat');
-          const runningPlat = (latestGame && latestGame.platform) ? latestGame.platform : '';
-          if (typeof syncGamesButtonIcon === 'function') syncGamesButtonIcon(runningPlat);
+          const fallbackPlat = hasRunningGame ? '' : getFallbackLauncherPlat(d.apps);
+          if (typeof syncGamesButtonIcon === 'function') syncGamesButtonIcon(runningGamesOrder, fallbackPlat);
         }
         Object.keys(d.apps).forEach(k => {
           if (k === 'discord' || k === 'custom') return;
@@ -2996,13 +2859,17 @@
         };
 
         if (m.active && m.title) {
+          lastMediaActive = true;
+          lastMediaDurationSec = Number(m.duration) || 0;
           document.getElementById('trackTitle').textContent = m.title;
           document.getElementById('trackArtist').textContent = m.artist || 'YouTube Music';
           document.getElementById('mediaSource').textContent = m.source || 'YOUTUBE MUSIC';
-          document.getElementById('mediaPos').textContent = fmtTime(m.position);
           document.getElementById('mediaDur').textContent = fmtTime(m.duration);
-          const pct = m.duration > 0 ? Math.min(100, (m.position / m.duration) * 100) : 0;
-          document.getElementById('mediaBar').style.width = pct.toFixed(1) + '%';
+          if (!mediaScrubbing && Date.now() >= mediaScrubCommitUntil) {
+            document.getElementById('mediaPos').textContent = fmtTime(m.position);
+            const pct = m.duration > 0 ? Math.min(100, (m.position / m.duration) * 100) : 0;
+            document.getElementById('mediaBar').style.width = pct.toFixed(1) + '%';
+          }
 
           if (!m.hasCover) {
             lastCoverVersion = -1;
@@ -3043,6 +2910,11 @@
             setCoversVisible(true);
           }
         } else {
+          lastMediaActive = false;
+          lastMediaDurationSec = 0;
+          mediaScrubbing = false;
+          const mTrack = document.getElementById('mediaBarTrack');
+          if (mTrack) mTrack.classList.remove('is-scrubbing');
           lastCoverVersion = -1;
           document.getElementById('trackTitle').textContent = 'Sin reproducción';
           document.getElementById('trackArtist').textContent = 'Abrí YouTube Music en tu PC';
@@ -3051,6 +2923,385 @@
           document.getElementById('mediaDur').textContent = '0:00';
           document.getElementById('mediaBar').style.width = '0%';
           setCoversVisible(false);
+        }
+      }
+    }
+
+    let lastMediaActive = false;
+    let lastMediaDurationSec = 0;
+    let mediaScrubbing = false;
+    let mediaScrubRatio = 0;
+    let mediaScrubCommitUntil = 0;
+
+    (function initMediaScrubbing() {
+      const track = document.getElementById('mediaBarTrack');
+      if (!track) return;
+      const getClientX = (ev) => {
+        if (ev.touches && ev.touches.length) return ev.touches[0].clientX;
+        if (ev.changedTouches && ev.changedTouches.length) return ev.changedTouches[0].clientX;
+        return typeof ev.clientX === 'number' ? ev.clientX : 0;
+      };
+      const applyScrubPreview = (ev) => {
+        const rect = track.getBoundingClientRect();
+        if (!rect.width) return;
+        mediaScrubRatio = Math.max(0, Math.min(1, (getClientX(ev) - rect.left) / rect.width));
+        const barEl = document.getElementById('mediaBar');
+        const posEl = document.getElementById('mediaPos');
+        if (barEl) barEl.style.width = (mediaScrubRatio * 100).toFixed(1) + '%';
+        if (posEl && lastMediaDurationSec > 0) {
+          posEl.textContent = fmtTime(Math.round(mediaScrubRatio * lastMediaDurationSec));
+        }
+      };
+      const commitScrub = () => {
+        if (!mediaScrubbing) return;
+        mediaScrubbing = false;
+        track.classList.remove('is-scrubbing');
+        if (!lastMediaActive || lastMediaDurationSec <= 0) return;
+        const targetSec = Math.round(mediaScrubRatio * lastMediaDurationSec);
+        mediaScrubCommitUntil = Date.now() + 750;
+        apiFetch('/api/media/seek?pos=' + encodeURIComponent(String(targetSec)), { method: 'POST', cache: 'no-store' }).catch(() => {});
+      };
+      track.addEventListener('touchstart', (ev) => {
+        if (!lastMediaActive || lastMediaDurationSec <= 0) return;
+        ev.stopPropagation();
+        mediaScrubbing = true;
+        track.classList.add('is-scrubbing');
+        applyScrubPreview(ev);
+      }, { passive: true });
+      track.addEventListener('touchmove', (ev) => {
+        if (!mediaScrubbing) return;
+        ev.stopPropagation();
+        if (ev.cancelable) ev.preventDefault();
+        applyScrubPreview(ev);
+      }, { passive: false });
+      track.addEventListener('touchend', (ev) => {
+        if (!mediaScrubbing) return;
+        ev.stopPropagation();
+        commitScrub();
+      }, { passive: true });
+      track.addEventListener('touchcancel', () => {
+        if (!mediaScrubbing) return;
+        mediaScrubbing = false;
+        track.classList.remove('is-scrubbing');
+      }, { passive: true });
+      track.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0 || !lastMediaActive || lastMediaDurationSec <= 0) return;
+        ev.stopPropagation();
+        mediaScrubbing = true;
+        track.classList.add('is-scrubbing');
+        applyScrubPreview(ev);
+      });
+      window.addEventListener('mousemove', (ev) => {
+        if (!mediaScrubbing) return;
+        applyScrubPreview(ev);
+      });
+      window.addEventListener('mouseup', () => {
+        if (!mediaScrubbing) return;
+        commitScrub();
+      });
+    })();
+
+    // ==================== LIVE STATS PIPELINE + SSE (/api/events) WITH POLLING FALLBACK ====================
+    const SSE_SUPPORTED = (typeof EventSource !== 'undefined');
+    let sseSource = null;
+    let sseConnected = false;
+    let ssePageIdx = -1;
+    let sseReconnectTimer = null;
+    let sseConnectWatchdog = null;
+    let ssePageSwitchTimer = null;
+    let sseRetryDelayMs = 1500;
+
+    function isSseAllowed() {
+      return SSE_SUPPORTED && !appHidden && !document.hidden && !standbyBlackoutActive;
+    }
+
+    function isSseHealthy() {
+      return !!(sseConnected && sseSource && sseSource.readyState === 1);
+    }
+
+    function closeSse() {
+      if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
+      if (sseConnectWatchdog) { clearTimeout(sseConnectWatchdog); sseConnectWatchdog = null; }
+      if (ssePageSwitchTimer) { clearTimeout(ssePageSwitchTimer); ssePageSwitchTimer = null; }
+      if (sseSource) {
+        try { sseSource.close(); } catch (_) {}
+        sseSource = null;
+      }
+      sseConnected = false;
+      ssePageIdx = -1;
+    }
+
+    function connectSse(forceReconnect) {
+      if (!isSseAllowed() || pcOfflineMode) {
+        closeSse();
+        return false;
+      }
+      if (!forceReconnect && sseSource && sseSource.readyState !== 2 && ssePageIdx === currentPageIdx) {
+        return true;
+      }
+      closeSse();
+      const target = apiUrl('/api/events?page=' + encodeURIComponent(currentPageIdx));
+      if (!target) return false;
+      let es = null;
+      try {
+        es = new EventSource(target);
+      } catch (e) {
+        return false;
+      }
+      sseSource = es;
+      ssePageIdx = currentPageIdx;
+
+      sseConnectWatchdog = setTimeout(() => {
+        sseConnectWatchdog = null;
+        if (sseSource === es && !sseConnected) {
+          if (typeof schedulePoll === 'function') schedulePoll(true, true);
+        }
+      }, 2500);
+
+      es.onopen = function () {
+        if (sseSource !== es) return;
+        sseConnected = true;
+        sseRetryDelayMs = 1500;
+        if (sseConnectWatchdog) { clearTimeout(sseConnectWatchdog); sseConnectWatchdog = null; }
+        if (typeof pollTimerId !== 'undefined' && pollTimerId) {
+          clearTimeout(pollTimerId);
+          pollTimerId = null;
+        }
+      };
+
+      es.addEventListener('stats', function (ev) {
+        if (sseSource !== es) return;
+        sseConnected = true;
+        sseRetryDelayMs = 1500;
+        if (sseConnectWatchdog) { clearTimeout(sseConnectWatchdog); sseConnectWatchdog = null; }
+        if (typeof pollTimerId !== 'undefined' && pollTimerId) {
+          clearTimeout(pollTimerId);
+          pollTimerId = null;
+        }
+        try {
+          const d = JSON.parse(ev.data);
+          if (d && typeof d === 'object') applyStatsPayload(d);
+        } catch (e) {}
+      });
+
+      es.addEventListener('agents', function (ev) {
+        if (sseSource !== es) return;
+        sseConnected = true;
+        try {
+          const ag = JSON.parse(ev.data);
+          if (typeof updateHiveFromStats === 'function') updateHiveFromStats(ag);
+        } catch (e) {}
+      });
+
+      es.onerror = function () {
+        if (sseSource !== es) return;
+        try { es.close(); } catch (_) {}
+        sseSource = null;
+        sseConnected = false;
+        ssePageIdx = -1;
+        if (sseConnectWatchdog) { clearTimeout(sseConnectWatchdog); sseConnectWatchdog = null; }
+        if (!isSseAllowed()) return;
+        if (typeof schedulePoll === 'function') schedulePoll(true, true);
+        if (!pcOfflineMode) {
+          if (sseReconnectTimer) clearTimeout(sseReconnectTimer);
+          const delay = sseRetryDelayMs;
+          sseRetryDelayMs = Math.min(20000, Math.round(sseRetryDelayMs * 1.7));
+          sseReconnectTimer = setTimeout(() => {
+            sseReconnectTimer = null;
+            if (isSseAllowed() && !pcOfflineMode && !sseSource) {
+              connectSse(false);
+            }
+          }, delay);
+        }
+      };
+      return true;
+    }
+
+    function syncSsePage(idx) {
+      if (!isSseAllowed() || pcOfflineMode || !sseSource || ssePageIdx === idx) return;
+      if (ssePageSwitchTimer) clearTimeout(ssePageSwitchTimer);
+      ssePageSwitchTimer = setTimeout(() => {
+        ssePageSwitchTimer = null;
+        if (isSseAllowed() && !pcOfflineMode && ssePageIdx !== currentPageIdx) {
+          connectSse(true);
+        }
+      }, 160);
+    }
+
+    function resumeStatsTransport() {
+      if (!isSseAllowed()) {
+        if (!appHidden && !document.hidden && !standbyBlackoutActive && typeof schedulePoll === 'function') {
+          schedulePoll(true, true);
+        }
+        return;
+      }
+      if (!pcOfflineMode) {
+        const started = connectSse(false);
+        if (!started && typeof schedulePoll === 'function') {
+          schedulePoll(true, true);
+        }
+      } else if (typeof schedulePoll === 'function') {
+        schedulePoll(true, true);
+      }
+    }
+
+    window.addEventListener('beforeunload', closeSse);
+    window.addEventListener('pagehide', closeSse);
+
+    function applyStatsPayload(d) {
+      if (!d || typeof d !== 'object') return;
+      const wasOffline = pcOfflineMode;
+      pcConsecutiveFailures = 0;
+      pcSuccessOnce = true;
+      pcOfflineMode = false;
+      lastStatsData = d;
+      lastFpsActive = (d.fps !== null && d.fps > 0);
+
+      if (manualUsbReconnectPending) {
+        manualUsbReconnectPending = false;
+        if (typeof showToast === 'function') showToast('Conectado por USB', 'success');
+      }
+
+      // Live theme & customization prefs sync from PCMonitor desktop window
+      if (d.theme) applyTheme(d.theme);
+      if (d.prefs && typeof applyServerPrefs === 'function') applyServerPrefs(d.prefs);
+      if (d.prefs && d.prefs.voice && typeof applyServerVoiceConfig === 'function') {
+        applyServerVoiceConfig(d.prefs.voice);
+      } else if (d.config && d.config.voice && typeof applyServerVoiceConfig === 'function') {
+        applyServerVoiceConfig(d.config.voice);
+      }
+      if (typeof updateDemoBadge === 'function') updateDemoBadge(!!d.demoMode);
+      if (typeof trackPostGameSession === 'function') trackPostGameSession(d);
+      if (typeof checkHardwareAlerts === 'function') checkHardwareAlerts(d);
+      syncRunningGamesOrder(d.runningGames);
+      if (typeof updateLauncherIndicators === 'function' && d.apps) updateLauncherIndicators(d.apps);
+      if (typeof updateRunningGameIndicators === 'function') updateRunningGameIndicators(d.runningGames);
+      if (typeof updateDiscordVoiceUI === 'function' && currentPageIdx !== 1) updateDiscordVoiceUI(d.discord);
+      if (typeof syncPrefsBackupOnConnect === 'function') syncPrefsBackupOnConnect();
+      if (typeof preloadGamesLibraryOnConnect === 'function') preloadGamesLibraryOnConnect();
+
+      // Auto-reload when index.html changes on PC (only in browser mode; APK loads bundled assets)
+      if (!IS_NATIVE_APK && d.uiVersion) {
+        if (initialUiVersion === null) {
+          initialUiVersion = d.uiVersion;
+        } else if (d.uiVersion !== initialUiVersion) {
+          try { sessionStorage.setItem('pcmon_page', String(currentPageIdx)); } catch (e) {}
+          closeSse();
+          location.reload();
+          return;
+        }
+      }
+
+      document.getElementById('connDot').className = 'status-dot';
+      document.getElementById('connDot2').className = 'status-dot';
+      document.getElementById('connText').textContent = d.afterburner ? 'AB + LIVE' : 'LIVE';
+      const connText2 = document.getElementById('connText2');
+      if (connText2) connText2.textContent = 'USB LIVE';
+
+      if (wasOffline) {
+        syncSwgohIconSrc(true);
+      } else if (!_firstPollIconRetryDone) {
+        _firstPollIconRetryDone = true;
+        const hasMissingIcon = Array.prototype.some.call(
+          document.querySelectorAll('img.sd-app-icon[data-icon-id]'),
+          function (el) { return !el.complete || el.naturalWidth === 0; }
+        );
+        if (hasMissingIcon) syncSwgohIconSrc(false);
+      }
+
+      if (IS_NATIVE_APK) {
+        if (typeof window.PCMonitorNative.clearTvAutoOffSuppression === 'function') {
+          try { window.PCMonitorNative.clearTvAutoOffSuppression(); } catch (e) {}
+        }
+        if (wasOffline || !pcWasConnectedOnceForTv) {
+          pcWasConnectedOnceForTv = true;
+          if (typeof window.PCMonitorNative.consumePendingTvWake === 'function') {
+            try { window.PCMonitorNative.consumePendingTvWake(); } catch (e) {}
+          }
+        }
+        if (wasOffline) {
+          if (typeof pollWidgets === 'function') pollWidgets();
+          if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
+        }
+      }
+
+      // Upgrade back to SSE once PC is online
+      if (!sseSource && isSseAllowed() && !sseReconnectTimer) {
+        connectSse(false);
+      }
+
+      // Track rolling telemetry histories even while on another screen
+      if (lastFpsActive) {
+        noGameTicks = 0;
+        const appKey = d.activeApp || 'GAME';
+        if (appKey !== sessionApp) {
+          sessionApp = appKey;
+          sessionFpsSamples = [];
+          fpsHistory.length = 0;
+        }
+        sessionFpsSamples.push(d.fps);
+        if (sessionFpsSamples.length > 480) sessionFpsSamples.shift();
+        fpsHistory.push(d.fps);
+        if (fpsHistory.length > MAX_PTS) fpsHistory.shift();
+      } else {
+        noGameTicks++;
+        if (noGameTicks > 12) {
+          sessionApp = '';
+          sessionFpsSamples = [];
+          fpsHistory.length = 0;
+        }
+      }
+      if (d.gpu && d.gpu.usage !== null) {
+        gpuHistory.push(d.gpu.usage);
+        if (gpuHistory.length > MAX_PTS) gpuHistory.shift();
+      }
+      if (d.cpu && d.cpu.usage !== null) {
+        cpuHistory.push(d.cpu.usage);
+        if (cpuHistory.length > MAX_PTS) cpuHistory.shift();
+      }
+
+      // Only mutate DOM of the visible page
+      try {
+        if (currentPageIdx === 0) {
+          renderPage0Stats(d);
+        } else if (currentPageIdx === 1) {
+          renderPage1Stats(d);
+        } else if (currentPageIdx === 3 && typeof updatePipMediaUI === 'function') {
+          updatePipMediaUI(d.media, d.audio);
+        }
+      } catch (renderErr) {}
+
+      if (typeof syncPipAvailability === 'function') {
+        syncPipAvailability(!!d.pipActive);
+      }
+      if (typeof updateHiveFromStats === 'function') updateHiveFromStats(d.agents);
+      if (d.remoteNav && typeof d.remoteNav.seq === 'number') {
+        if (lastRemoteNavSeq === null) {
+          lastRemoteNavSeq = d.remoteNav.seq;
+          lastRemoteNavSteps = d.remoteNav.steps || 0;
+        } else if (d.remoteNav.seq !== lastRemoteNavSeq) {
+          const delta = (d.remoteNav.steps || 0) - lastRemoteNavSteps;
+          lastRemoteNavSeq = d.remoteNav.seq;
+          lastRemoteNavSteps = d.remoteNav.steps || 0;
+          if (delta !== 0) {
+            const pageCount = (typeof pipAvailable !== 'undefined' && pipAvailable) ? 4 : 3;
+            const nextIdx = ((currentPageIdx + delta) % pageCount + pageCount) % pageCount;
+            if (nextIdx !== currentPageIdx) {
+              goPage(nextIdx);
+            }
+          }
+        }
+      }
+      if (d.remoteVoice && typeof d.remoteVoice.seq === 'number') {
+        if (lastRemoteVoiceSeq === null) {
+          lastRemoteVoiceSeq = d.remoteVoice.seq;
+        } else if (d.remoteVoice.seq < lastRemoteVoiceSeq) {
+          lastRemoteVoiceSeq = d.remoteVoice.seq;
+        } else if (d.remoteVoice.seq > lastRemoteVoiceSeq) {
+          lastRemoteVoiceSeq = d.remoteVoice.seq;
+          if (d.remoteVoice.enabled !== false && typeof triggerVoiceCommand === 'function') {
+            triggerVoiceCommand('pc_hotkey');
+          }
         }
       }
     }
@@ -3073,163 +3324,20 @@
         if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
-
-        const wasOffline = pcOfflineMode;
-        pcConsecutiveFailures = 0;
-        pcSuccessOnce = true;
-        pcOfflineMode = false;
-        lastStatsData = d;
-        lastFpsActive = (d.fps !== null && d.fps > 0);
-
-        // Live theme & customization prefs sync from PCMonitor desktop window
-        if (d.theme) applyTheme(d.theme);
-        if (d.prefs && typeof applyServerPrefs === 'function') applyServerPrefs(d.prefs);
-        if (d.prefs && d.prefs.voice && typeof applyServerVoiceConfig === 'function') {
-          applyServerVoiceConfig(d.prefs.voice);
-        } else if (d.config && d.config.voice && typeof applyServerVoiceConfig === 'function') {
-          applyServerVoiceConfig(d.config.voice);
-        }
-        if (typeof updateDemoBadge === 'function') updateDemoBadge(!!d.demoMode);
-        if (typeof trackPostGameSession === 'function') trackPostGameSession(d);
-        if (typeof checkHardwareAlerts === 'function') checkHardwareAlerts(d);
-        if (typeof updateLauncherIndicators === 'function' && d.apps) updateLauncherIndicators(d.apps);
-        if (typeof updateRunningGameIndicators === 'function') updateRunningGameIndicators(d.runningGames);
-        if (typeof updateDiscordVoiceUI === 'function' && currentPageIdx !== 1) updateDiscordVoiceUI(d.discord);
-        if (typeof syncPrefsBackupOnConnect === 'function') syncPrefsBackupOnConnect();
-        if (typeof preloadGamesLibraryOnConnect === 'function') preloadGamesLibraryOnConnect();
-
-        // Auto-reload when index.html changes on PC (only in browser mode; APK loads bundled assets)
-        if (!IS_NATIVE_APK && d.uiVersion) {
-          if (initialUiVersion === null) {
-            initialUiVersion = d.uiVersion;
-          } else if (d.uiVersion !== initialUiVersion) {
-            try { sessionStorage.setItem('pcmon_page', String(currentPageIdx)); } catch (e) {}
-            location.reload();
-            return;
-          }
-        }
-
-        document.getElementById('connDot').className = 'status-dot';
-        document.getElementById('connDot2').className = 'status-dot';
-        document.getElementById('connText').textContent = d.afterburner ? 'AB + LIVE' : 'LIVE';
-        const connText2 = document.getElementById('connText2');
-        if (connText2) connText2.textContent = 'USB LIVE';
-
-        if (wasOffline) {
-          syncSwgohIconSrc(true);
-        } else if (!_firstPollIconRetryDone) {
-          _firstPollIconRetryDone = true;
-          const hasMissingIcon = Array.prototype.some.call(
-            document.querySelectorAll('img.sd-app-icon[data-icon-id]'),
-            function (el) { return !el.complete || el.naturalWidth === 0; }
-          );
-          if (hasMissingIcon) syncSwgohIconSrc(false);
-        }
-
-        if (IS_NATIVE_APK) {
-          if (typeof window.PCMonitorNative.clearTvAutoOffSuppression === 'function') {
-            try { window.PCMonitorNative.clearTvAutoOffSuppression(); } catch (e) {}
-          }
-          if (wasOffline || !pcWasConnectedOnceForTv) {
-            pcWasConnectedOnceForTv = true;
-            if (typeof window.PCMonitorNative.consumePendingTvWake === 'function') {
-              try { window.PCMonitorNative.consumePendingTvWake(); } catch (e) {}
-            }
-          }
-          if (wasOffline) {
-            if (typeof pollWidgets === 'function') pollWidgets();
-          }
-        }
-
-        // Track rolling telemetry histories even while on another screen
-        if (lastFpsActive) {
-          noGameTicks = 0;
-          const appKey = d.activeApp || 'GAME';
-          if (appKey !== sessionApp) {
-            sessionApp = appKey;
-            sessionFpsSamples = [];
-            fpsHistory.length = 0;
-          }
-          sessionFpsSamples.push(d.fps);
-          if (sessionFpsSamples.length > 480) sessionFpsSamples.shift();
-          fpsHistory.push(d.fps);
-          if (fpsHistory.length > MAX_PTS) fpsHistory.shift();
-        } else {
-          noGameTicks++;
-          if (noGameTicks > 12) {
-            sessionApp = '';
-            sessionFpsSamples = [];
-            fpsHistory.length = 0;
-          }
-        }
-        if (d.gpu && d.gpu.usage !== null) {
-          gpuHistory.push(d.gpu.usage);
-          if (gpuHistory.length > MAX_PTS) gpuHistory.shift();
-        }
-        if (d.cpu && d.cpu.usage !== null) {
-          cpuHistory.push(d.cpu.usage);
-          if (cpuHistory.length > MAX_PTS) cpuHistory.shift();
-        }
-
-        // Only mutate DOM of the visible page
-        try {
-          if (currentPageIdx === 0) {
-            renderPage0Stats(d);
-          } else if (currentPageIdx === 1) {
-            renderPage1Stats(d);
-          } else if (currentPageIdx === 3 && typeof updatePipMediaUI === 'function') {
-            updatePipMediaUI(d.media, d.audio);
-          }
-        } catch (renderErr) {}
-
-        if (typeof syncPipAvailability === 'function') {
-          syncPipAvailability(!!d.pipActive);
-        }
-        if (typeof updateHiveFromStats === 'function') updateHiveFromStats(d.agents);
-        if (d.remoteNav && typeof d.remoteNav.seq === 'number') {
-          if (lastRemoteNavSeq === null) {
-            // Initialize baseline on first poll without jumping screens
-            lastRemoteNavSeq = d.remoteNav.seq;
-            lastRemoteNavSteps = d.remoteNav.steps || 0;
-          } else if (d.remoteNav.seq !== lastRemoteNavSeq) {
-            const delta = (d.remoteNav.steps || 0) - lastRemoteNavSteps;
-            lastRemoteNavSeq = d.remoteNav.seq;
-            lastRemoteNavSteps = d.remoteNav.steps || 0;
-            if (delta !== 0) {
-              const pageCount = (typeof pipAvailable !== 'undefined' && pipAvailable) ? 4 : 3;
-              const nextIdx = ((currentPageIdx + delta) % pageCount + pageCount) % pageCount;
-              if (nextIdx !== currentPageIdx) {
-                goPage(nextIdx);
-              }
-            }
-          }
-        }
-        if (d.remoteVoice && typeof d.remoteVoice.seq === 'number') {
-          if (lastRemoteVoiceSeq === null) {
-            // Initialize baseline on first poll without triggering voice
-            lastRemoteVoiceSeq = d.remoteVoice.seq;
-          } else if (d.remoteVoice.seq < lastRemoteVoiceSeq) {
-            // Server restarted and reset sequence counter
-            lastRemoteVoiceSeq = d.remoteVoice.seq;
-          } else if (d.remoteVoice.seq > lastRemoteVoiceSeq) {
-            lastRemoteVoiceSeq = d.remoteVoice.seq;
-            if (d.remoteVoice.enabled !== false && typeof triggerVoiceCommand === 'function') {
-              triggerVoiceCommand('pc_hotkey');
-            }
-          }
-        }
+        applyStatsPayload(d);
       } catch (err) {
         if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }
+        if (manualUsbReconnectPending) {
+          manualUsbReconnectPending = false;
+          if (typeof showToast === 'function') showToast('Sin respuesta por USB · Revisá cable/ADB', 'warn');
+        }
         if (IS_NATIVE_APK) {
           pcConsecutiveFailures++;
-          const noUrl = !getNativeServerUrl();
-          const hasSavedUrl = (typeof window.PCMonitorNative.hasSavedServerUrl === 'function')
-            ? !!window.PCMonitorNative.hasSavedServerUrl()
-            : !noUrl;
-          const allowDeepScan = noUrl || (!hasSavedUrl && !usbConnectedState);
-          if (pcConsecutiveFailures >= 2 || noUrl) {
+          if (pcConsecutiveFailures >= 2) {
             const enteringOffline = !pcOfflineMode;
             pcOfflineMode = true;
+            closeSse();
+            if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
             if (typeof syncPipAvailability === 'function') syncPipAvailability(false);
             document.getElementById('connDot').className = 'status-dot offline';
             document.getElementById('connDot2').className = 'status-dot offline';
@@ -3243,34 +3351,19 @@
             if (enteringOffline && !lastWidgetsData && typeof pollWidgets === 'function') {
               pollWidgets();
             }
-            if (allowDeepScan && (Date.now() - lastDiscoverAttemptTs > 30000)) {
-              lastDiscoverAttemptTs = Date.now();
-              nativeDiscoverPcUrl(false).then(found => {
-                if (found) {
-                  pcConsecutiveFailures = 0;
-                  syncSwgohIconSrc(true);
-                  if (typeof schedulePoll === 'function') schedulePoll(true);
-                }
-              }).catch(() => {});
-            } else if (!allowDeepScan && !appHidden && (Date.now() - lastDiscoverAttemptTs > 180000)) {
-              lastDiscoverAttemptTs = Date.now();
-              nativeDiscoverPcUrlFast().then(found => {
-                if (found) {
-                  pcConsecutiveFailures = 0;
-                  syncSwgohIconSrc(true);
-                  if (typeof schedulePoll === 'function') schedulePoll(true);
-                }
-              }).catch(() => {});
-            }
           } else {
             document.getElementById('connDot').className = 'status-dot err';
             document.getElementById('connDot2').className = 'status-dot err';
             document.getElementById('connText').textContent = 'RECONECTANDO';
+            const connText2 = document.getElementById('connText2');
+            if (connText2) connText2.textContent = 'RECONECTANDO';
           }
         } else {
           document.getElementById('connDot').className = 'status-dot err';
           document.getElementById('connDot2').className = 'status-dot err';
           document.getElementById('connText').textContent = 'RECONECTANDO';
+          const connText2 = document.getElementById('connText2');
+          if (connText2) connText2.textContent = 'RECONECTANDO';
         }
       } finally {
         if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }

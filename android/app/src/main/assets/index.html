@@ -605,6 +605,7 @@
         </div>
         <div class="stadium-score-box">
           <div class="stadium-score" id="stadiumScore">0 - 0</div>
+          <div class="stadium-penalties" id="stadiumPenalties" style="display:none;"></div>
         </div>
         <div class="stadium-team away">
           <div class="stadium-crest-halo away" id="stadiumAwayHalo">
@@ -735,28 +736,6 @@
       </div>
       <div class="df-tabs" id="dfTabs" ontouchstart="event.stopPropagation()" ontouchmove="event.stopPropagation()"></div>
       <div id="dfBody" style="display:flex; flex-direction:column; gap:8px; overflow-y:auto; max-height:60vh; max-height:60dvh; scrollbar-width:none;"></div>
-    </div>
-  </div>
-
-  <div class="modal-bg" id="pcIpModal" onclick="if(event.target===this) closePcIpModal()">
-    <div class="audio-modal-box">
-      <div class="audio-modal-head">
-        <span class="tag">Conexión con la PC</span>
-        <button class="m-btn cancel" style="flex:0;" onclick="closePcIpModal()">Cerrar</button>
-      </div>
-      <div class="pcip-form">
-        <div class="pcip-label">
-          Estado: <strong id="pcIpStatusTxt">--</strong>
-        </div>
-        <label class="pcip-label" for="pcIpInput">IP o URL del servidor PCMonitor (ej. http://192.168.1.50:8080)</label>
-        <input class="pcip-input" id="pcIpInput" type="text" placeholder="http://192.168.x.x:8080" />
-        <label class="pcip-label" for="pcTokenInput">Token de API (opcional)</label>
-        <input class="pcip-input" id="pcTokenInput" type="password" placeholder="Dejar vacío si ApiToken no está activo" autocomplete="off" />
-        <div class="pcip-actions">
-          <button class="m-btn pcip-btn-discover" onclick="discoverPcFromModal()" id="pcDiscoverBtn">Buscar PC automáticamente</button>
-          <button class="m-btn pcip-btn-save" onclick="savePcIpFromModal()">Guardar</button>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -948,6 +927,7 @@
               <span class="tag">CPU</span>
               <div class="hdr-right-group">
                 <span class="sub-name" id="cpuName" style="max-width:none;">Procesador</span>
+                <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn1" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
                 <span class="batt-pill" id="batt1" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               </div>
             </div>
@@ -1043,7 +1023,7 @@
             </div>
 
             <div class="progress-wrap media-progress">
-              <div class="progress-track media-bar-track">
+              <div class="progress-track media-bar-track" id="mediaBarTrack" role="slider" aria-label="Progreso de reproducción">
                 <div class="media-bar-fill" id="mediaBar"></div>
               </div>
               <div class="progress-times media-times">
@@ -1119,6 +1099,7 @@
                 <span class="status-dot" id="connDot2"></span>
                 <span id="connText2">USB LIVE</span>
               </div>
+              <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn2" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
               <span class="batt-pill" id="batt2" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
             </div>
           </div>
@@ -1230,7 +1211,10 @@
               <span class="clock-hm" id="clockHM">--:--</span><span class="clock-sec" id="clockSec">00</span>
             </div>
             <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
-              <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              <div class="hdr-right-group" style="gap:5px;">
+                <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn3" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
+                <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              </div>
               <div class="clock-date" id="clockDate">---</div>
             </div>
           </div>

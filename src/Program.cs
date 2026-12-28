@@ -42,6 +42,56 @@ namespace PCMonitor
         private static FileSystemWatcher UiWatcher;
         private static long CachedUiVersion = 0;
 
+        // In-RAM static file cache (raw + pre-compressed GZip + ETag)
+        private sealed class StaticFileCacheEntry
+        {
+            public readonly byte[] RawBytes;
+            public readonly byte[] GzipBytes;
+            public readonly bool UseGzip;
+            public readonly string ETag;
+            public readonly long LastWriteUtcTicks;
+
+            public StaticFileCacheEntry(byte[] rawBytes, byte[] gzipBytes, bool useGzip, string etag, long lastWriteUtcTicks)
+            {
+                RawBytes = rawBytes;
+                GzipBytes = gzipBytes;
+                UseGzip = useGzip;
+                ETag = etag;
+                LastWriteUtcTicks = lastWriteUtcTicks;
+            }
+        }
+
+        private static readonly object StaticFileCacheLock = new object();
+        private static readonly Dictionary<string, StaticFileCacheEntry> StaticFileCache = new Dictionary<string, StaticFileCacheEntry>(StringComparer.OrdinalIgnoreCase);
+
+        // SSE (GET /api/events) state & signal
+        private sealed class SseClientEntry
+        {
+            public readonly TcpClient Client;
+            public readonly NetworkStream Stream;
+            public volatile bool Closed;
+
+            public SseClientEntry(TcpClient client, NetworkStream stream)
+            {
+                Client = client;
+                Stream = stream;
+                Closed = false;
+            }
+
+            public void CloseQuietly()
+            {
+                Closed = true;
+                try { if (Stream != null) Stream.Dispose(); } catch { }
+                try { if (Client != null) Client.Close(); } catch { }
+            }
+        }
+
+        private const int MaxSseClients = 4;
+        private static readonly object SseSignalLock = new object();
+        private static long StatsSignalVersion = 0;
+        private static readonly object SseClientsLock = new object();
+        private static readonly List<SseClientEntry> SseClients = new List<SseClientEntry>();
+
         // Client active page & forced app refresh flag (#14)
         public static volatile int LastClientPage = 0;
         public static volatile bool ForceAppRefresh = false;
@@ -71,6 +121,8 @@ namespace PCMonitor
         private static long RemoteVoiceSeq = 0;
         private static long LastRemoteVoiceMs = 0;
         public static volatile bool VoiceHotkeyOk = false;
+        private static long RemoteHwTestSeq = 0;
+        private static string RemoteHwTestMsg = "";
 
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValueName = "PCMonitor";
@@ -266,6 +318,46 @@ namespace PCMonitor
                 CachedStatsGzipUsed = false;
             }
             AppConfig.InvalidateClientConfigCache();
+            NotifyStatsChanged();
+        }
+
+        public static void NotifyStatsChanged()
+        {
+            lock (SseSignalLock)
+            {
+                StatsSignalVersion++;
+                Monitor.PulseAll(SseSignalLock);
+            }
+        }
+
+        private static void CloseAllSseClients()
+        {
+            List<SseClientEntry> snapshot;
+            lock (SseClientsLock)
+            {
+                snapshot = new List<SseClientEntry>(SseClients);
+                SseClients.Clear();
+            }
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                snapshot[i].CloseQuietly();
+            }
+            NotifyStatsChanged();
+        }
+
+        private static void InvalidateStaticFileCache()
+        {
+            lock (StaticFileCacheLock)
+            {
+                StaticFileCache.Clear();
+            }
+        }
+
+        private static void OnStaticFilesChanged()
+        {
+            InvalidateStaticFileCache();
+            UpdateCachedUiVersion();
+            InvalidateStatsCache();
         }
 
         private static void UpdateCachedUiVersion()
@@ -304,9 +396,10 @@ namespace PCMonitor
             {
                 IndexWatcher = new FileSystemWatcher(BaseDir, "index.html");
                 IndexWatcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName;
-                IndexWatcher.Changed += delegate { UpdateCachedUiVersion(); };
-                IndexWatcher.Created += delegate { UpdateCachedUiVersion(); };
-                IndexWatcher.Renamed += delegate { UpdateCachedUiVersion(); };
+                IndexWatcher.Changed += delegate { OnStaticFilesChanged(); };
+                IndexWatcher.Created += delegate { OnStaticFilesChanged(); };
+                IndexWatcher.Renamed += delegate { OnStaticFilesChanged(); };
+                IndexWatcher.Deleted += delegate { OnStaticFilesChanged(); };
                 IndexWatcher.EnableRaisingEvents = true;
             }
             catch (Exception ex)
@@ -320,10 +413,10 @@ namespace PCMonitor
                 {
                     UiWatcher = new FileSystemWatcher(uiDir);
                     UiWatcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName;
-                    UiWatcher.Changed += delegate { UpdateCachedUiVersion(); };
-                    UiWatcher.Created += delegate { UpdateCachedUiVersion(); };
-                    UiWatcher.Renamed += delegate { UpdateCachedUiVersion(); };
-                    UiWatcher.Deleted += delegate { UpdateCachedUiVersion(); };
+                    UiWatcher.Changed += delegate { OnStaticFilesChanged(); };
+                    UiWatcher.Created += delegate { OnStaticFilesChanged(); };
+                    UiWatcher.Renamed += delegate { OnStaticFilesChanged(); };
+                    UiWatcher.Deleted += delegate { OnStaticFilesChanged(); };
                     UiWatcher.EnableRaisingEvents = true;
                 }
             }
@@ -369,6 +462,26 @@ namespace PCMonitor
             lock (RemoteNavLock)
             {
                 return RemoteVoiceSeq;
+            }
+        }
+
+        public static void TriggerRemoteHwTestAlert(string msg)
+        {
+            lock (RemoteNavLock)
+            {
+                RemoteHwTestSeq++;
+                RemoteHwTestMsg = string.IsNullOrEmpty(msg) ? "Alerta de prueba enviada desde PCMonitor" : msg;
+            }
+            InvalidateStatsCache();
+            TouchClient();
+        }
+
+        internal static void GetRemoteHwTestAlertState(out long seq, out string msg)
+        {
+            lock (RemoteNavLock)
+            {
+                seq = RemoteHwTestSeq;
+                msg = RemoteHwTestMsg ?? "";
             }
         }
 
@@ -429,7 +542,7 @@ namespace PCMonitor
 
                 try
                 {
-                    Listener = new TcpListener(IPAddress.Any, Port);
+                    Listener = new TcpListener(IPAddress.Loopback, Port);
                     Listener.Start();
                     try { SetHandleInformation(Listener.Server.Handle, HANDLE_FLAG_INHERIT, 0); } catch { }
                 }
@@ -518,6 +631,8 @@ namespace PCMonitor
         {
             Running = false;
             try { ShutdownEvent.Set(); } catch { }
+            try { CloseAllSseClients(); } catch { }
+            try { WidgetManager.WakeLoop(); } catch { }
             try { if (IndexWatcher != null) { IndexWatcher.EnableRaisingEvents = false; IndexWatcher.Dispose(); IndexWatcher = null; } } catch { }
             try { if (UiWatcher != null) { UiWatcher.EnableRaisingEvents = false; UiWatcher.Dispose(); UiWatcher = null; } } catch { }
             try { PipManager.RestoreHiddenWindow(); } catch { }
@@ -664,37 +779,6 @@ namespace PCMonitor
             path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
             path.CloseFigure();
             return path;
-        }
-
-        public static List<string> GetLocalUrls(out string primaryUrl)
-        {
-            List<string> result = new List<string>();
-            primaryUrl = "http://127.0.0.1:" + Port;
-            string adbFixedUrl = null;
-            string usbUrl = null;
-            string firstUrl = null;
-
-            if (UsbPhoneWatcher.PhoneUsbConnected || File.Exists(AppConfig.AdbPath))
-            {
-                adbFixedUrl = "http://127.0.0.1:" + Port;
-                result.Add(adbFixedUrl + (UsbPhoneWatcher.PhoneUsbConnected ? "   [USB Fija - ADB Conectado]" : "   [USB Fija - ADB]"));
-            }
-
-            NicSnapshot snap = GetNicSnapshot(false);
-            for (int i = 0; i < snap.LocalAddresses.Length; i++)
-            {
-                NicAddressInfo info = snap.LocalAddresses[i];
-                string url = "http://" + info.Ip + ":" + Port;
-                if (info.IsUsb && usbUrl == null) usbUrl = url;
-                if (firstUrl == null) firstUrl = url;
-                result.Add(url + (info.IsUsb ? "   [USB Celular]" : "   [" + info.NicName + "]"));
-            }
-
-            if (adbFixedUrl != null) primaryUrl = adbFixedUrl;
-            else if (usbUrl != null) primaryUrl = usbUrl;
-            else if (firstUrl != null) primaryUrl = firstUrl;
-
-            return result;
         }
 
         private static void StartBackgroundWorkers()
@@ -1561,6 +1645,7 @@ namespace PCMonitor
                 {
                     bool newMuted = AudioManager.ToggleMicMute();
                     lock (StatsLock) { MicMuted = newMuted; }
+                    InvalidateStatsCache();
                     return "{\"ok\":true,\"micMuted\":" + (newMuted ? "true" : "false") + ",\"message\":\"" + (newMuted ? "Micrófono silenciado" : "Micrófono activo") + "\"}";
                 }
                 if (id == "discordmute")
@@ -2321,9 +2406,6 @@ namespace PCMonitor
                 if (!string.Equals(ip.ToString(), host, StringComparison.Ordinal)) return false;
                 byte[] b = ip.GetAddressBytes();
                 if (b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] == 1) return true;
-                if (b[0] == 192 && b[1] == 168) return true;
-                if (b[0] == 10) return true;
-                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
             }
             return false;
         }
@@ -2505,32 +2587,13 @@ namespace PCMonitor
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
-        private static bool IsAuthorizedForWrite(string[] headerLines, string query)
-        {
-            string required = AppConfig.ApiToken;
-            if (string.IsNullOrEmpty(required)) return true;
-
-            string token = GetQueryParam(query, "token");
-            if (string.IsNullOrEmpty(token))
-            {
-                for (int i = 1; i < headerLines.Length; i++)
-                {
-                    if (headerLines[i].StartsWith("X-PCMonitor-Token:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        token = headerLines[i].Substring("X-PCMonitor-Token:".Length).Trim();
-                        break;
-                    }
-                }
-            }
-            return string.Equals(token, required, StringComparison.Ordinal);
-        }
-
         private static void HandleClient(object obj)
         {
             TcpClient client = (TcpClient)obj;
             NetworkStream stream = null;
             bool handedOffToPip = false;
             bool handedOffToMic = false;
+            bool handedOffToSse = false;
             try
             {
                 client.NoDelay = true;
@@ -2561,6 +2624,7 @@ namespace PCMonitor
                         bool hasConnClose = false;
                         bool hasBody = !string.IsNullOrEmpty(reqBody);
                         string origin = "";
+                        string ifNoneMatch = "";
                         for (int i = 1; i < lines.Length; i++)
                         {
                             string ln = lines[i];
@@ -2578,6 +2642,10 @@ namespace PCMonitor
                             {
                                 origin = ln.Substring("Origin:".Length).Trim();
                             }
+                            else if (ln.StartsWith("If-None-Match:", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ifNoneMatch = ln.Substring("If-None-Match:".Length).Trim();
+                            }
                         }
                         string allowedOrigin = (!string.IsNullOrEmpty(origin) && IsAllowedCorsOrigin(origin)) ? origin : null;
                         bool originDisallowed = (!string.IsNullOrEmpty(origin) && allowedOrigin == null);
@@ -2590,7 +2658,45 @@ namespace PCMonitor
                             continue;
                         }
 
-                        if (path == "/api/stats")
+                        if (path == "/api/events" && method == "GET")
+                        {
+                            if (originDisallowed)
+                            {
+                                SendResponse(stream, "403 Forbidden", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Origen no permitido\"}"), false, keepAlive, 0, null);
+                                if (!keepAlive) break;
+                                continue;
+                            }
+                            string pageStr = GetQueryParam(query, "page");
+                            int pg;
+                            if (!string.IsNullOrEmpty(pageStr) && int.TryParse(pageStr, out pg))
+                            {
+                                if (pg < 0) pg = 0;
+                                if (pg > 3) pg = 3;
+                                LastClientPage = pg;
+                            }
+                            TouchClient();
+                            TcpClient sseClient = client;
+                            NetworkStream sseStream = stream;
+                            string sseOrigin = allowedOrigin;
+                            Thread sseThread = new Thread(delegate()
+                            {
+                                RunSseClient(sseClient, sseStream, sseOrigin);
+                            });
+                            sseThread.Name = "SseStream";
+                            sseThread.IsBackground = true;
+                            handedOffToSse = true;
+                            try
+                            {
+                                sseThread.Start();
+                            }
+                            catch
+                            {
+                                handedOffToSse = false;
+                                throw;
+                            }
+                            return;
+                        }
+                        else if (path == "/api/stats")
                         {
                             string pageStr = GetQueryParam(query, "page");
                             int pg;
@@ -2624,6 +2730,13 @@ namespace PCMonitor
                         else if (path == "/api/widgets")
                         {
                             TouchClient();
+                            string watchedStr = GetQueryParam(query, "watched").Trim().ToLowerInvariant();
+                            bool watchedLive = (watchedStr == "1" || watchedStr == "true");
+                            string stadiumEvId = GetQueryParam(query, "stadium").Trim();
+                            if (watchedLive || !string.IsNullOrEmpty(stadiumEvId))
+                            {
+                                WidgetManager.ReportClientLiveFocus(watchedLive, stadiumEvId);
+                            }
                             long clientSince = 0;
                             string sinceStr = GetQueryParam(query, "since");
                             if (!string.IsNullOrEmpty(sinceStr))
@@ -2652,6 +2765,13 @@ namespace PCMonitor
                         {
                             string evId = GetQueryParam(query, "event");
                             string json = WidgetManager.GetMatchSummaryJson(evId);
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
+                        else if (path == "/api/match/live")
+                        {
+                            TouchClient();
+                            string evId = GetQueryParam(query, "event");
+                            string json = WidgetManager.GetLiveMatchFastJson(evId);
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
                         else if (path == "/api/pip/status")
@@ -2816,12 +2936,6 @@ namespace PCMonitor
                                 if (!keepAlive) break;
                                 continue;
                             }
-                            if (!IsAuthorizedForWrite(lines, query))
-                            {
-                                SendResponse(stream, "401 Unauthorized", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Token requerido\"}"), false, keepAlive, 0, allowedOrigin);
-                                if (!keepAlive) break;
-                                continue;
-                            }
                             TouchClient();
 
                             if (path == "/api/pip/hide")
@@ -2840,16 +2954,19 @@ namespace PCMonitor
                             else if (path == "/api/media/playpause")
                             {
                                 if (!MediaManager.Control("playpause")) SendMediaKey(VK_MEDIA_PLAY_PAUSE);
+                                InvalidateStatsCache();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/media/next")
                             {
                                 if (!MediaManager.Control("next")) SendMediaKey(VK_MEDIA_NEXT_TRACK);
+                                InvalidateStatsCache();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/media/prev")
                             {
                                 if (!MediaManager.Control("prev")) SendMediaKey(VK_MEDIA_PREV_TRACK);
+                                InvalidateStatsCache();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/media/seek")
@@ -2865,6 +2982,7 @@ namespace PCMonitor
                                 {
                                     MediaManager.SeekTo(val);
                                 }
+                                InvalidateStatsCache();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/volume")
@@ -3248,15 +3366,15 @@ namespace PCMonitor
                         }
                         else if (path == "/" || path == "/index.html")
                         {
-                            ServeFile(stream, Path.Combine(BaseDir, "index.html"), "text/html; charset=utf-8", acceptGzip, keepAlive, 0, allowedOrigin);
+                            ServeFile(stream, Path.Combine(BaseDir, "index.html"), "text/html; charset=utf-8", acceptGzip, keepAlive, 0, allowedOrigin, ifNoneMatch);
                         }
                         else if (path == "/manifest.json")
                         {
-                            ServeFile(stream, Path.Combine(BaseDir, "manifest.json"), "application/manifest+json; charset=utf-8", acceptGzip, keepAlive, 86400, allowedOrigin);
+                            ServeFile(stream, Path.Combine(BaseDir, "manifest.json"), "application/manifest+json; charset=utf-8", acceptGzip, keepAlive, 86400, allowedOrigin, ifNoneMatch);
                         }
                         else if (path == "/icon.svg")
                         {
-                            ServeFile(stream, Path.Combine(BaseDir, "icon.svg"), "image/svg+xml", acceptGzip, keepAlive, 86400, allowedOrigin);
+                            ServeFile(stream, Path.Combine(BaseDir, "icon.svg"), "image/svg+xml", acceptGzip, keepAlive, 86400, allowedOrigin, ifNoneMatch);
                         }
                         else if (path.StartsWith("/ui/"))
                         {
@@ -3267,7 +3385,7 @@ namespace PCMonitor
                                 string ctype = fname.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
                                     ? "text/css; charset=utf-8"
                                     : "application/javascript; charset=utf-8";
-                                ServeFile(stream, full, ctype, acceptGzip, keepAlive, 0, allowedOrigin);
+                                ServeFile(stream, full, ctype, acceptGzip, keepAlive, 0, allowedOrigin, ifNoneMatch);
                             }
                             else
                             {
@@ -3285,7 +3403,7 @@ namespace PCMonitor
             catch { }
             finally
             {
-                if (!handedOffToPip && !handedOffToMic)
+                if (!handedOffToPip && !handedOffToMic && !handedOffToSse)
                 {
                     try { if (stream != null) stream.Dispose(); } catch { }
                     try { client.Close(); } catch { }
@@ -3293,12 +3411,327 @@ namespace PCMonitor
             }
         }
 
-        private static void ServeFile(NetworkStream stream, string filePath, string contentType, bool allowGzip, bool keepAlive, int cacheSeconds, string allowedOrigin)
+        private static readonly byte[] SsePrefixStats = Encoding.ASCII.GetBytes("event: stats\ndata: ");
+        private static readonly byte[] SsePrefixAgents = Encoding.ASCII.GetBytes("event: agents\ndata: ");
+        private static readonly byte[] SseEventEnd = Encoding.ASCII.GetBytes("\n\n");
+        private static readonly byte[] SsePingBytes = Encoding.ASCII.GetBytes(": ping\n\n");
+        private static readonly byte[] StatsTsPrefix = Encoding.ASCII.GetBytes("{\"timestamp\":");
+
+        private static int GetStatsCompareOffset(byte[] utf8)
         {
-            if (File.Exists(filePath))
+            if (utf8 == null || utf8.Length <= StatsTsPrefix.Length + 2) return 0;
+            for (int i = 0; i < StatsTsPrefix.Length; i++)
             {
-                byte[] data = File.ReadAllBytes(filePath);
-                SendResponse(stream, "200 OK", contentType, data, allowGzip, keepAlive, cacheSeconds, allowedOrigin);
+                if (utf8[i] != StatsTsPrefix[i]) return 0;
+            }
+            int limit = Math.Min(utf8.Length, StatsTsPrefix.Length + 24);
+            for (int i = StatsTsPrefix.Length; i < limit; i++)
+            {
+                if (utf8[i] == (byte)',') return i + 1;
+            }
+            return 0;
+        }
+
+        private static bool StatsPayloadsEqual(byte[] a, byte[] b)
+        {
+            if (object.ReferenceEquals(a, b)) return true;
+            if (a == null || b == null) return false;
+            int offA = GetStatsCompareOffset(a);
+            int offB = GetStatsCompareOffset(b);
+            int lenA = a.Length - offA;
+            int lenB = b.Length - offB;
+            if (lenA != lenB) return false;
+            for (int i = 0; i < lenA; i++)
+            {
+                if (a[offA + i] != b[offB + i]) return false;
+            }
+            return true;
+        }
+
+        private static byte[] SanitizeSseLineBytes(byte[] utf8)
+        {
+            if (utf8 == null || utf8.Length == 0) return utf8;
+            bool hasNewline = false;
+            for (int i = 0; i < utf8.Length; i++)
+            {
+                byte b = utf8[i];
+                if (b == (byte)'\n' || b == (byte)'\r')
+                {
+                    hasNewline = true;
+                    break;
+                }
+            }
+            if (!hasNewline) return utf8;
+            byte[] copy = new byte[utf8.Length];
+            for (int i = 0; i < utf8.Length; i++)
+            {
+                byte b = utf8[i];
+                copy[i] = (b == (byte)'\n' || b == (byte)'\r') ? (byte)' ' : b;
+            }
+            return copy;
+        }
+
+        private static void WriteSseEvent(NetworkStream stream, byte[] prefix, byte[] dataUtf8)
+        {
+            byte[] clean = SanitizeSseLineBytes(dataUtf8);
+            stream.Write(prefix, 0, prefix.Length);
+            if (clean != null && clean.Length > 0)
+            {
+                stream.Write(clean, 0, clean.Length);
+            }
+            stream.Write(SseEventEnd, 0, SseEventEnd.Length);
+            stream.Flush();
+        }
+
+        private static bool IsSocketClosedByPeer(TcpClient client)
+        {
+            try
+            {
+                Socket s = client.Client;
+                if (s == null || !s.Connected) return true;
+                return s.Poll(0, SelectMode.SelectRead) && s.Available == 0;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static void RunSseClient(TcpClient client, NetworkStream stream, string allowedOrigin)
+        {
+            SseClientEntry entry = new SseClientEntry(client, stream);
+            List<SseClientEntry> toEvict = null;
+            lock (SseClientsLock)
+            {
+                while (SseClients.Count >= MaxSseClients)
+                {
+                    if (toEvict == null) toEvict = new List<SseClientEntry>();
+                    toEvict.Add(SseClients[0]);
+                    SseClients.RemoveAt(0);
+                }
+                SseClients.Add(entry);
+            }
+            if (toEvict != null)
+            {
+                for (int i = 0; i < toEvict.Count; i++)
+                {
+                    toEvict[i].CloseQuietly();
+                }
+                NotifyStatsChanged();
+            }
+
+            try
+            {
+                client.SendTimeout = 5000;
+                string corsHdr = !string.IsNullOrEmpty(allowedOrigin)
+                    ? ("Access-Control-Allow-Origin: " + allowedOrigin + "\r\n" +
+                       "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+                       "Access-Control-Allow-Headers: Content-Type\r\n")
+                    : "";
+                string hdr =
+                    "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                    "Cache-Control: no-cache, no-transform\r\n" +
+                    "Connection: keep-alive\r\n" +
+                    "X-Accel-Buffering: no\r\n" +
+                    "Vary: Origin\r\n" +
+                    corsHdr +
+                    "Cross-Origin-Resource-Policy: cross-origin\r\n\r\n";
+                byte[] hdrBytes = Encoding.ASCII.GetBytes(hdr);
+                stream.Write(hdrBytes, 0, hdrBytes.Length);
+                stream.Flush();
+
+                long lastSignalVer;
+                lock (SseSignalLock) { lastSignalVer = StatsSignalVersion; }
+
+                byte[] lastStatsBytes = null;
+                string lastAgentsJson = null;
+                DateTime now = DateTime.UtcNow;
+                DateTime lastSentUtc = now;
+                DateTime lastStatsTickUtc = now;
+                DateTime lastAgentsTickUtc = now;
+
+                // Push initial stats & agents immediately on connect
+                bool unusedGz;
+                byte[] initStats = GetStatsBytesCached(false, out unusedGz);
+                if (initStats != null && initStats.Length > 0)
+                {
+                    WriteSseEvent(stream, SsePrefixStats, initStats);
+                    lastStatsBytes = initStats;
+                    lastSentUtc = DateTime.UtcNow;
+                }
+                try
+                {
+                    string initAgents = AntigravityMonitor.GetAgentsJson("");
+                    if (!string.IsNullOrEmpty(initAgents))
+                    {
+                        WriteSseEvent(stream, SsePrefixAgents, Encoding.UTF8.GetBytes(initAgents));
+                        lastAgentsJson = initAgents;
+                        lastSentUtc = DateTime.UtcNow;
+                    }
+                }
+                catch { }
+
+                while (Running && !entry.Closed)
+                {
+                    now = DateTime.UtcNow;
+                    int msToStats = 1000 - (int)(now - lastStatsTickUtc).TotalMilliseconds;
+                    int msToAgents = 1000 - (int)(now - lastAgentsTickUtc).TotalMilliseconds;
+                    int waitMs = Math.Min(msToStats, msToAgents);
+                    if (waitMs < 50) waitMs = 50;
+                    if (waitMs > 1000) waitMs = 1000;
+
+                    long curSignalVer;
+                    lock (SseSignalLock)
+                    {
+                        if (Running && !entry.Closed && StatsSignalVersion == lastSignalVer)
+                        {
+                            Monitor.Wait(SseSignalLock, waitMs);
+                        }
+                        curSignalVer = StatsSignalVersion;
+                    }
+
+                    if (!Running || entry.Closed) break;
+                    if (IsSocketClosedByPeer(client)) break;
+
+                    now = DateTime.UtcNow;
+                    bool signalChanged = (curSignalVer != lastSignalVer);
+                    bool statsDue = (now - lastStatsTickUtc).TotalMilliseconds >= 980.0;
+                    bool agentsDue = (now - lastAgentsTickUtc).TotalMilliseconds >= 980.0;
+
+                    if (signalChanged || statsDue)
+                    {
+                        TouchClient();
+                        lastSignalVer = curSignalVer;
+                        lastStatsTickUtc = now;
+                        byte[] statsBytes = GetStatsBytesCached(false, out unusedGz);
+                        if (statsBytes != null && statsBytes.Length > 0 && !StatsPayloadsEqual(statsBytes, lastStatsBytes))
+                        {
+                            WriteSseEvent(stream, SsePrefixStats, statsBytes);
+                            lastStatsBytes = statsBytes;
+                            lastSentUtc = now;
+                        }
+                    }
+
+                    if (agentsDue)
+                    {
+                        lastAgentsTickUtc = now;
+                        try
+                        {
+                            string agJson = AntigravityMonitor.GetAgentsJson("");
+                            if (!string.IsNullOrEmpty(agJson) && !string.Equals(agJson, lastAgentsJson, StringComparison.Ordinal))
+                            {
+                                WriteSseEvent(stream, SsePrefixAgents, Encoding.UTF8.GetBytes(agJson));
+                                lastAgentsJson = agJson;
+                                lastSentUtc = now;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if ((now - lastSentUtc).TotalSeconds >= 15.0)
+                    {
+                        stream.Write(SsePingBytes, 0, SsePingBytes.Length);
+                        stream.Flush();
+                        lastSentUtc = now;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                entry.Closed = true;
+                lock (SseClientsLock)
+                {
+                    SseClients.Remove(entry);
+                }
+                entry.CloseQuietly();
+            }
+        }
+
+        private static bool IsETagMatch(string ifNoneMatch, string etag)
+        {
+            if (string.IsNullOrEmpty(ifNoneMatch) || string.IsNullOrEmpty(etag)) return false;
+            string trimmed = ifNoneMatch.Trim();
+            if (trimmed == "*") return true;
+            if (string.Equals(trimmed, etag, StringComparison.Ordinal)) return true;
+
+            string[] parts = trimmed.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string tok = parts[i].Trim();
+                if (tok.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+                {
+                    tok = tok.Substring(2).Trim();
+                }
+                if (string.Equals(tok, etag, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        private static StaticFileCacheEntry GetStaticFileCached(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            {
+                lock (StaticFileCacheLock)
+                {
+                    StaticFileCache.Remove(filePath ?? "");
+                }
+                return null;
+            }
+
+            long lastWriteTicks = File.GetLastWriteTimeUtc(filePath).Ticks;
+            lock (StaticFileCacheLock)
+            {
+                StaticFileCacheEntry existing;
+                if (StaticFileCache.TryGetValue(filePath, out existing) && existing.LastWriteUtcTicks == lastWriteTicks)
+                {
+                    return existing;
+                }
+            }
+
+            byte[] raw = File.ReadAllBytes(filePath);
+            byte[] gz = null;
+            bool useGz = false;
+            if (raw.Length >= 1024)
+            {
+                using (MemoryStream gzMs = new MemoryStream())
+                {
+                    using (GZipStream gzStream = new GZipStream(gzMs, CompressionMode.Compress, true))
+                    {
+                        gzStream.Write(raw, 0, raw.Length);
+                    }
+                    byte[] compressed = gzMs.ToArray();
+                    if (compressed.Length < raw.Length)
+                    {
+                        gz = compressed;
+                        useGz = true;
+                    }
+                }
+            }
+
+            string etag = "\"" + lastWriteTicks.ToString(CultureInfo.InvariantCulture) + "-" + raw.Length.ToString(CultureInfo.InvariantCulture) + "\"";
+            StaticFileCacheEntry fresh = new StaticFileCacheEntry(raw, gz, useGz, etag, lastWriteTicks);
+            lock (StaticFileCacheLock)
+            {
+                StaticFileCache[filePath] = fresh;
+            }
+            return fresh;
+        }
+
+        private static void ServeFile(NetworkStream stream, string filePath, string contentType, bool allowGzip, bool keepAlive, int cacheSeconds, string allowedOrigin, string ifNoneMatch)
+        {
+            StaticFileCacheEntry entry = GetStaticFileCached(filePath);
+            if (entry != null)
+            {
+                if (IsETagMatch(ifNoneMatch, entry.ETag))
+                {
+                    WriteHttpResponse(stream, "304 Not Modified", "", new byte[0], false, keepAlive, cacheSeconds, allowedOrigin, entry.ETag);
+                    return;
+                }
+                bool useGzip = allowGzip && entry.UseGzip && entry.GzipBytes != null;
+                byte[] payload = useGzip ? entry.GzipBytes : entry.RawBytes;
+                WriteHttpResponse(stream, "200 OK", contentType, payload, useGzip, keepAlive, cacheSeconds, allowedOrigin, entry.ETag);
             }
             else
             {
@@ -3332,24 +3765,40 @@ namespace PCMonitor
                 }
             }
 
-            WriteHttpResponse(stream, status, contentType, outBody, useGzip, keepAlive, cacheSeconds, allowedOrigin);
+            WriteHttpResponse(stream, status, contentType, outBody, useGzip, keepAlive, cacheSeconds, allowedOrigin, null);
         }
 
         private static void WriteHttpResponse(NetworkStream stream, string status, string contentType, byte[] outBody, bool useGzip, bool keepAlive, int cacheSeconds, string allowedOrigin)
         {
+            WriteHttpResponse(stream, status, contentType, outBody, useGzip, keepAlive, cacheSeconds, allowedOrigin, null);
+        }
+
+        private static void WriteHttpResponse(NetworkStream stream, string status, string contentType, byte[] outBody, bool useGzip, bool keepAlive, int cacheSeconds, string allowedOrigin, string etag)
+        {
             bool isNoBody = status.StartsWith("304 ", StringComparison.Ordinal) || status.StartsWith("204 ", StringComparison.Ordinal);
-            string cacheHdr = cacheSeconds > 0
-                ? ("public, max-age=" + cacheSeconds)
-                : "no-cache, no-store, must-revalidate";
+            string cacheHdr;
+            if (cacheSeconds > 0)
+            {
+                cacheHdr = "public, max-age=" + cacheSeconds;
+            }
+            else if (!string.IsNullOrEmpty(etag))
+            {
+                cacheHdr = "no-cache, must-revalidate";
+            }
+            else
+            {
+                cacheHdr = "no-cache, no-store, must-revalidate";
+            }
             string connHdr = keepAlive
                 ? "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=100\r\n"
                 : "Connection: close\r\n";
             string gzHdr = (!isNoBody && useGzip) ? "Content-Encoding: gzip\r\n" : "";
             string varyHdr = (!isNoBody && useGzip) ? "Vary: Accept-Encoding, Origin\r\n" : "Vary: Origin\r\n";
+            string etagHdr = !string.IsNullOrEmpty(etag) ? ("ETag: " + etag + "\r\n") : "";
             string corsHdr = !string.IsNullOrEmpty(allowedOrigin)
                 ? ("Access-Control-Allow-Origin: " + allowedOrigin + "\r\n" +
                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-                   "Access-Control-Allow-Headers: Content-Type, X-PCMonitor-Token\r\n")
+                   "Access-Control-Allow-Headers: Content-Type\r\n")
                 : "";
             string bodyHdrs = isNoBody
                 ? ""
@@ -3358,6 +3807,7 @@ namespace PCMonitor
             string headers =
                 "HTTP/1.1 " + status + "\r\n" +
                 bodyHdrs +
+                etagHdr +
                 varyHdr +
                 "Cache-Control: " + cacheHdr + "\r\n" +
                 corsHdr +

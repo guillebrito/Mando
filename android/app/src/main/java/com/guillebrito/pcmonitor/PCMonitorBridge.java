@@ -12,10 +12,6 @@ import android.content.pm.PackageManager;
 import android.hardware.ConsumerIrManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
-import android.net.ConnectivityManager;
-import android.net.LinkProperties;
-import android.net.Network;
-import android.net.RouteInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -41,27 +37,18 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Enumeration;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletionService;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -76,7 +63,6 @@ import java.util.zip.GZIPInputStream;
 public class PCMonitorBridge {
 
     static final String PREFS_NAME = "pcmonitor_prefs";
-    private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_BRIGHTNESS = "screen_brightness";
     private static final String KEY_AUTO_BRIGHT_SCALE = "auto_brightness_scale";
     private static final String KEY_DISCONNECT_SLEEP = "disconnect_sleep_sec";
@@ -100,16 +86,8 @@ public class PCMonitorBridge {
     static final int AC_TIMER_REQ_CODE_MIN = 4100;
     static final int AC_TIMER_REQ_CODE_MAX = 4199;
     static final Object acTimersLock = new Object();
-    static final String KEY_AC_LAST_POWER = "ac_last_power";
-    static final String KEY_AC_LAST_MODE = "ac_last_mode";
-    static final String KEY_AC_LAST_TEMP = "ac_last_temp";
-    static final String KEY_AC_LAST_FAN = "ac_last_fan";
-    static final String KEY_AC_LAST_SWING = "ac_last_swing";
-    static final String KEY_AC_LAST_TURBO = "ac_last_turbo";
-    static final String KEY_AC_LAST_LIGHT = "ac_last_light";
-    static final String KEY_AC_LAST_XFAN = "ac_last_xfan";
     private static final int AC_TIMER_REQ_CODE = 4071;
-    private static final String DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
+    private static final String USB_SERVER_URL = "http://127.0.0.1:8080";
     private static final String USER_AGENT = "PCMonitor-Android/1.0";
     private static final int MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -140,7 +118,6 @@ public class PCMonitorBridge {
     private final SharedPreferences prefs;
     private final ThreadPoolExecutor httpPool;
     private final AtomicBoolean luxPushInFlight = new AtomicBoolean(false);
-    private final ExecutorService discoverPool = Executors.newSingleThreadExecutor();
     private final ExecutorService irPool = Executors.newSingleThreadExecutor();
     private final AtomicInteger irBurstGen = new AtomicInteger(0);
     private final Object irAutoLock = new Object();
@@ -154,6 +131,12 @@ public class PCMonitorBridge {
     private volatile String activeVoiceSource = "";
     private volatile boolean resumePhoneMicAfterVoice = false;
     private volatile boolean suppressNextPhoneMicToast = false;
+    private final Runnable phoneMicServiceStopCallback = new Runnable() {
+        @Override
+        public void run() {
+            stopPhoneMic();
+        }
+    };
     private final Runnable resumePhoneMicRunnable = new Runnable() {
         @Override
         public void run() {
@@ -209,10 +192,12 @@ public class PCMonitorBridge {
                 }
                 if ("error".equals(state) || "stopped".equals(state)) {
                     suppressNextPhoneMicToast = false;
+                    PhoneMicService.stop(appContext);
                 }
                 emitPhoneMicEvent(state, message);
             }
         });
+        PhoneMicService.setStopCallback(phoneMicServiceStopCallback);
         try {
             this.cameraManager = (CameraManager) appContext.getSystemService(Context.CAMERA_SERVICE);
             if (this.cameraManager != null) {
@@ -227,6 +212,7 @@ public class PCMonitorBridge {
     public void shutdown() {
         destroyed = true;
         cancelPendingVoiceStart();
+        PhoneMicService.clearStopCallback(phoneMicServiceStopCallback);
         stopPhoneMic();
         voiceListening = false;
         mainHandler.removeCallbacksAndMessages(null);
@@ -248,7 +234,6 @@ public class PCMonitorBridge {
             torchCallbackRegistered = false;
         }
         httpPool.shutdownNow();
-        discoverPool.shutdownNow();
         irBurstGen.incrementAndGet();
         irPool.shutdownNow();
     }
@@ -474,47 +459,13 @@ public class PCMonitorBridge {
         }
     }
 
-    static void vibrateWidgetTapStatic(Context context) {
-        if (context == null) return;
-        try {
-            Context appCtx = context.getApplicationContext();
-            if (appCtx == null) appCtx = context;
-            Vibrator vibrator = getVibratorStatic(appCtx);
-            if (vibrator == null || !vibrator.hasVibrator()) return;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                int amp = vibrator.hasAmplitudeControl() ? 90 : VibrationEffect.DEFAULT_AMPLITUDE;
-                VibrationEffect effect = VibrationEffect.createOneShot(20L, amp);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    VibrationAttributes attrs = new VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_TOUCH)
-                            .build();
-                    vibrator.vibrate(effect, attrs);
-                } else {
-                    vibrator.vibrate(effect);
-                }
-            } else {
-                vibrateOneShotLegacy(vibrator, 20L);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     @SuppressWarnings("deprecation")
-    private static Vibrator getVibratorStatic(Context context) {
+    private Vibrator getVibrator() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            VibratorManager vm = (VibratorManager) appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
             return vm != null ? vm.getDefaultVibrator() : null;
         }
-        return (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-    }
-
-    private Vibrator getVibrator() {
-        return getVibratorStatic(appContext);
-    }
-
-    @SuppressWarnings("deprecation")
-    private static void vibrateOneShotLegacy(Vibrator vibrator, long ms) {
-        vibrator.vibrate(ms);
+        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
     }
 
     @SuppressWarnings("deprecation")
@@ -546,59 +497,9 @@ public class PCMonitorBridge {
         return null;
     }
 
-    static String getSavedServerUrlStatic(Context context) {
-        if (context == null) return DEFAULT_SERVER_URL;
-        try {
-            Context appCtx = context.getApplicationContext();
-            if (appCtx == null) appCtx = context;
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String saved = sp.getString(KEY_SERVER_URL, null);
-            if (saved == null || saved.trim().isEmpty()) {
-                return DEFAULT_SERVER_URL;
-            }
-            return normalizeServerUrl(saved);
-        } catch (Exception ignored) {
-            return DEFAULT_SERVER_URL;
-        }
-    }
-
     @JavascriptInterface
     public String getServerUrl() {
-        String saved = prefs.getString(KEY_SERVER_URL, null);
-        if (saved == null || saved.trim().isEmpty()) {
-            return DEFAULT_SERVER_URL;
-        }
-        return normalizeServerUrl(saved);
-    }
-
-    @JavascriptInterface
-    public boolean hasSavedServerUrl() {
-        String saved = prefs.getString(KEY_SERVER_URL, null);
-        return saved != null && !saved.trim().isEmpty();
-    }
-
-    @JavascriptInterface
-    public void setServerUrl(String url) {
-        String normalized = normalizeServerUrl(url);
-        prefs.edit().putString(KEY_SERVER_URL, normalized).apply();
-    }
-
-    public static String normalizeServerUrl(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty()) return "";
-        if (!s.startsWith("http://") && !s.startsWith("https://")) {
-            s = "http://" + s;
-        }
-        while (s.endsWith("/")) {
-            s = s.substring(0, s.length() - 1);
-        }
-        int schemeIdx = s.indexOf("://");
-        String afterScheme = schemeIdx >= 0 ? s.substring(schemeIdx + 3) : s;
-        if (!afterScheme.contains(":") && !afterScheme.contains("/")) {
-            s = s + ":8080";
-        }
-        return s;
+        return USB_SERVER_URL;
     }
 
     @JavascriptInterface
@@ -702,31 +603,6 @@ public class PCMonitorBridge {
     }
 
     @JavascriptInterface
-    public void discoverPcUrlAsync(final String reqId) {
-        runDiscoverAsync(reqId, true);
-    }
-
-    @JavascriptInterface
-    public void discoverPcUrlFastAsync(final String reqId) {
-        runDiscoverAsync(reqId, false);
-    }
-
-    private void runDiscoverAsync(final String reqId, final boolean deepScan) {
-        if (destroyed) return;
-        try {
-            discoverPool.execute(new Runnable() {
-                @Override
-                public void run() {
-                    final String found = discoverPcUrlInternal(deepScan);
-                    postJs("if(window.__onNativeDiscover){window.__onNativeDiscover("
-                            + quoteJs(reqId) + "," + quoteJs(found) + ");}");
-                }
-            });
-        } catch (RejectedExecutionException ignored) {
-        }
-    }
-
-    @JavascriptInterface
     public int getDisconnectSleepSeconds() {
         return prefs.getInt(KEY_DISCONNECT_SLEEP, 20);
     }
@@ -762,191 +638,6 @@ public class PCMonitorBridge {
                 }
             }
         });
-    }
-
-    private String discoverPcUrlInternal(boolean deepScan) {
-        // Priority 0: fixed USB ADB reverse tunnel (never changes with DHCP)
-        if (probePcStats(DEFAULT_SERVER_URL, 450)) {
-            return DEFAULT_SERVER_URL;
-        }
-
-        Set<String> phase1 = new LinkedHashSet<>();
-        String saved = getServerUrl();
-        if (!saved.isEmpty() && !DEFAULT_SERVER_URL.equalsIgnoreCase(saved)) {
-            phase1.add(saved);
-        }
-
-        List<String> gateways = getActiveGateways();
-        for (String gw : gateways) {
-            phase1.add("http://" + gw + ":8080");
-        }
-
-        List<String> localIpv4s = getLocalIpv4Addresses();
-        List<String> subnets = new ArrayList<>();
-        for (String ip : localIpv4s) {
-            int lastDot = ip.lastIndexOf('.');
-            if (lastDot > 0) {
-                String prefix = ip.substring(0, lastDot);
-                phase1.add("http://" + prefix + ".1:8080");
-                if (!subnets.contains(prefix)) {
-                    subnets.add(prefix);
-                }
-            }
-        }
-
-        String found = probeUrlsParallel(new ArrayList<>(phase1), 700, 6);
-        if (found != null) {
-            if (!DEFAULT_SERVER_URL.equals(found)) {
-                setServerUrl(found);
-            }
-            return found;
-        }
-
-        // Phase 2: explicit deep scan of active private /24 subnets (up to 2)
-        if (deepScan && !subnets.isEmpty()) {
-            List<String> subnetCandidates = new ArrayList<>();
-            int maxSubnets = Math.min(2, subnets.size());
-            for (int sIdx = 0; sIdx < maxSubnets; sIdx++) {
-                String prefix = subnets.get(sIdx);
-                for (int host = 2; host <= 254; host++) {
-                    String candidate = "http://" + prefix + "." + host + ":8080";
-                    if (!phase1.contains(candidate)) {
-                        subnetCandidates.add(candidate);
-                    }
-                }
-            }
-            found = probeUrlsParallel(subnetCandidates, 320, 32);
-            if (found != null) {
-                setServerUrl(found);
-                return found;
-            }
-        }
-
-        return "";
-    }
-
-    private String probeUrlsParallel(List<String> candidates, final int timeoutMs, int threads) {
-        if (destroyed || candidates.isEmpty()) return null;
-        ExecutorService pool = Executors.newFixedThreadPool(Math.min(threads, candidates.size()));
-        CompletionService<String> ecs = new ExecutorCompletionService<>(pool);
-        List<Future<String>> futures = new ArrayList<>(candidates.size());
-        try {
-            for (final String candidate : candidates) {
-                if (destroyed) break;
-                futures.add(ecs.submit(new Callable<String>() {
-                    @Override
-                    public String call() {
-                        return probePcStats(candidate, timeoutMs) ? candidate : null;
-                    }
-                }));
-            }
-            int submitted = futures.size();
-            for (int i = 0; i < submitted; i++) {
-                if (destroyed) break;
-                try {
-                    String res = ecs.take().get();
-                    if (res != null) {
-                        return res;
-                    }
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                } catch (Exception ignored) {
-                }
-            }
-        } catch (RejectedExecutionException ignored) {
-        } finally {
-            for (Future<String> f : futures) {
-                f.cancel(true);
-            }
-            pool.shutdownNow();
-        }
-        return null;
-    }
-
-    private boolean probePcStats(String baseUrl, int timeoutMs) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(baseUrl + "/api/stats");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("User-Agent", USER_AGENT);
-            conn.setRequestProperty("Accept-Encoding", "gzip");
-            conn.setRequestProperty("Connection", "close");
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                InputStream err = conn.getErrorStream();
-                if (err != null) {
-                    try { err.close(); } catch (Exception ignored) {}
-                }
-                return false;
-            }
-            String body = readResponseStream(conn);
-            return body != null && (body.contains("\"cpu\"") || body.contains("\"ram\""));
-        } catch (Exception e) {
-            return false;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    private List<String> getActiveGateways() {
-        List<String> gateways = new ArrayList<>();
-        try {
-            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return gateways;
-            Network active = cm.getActiveNetwork();
-            if (active != null) {
-                LinkProperties lp = cm.getLinkProperties(active);
-                if (lp != null) {
-                    for (RouteInfo route : lp.getRoutes()) {
-                        InetAddress gw = route.getGateway();
-                        if (gw instanceof Inet4Address && !gw.isLoopbackAddress() && !gw.isAnyLocalAddress()) {
-                            String addr = gw.getHostAddress();
-                            if (addr != null && !gateways.contains(addr)) {
-                                gateways.add(addr);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return gateways;
-    }
-
-    private List<String> getLocalIpv4Addresses() {
-        List<String> lan192 = new ArrayList<>();
-        List<String> otherPrivate = new ArrayList<>();
-        try {
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            if (ifaces == null) return lan192;
-            for (NetworkInterface iface : Collections.list(ifaces)) {
-                if (!iface.isUp() || iface.isLoopback()) continue;
-                String name = iface.getName() != null ? iface.getName().toLowerCase(Locale.US) : "";
-                if (name.startsWith("rmnet") || name.startsWith("ccmni")
-                        || name.startsWith("tun") || name.startsWith("ppp")) {
-                    continue;
-                }
-                for (InetAddress addr : Collections.list(iface.getInetAddresses())) {
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && addr.isSiteLocalAddress()) {
-                        String host = addr.getHostAddress();
-                        if (host == null || host.startsWith("169.254.")) continue;
-                        if (host.startsWith("192.168.")) {
-                            lan192.add(host);
-                        } else {
-                            otherPrivate.add(host);
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        lan192.addAll(otherPrivate);
-        return lan192;
     }
 
     public void pushAmbientLuxToPc(final float lux) {
@@ -1319,13 +1010,11 @@ public class PCMonitorBridge {
         return false;
     }
 
-    static boolean sendTvIrStatic(Context context, String mode) {
-        if (context == null) return false;
-        Context appCtx = context.getApplicationContext();
-        if (appCtx == null) appCtx = context;
+    @JavascriptInterface
+    public boolean sendTvIr(String mode) {
         synchronized (irTransmitLock) {
             try {
-                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
+                ConsumerIrManager ir = (ConsumerIrManager) appContext.getSystemService(Context.CONSUMER_IR_SERVICE);
                 if (ir == null || !ir.hasIrEmitter()) return false;
 
                 String m = (mode != null) ? mode.trim().toLowerCase(Locale.US) : "toggle";
@@ -1393,11 +1082,6 @@ public class PCMonitorBridge {
                 return false;
             }
         }
-    }
-
-    @JavascriptInterface
-    public boolean sendTvIr(String mode) {
-        return sendTvIrStatic(appContext, mode);
     }
 
     private static int parseIrByte(String s) {
@@ -1497,75 +1181,10 @@ public class PCMonitorBridge {
                 if (ir == null || !ir.hasIrEmitter()) return false;
                 int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
                 ir.transmit(38000, pattern);
-                prefs.edit()
-                        .putBoolean(KEY_AC_LAST_POWER, powerOn)
-                        .putInt(KEY_AC_LAST_MODE, Math.max(0, Math.min(4, mode)))
-                        .putInt(KEY_AC_LAST_TEMP, Math.max(16, Math.min(30, tempC)))
-                        .putInt(KEY_AC_LAST_FAN, Math.max(0, Math.min(3, fan)))
-                        .putBoolean(KEY_AC_LAST_SWING, swing)
-                        .putBoolean(KEY_AC_LAST_TURBO, turbo)
-                        .putBoolean(KEY_AC_LAST_LIGHT, light)
-                        .putBoolean(KEY_AC_LAST_XFAN, xfan)
-                        .apply();
                 return true;
             } catch (Exception ignored) {
                 return false;
             }
-        }
-    }
-
-    static boolean toggleAcFromWidgetStatic(Context context) {
-        if (context == null) return false;
-        Context appCtx = context.getApplicationContext();
-        if (appCtx == null) appCtx = context;
-        synchronized (irTransmitLock) {
-            try {
-                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
-                if (ir == null || !ir.hasIrEmitter()) return false;
-                SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                boolean lastPower = sp.getBoolean(KEY_AC_LAST_POWER, false);
-                int mode = sp.getInt(KEY_AC_LAST_MODE, 1);
-                int tempC = sp.getInt(KEY_AC_LAST_TEMP, 24);
-                int fan = sp.getInt(KEY_AC_LAST_FAN, 0);
-                boolean swing = sp.getBoolean(KEY_AC_LAST_SWING, false);
-                boolean turbo = sp.getBoolean(KEY_AC_LAST_TURBO, false);
-                boolean light = sp.getBoolean(KEY_AC_LAST_LIGHT, true);
-                boolean xfan = sp.getBoolean(KEY_AC_LAST_XFAN, false);
-                boolean powerOn = !lastPower;
-                int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, false, light, xfan);
-                ir.transmit(38000, pattern);
-                sp.edit().putBoolean(KEY_AC_LAST_POWER, powerOn).commit();
-                return true;
-            } catch (Exception ignored) {
-                return false;
-            }
-        }
-    }
-
-    static boolean isLastAcPowerOnStatic(Context context) {
-        if (context == null) return false;
-        try {
-            Context appCtx = context.getApplicationContext();
-            if (appCtx == null) appCtx = context;
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            return sp.getBoolean(KEY_AC_LAST_POWER, false);
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    static String getLastAcStatusLabelStatic(Context context) {
-        if (context == null) return "Aire OFF";
-        try {
-            Context appCtx = context.getApplicationContext();
-            if (appCtx == null) appCtx = context;
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            boolean on = sp.getBoolean(KEY_AC_LAST_POWER, false);
-            if (!on) return "Aire OFF";
-            int temp = Math.max(16, Math.min(30, sp.getInt(KEY_AC_LAST_TEMP, 24)));
-            return "Aire ON · " + temp + "°C";
-        } catch (Exception ignored) {
-            return "Aire OFF";
         }
     }
 
@@ -2127,7 +1746,12 @@ public class PCMonitorBridge {
             emitPhoneMicEvent("error", "No se pudo iniciar micrófono");
             return false;
         }
-        return phoneMicStreamer.start(getServerUrl());
+        PhoneMicService.start(appContext);
+        boolean started = phoneMicStreamer.start(getServerUrl());
+        if (!started) {
+            PhoneMicService.stop(appContext);
+        }
+        return started;
     }
 
     @JavascriptInterface
@@ -2138,6 +1762,7 @@ public class PCMonitorBridge {
         if (phoneMicStreamer != null) {
             phoneMicStreamer.stop();
         }
+        PhoneMicService.stop(appContext);
     }
 
     @JavascriptInterface

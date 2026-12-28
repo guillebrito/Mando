@@ -100,12 +100,10 @@ public class AcTimerReceiver extends BroadcastReceiver {
                     if (ir != null && ir.hasIrEmitter()) {
                         int[] pattern = PCMonitorBridge.buildKelvinator128Pattern(
                                 powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
-                        boolean transmitted = false;
                         for (int i = 0; i < 3; i++) {
                             synchronized (PCMonitorBridge.irTransmitLock) {
                                 ir.transmit(38000, pattern);
                             }
-                            transmitted = true;
                             if (i < 2) {
                                 try {
                                     Thread.sleep(700L);
@@ -113,19 +111,6 @@ public class AcTimerReceiver extends BroadcastReceiver {
                                     break;
                                 }
                             }
-                        }
-                        if (transmitted) {
-                            prefs.edit()
-                                    .putBoolean(PCMonitorBridge.KEY_AC_LAST_POWER, powerOn)
-                                    .putInt(PCMonitorBridge.KEY_AC_LAST_MODE, Math.max(0, Math.min(4, mode)))
-                                    .putInt(PCMonitorBridge.KEY_AC_LAST_TEMP, Math.max(16, Math.min(30, temp)))
-                                    .putInt(PCMonitorBridge.KEY_AC_LAST_FAN, Math.max(0, Math.min(3, fan)))
-                                    .putBoolean(PCMonitorBridge.KEY_AC_LAST_SWING, swing)
-                                    .putBoolean(PCMonitorBridge.KEY_AC_LAST_TURBO, turbo)
-                                    .putBoolean(PCMonitorBridge.KEY_AC_LAST_LIGHT, light)
-                                    .putBoolean(PCMonitorBridge.KEY_AC_LAST_XFAN, xfan)
-                                    .commit();
-                            PCMonitorWidgetProvider.refreshCachedUi(appCtx);
                         }
                     }
                 } catch (Exception ignored) {

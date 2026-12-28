@@ -151,6 +151,7 @@ namespace PCMonitor
         private NumericUpDown DiskLowInput;
         private Label HwHelperLbl;
         private Label HwAlertsFeedbackLbl;
+        private FlatButton HwTestAlertBtn;
         private CardPanel BattTempCard;
         private FlatToggle BattTempAlertsEnabledToggle;
         private Label BattTempWarnLbl;
@@ -317,18 +318,21 @@ namespace PCMonitor
         {
             DeckDirty = dirty;
             if (DeckDirtyBar != null) DeckDirtyBar.Visible = dirty;
+            SyncNavDirtyDots();
         }
 
         private void SetWeatherFootballDirty(bool dirty)
         {
             WeatherFootballDirty = dirty;
             if (WfDirtyBar != null) WfDirtyBar.Visible = dirty;
+            SyncNavDirtyDots();
         }
 
         private void SetHwAlertsDirty(bool dirty)
         {
             HwAlertsDirty = dirty;
             if (HwDirtyBar != null) HwDirtyBar.Visible = dirty;
+            SyncNavDirtyDots();
         }
 
         // ==================== VIEW 1: BOTONERA Y REGLAS ====================
@@ -2036,6 +2040,16 @@ namespace PCMonitor
             };
             DiskLowHost = MakeInputHost(HwCard, DiskLowInput, 264, 172, 96, 30);
 
+            HwTestAlertBtn = MakeFlatButton(HwCard, "Probar alerta en celular", 390, 92, 220, 34, "secondary");
+            HwTestAlertBtn.Click += delegate
+            {
+                Program.TriggerRemoteHwTestAlert("\uD83D\uDD14 Alerta de prueba enviada desde PCMonitor");
+                if (HwAlertsFeedbackLbl != null)
+                {
+                    HwAlertsFeedbackLbl.Text = "Alerta de prueba enviada al celular (" + DateTime.Now.ToString("HH:mm:ss") + ").";
+                }
+            };
+
             HwHelperLbl = MakeMutedLabel(
                 HwCard,
                 "Recomendado: CPU/GPU 80–85 °C · Disco 15–20 GB. Máximo 1 alerta cada 5 min por sensor.",
@@ -2115,6 +2129,10 @@ namespace PCMonitor
                 HwCard.SetBounds(pad + sx, 92 + sy, contentW, 266);
                 int innerW = contentW - 40;
                 HwAlertsEnabledToggle.SetBounds(20, 48, innerW, 28);
+                if (HwTestAlertBtn != null)
+                {
+                    HwTestAlertBtn.SetBounds(Math.Max(384, contentW - 240), 92, 220, 34);
+                }
                 HwHelperLbl.SetBounds(20, 214, innerW, 18);
                 HwAlertsFeedbackLbl.SetBounds(20, 236, innerW, 18);
 

@@ -1957,6 +1957,10 @@
         syncMdWatchBtnUI();
         if (lastWidgetsData) renderFutbolSection(lastWidgetsData);
         showToast('Notificaciones especiales activadas', 'success');
+        if (st === 'in' && typeof pollWidgets === 'function') {
+          clearTimeout(widgetsPollTimer);
+          widgetsPollTimer = setTimeout(pollWidgets, 120);
+        }
       }
       return true;
     }
@@ -4602,8 +4606,44 @@
     let widgetsInFlight = false;
     let widgetsPendingRepoll = false;
 
+    function hasWatchedLiveMatch(w) {
+      if (!w || !w.futbolLists) return false;
+      const keys = Object.keys(w.futbolLists);
+      for (let k = 0; k < keys.length; k++) {
+        const arr = w.futbolLists[keys[k]];
+        if (!Array.isArray(arr)) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const grp = arr[i];
+          const evs = grp && grp.data && grp.data.events;
+          if (!Array.isArray(evs)) continue;
+          for (let j = 0; j < evs.length; j++) {
+            const ev = evs[j];
+            if (!ev) continue;
+            if (getEventStatus(ev).state === 'in' && isMatchWatched(String(ev.id || ''), ev)) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function getActiveLiveStadiumMatchId() {
+      const ov = document.getElementById('stadiumOverlay');
+      if (!ov || !ov.classList.contains('open')) return '';
+      if (typeof stadiumMatchId === 'undefined' || !stadiumMatchId) return '';
+      const sid = String(stadiumMatchId);
+      if (lastWidgetsData && typeof findMatchByIdInWidgets === 'function') {
+        const found = findMatchByIdInWidgets(lastWidgetsData, sid);
+        if (found && found.ev) {
+          return getEventStatus(found.ev).state === 'in' ? sid : '';
+        }
+      }
+      return '';
+    }
+
     async function pollWidgets() {
-      if (appHidden || document.hidden) return;
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       if (widgetsInFlight) {
         widgetsPendingRepoll = true;
         return;
@@ -4626,10 +4666,14 @@
               widgetsTimer = setTimeout(() => { try { ac.abort(); } catch (_) {} }, 10000);
               fetchOpts.signal = ac.signal;
             }
+            const params = [];
             const useSince = (typeof lastWidgetsUpdatedAt === 'number' && lastWidgetsUpdatedAt > 0 && lastWidgetsData && lastWidgetsData.ready);
-            const widgetsUrl = useSince
-              ? ('/api/widgets?since=' + encodeURIComponent(String(lastWidgetsUpdatedAt)))
-              : '/api/widgets';
+            if (useSince) params.push('since=' + encodeURIComponent(String(lastWidgetsUpdatedAt)));
+            const watchedLivePre = hasWatchedLiveMatch(lastWidgetsData);
+            if (watchedLivePre) params.push('watched=1');
+            const liveStadiumId = getActiveLiveStadiumMatchId();
+            if (liveStadiumId) params.push('stadium=' + encodeURIComponent(liveStadiumId));
+            const widgetsUrl = params.length ? ('/api/widgets?' + params.join('&')) : '/api/widgets';
             const res = await apiFetch(widgetsUrl, fetchOpts);
             if (widgetsTimer) { clearTimeout(widgetsTimer); widgetsTimer = null; }
             if (res.status === 304) {
@@ -4660,16 +4704,20 @@
         widgetsInFlight = false;
       }
       clearTimeout(widgetsPollTimer);
-      if (appHidden || document.hidden) return;
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       if (widgetsPendingRepoll) {
         widgetsPendingRepoll = false;
         widgetsPollTimer = setTimeout(pollWidgets, 250);
         return;
       }
       const isEco = (typeof ecoModeOn !== 'undefined' && ecoModeOn);
+      const watchedLiveNow = hasWatchedLiveMatch(lastWidgetsData);
+      const stadiumLiveNow = !!getActiveLiveStadiumMatchId();
       const nextMs = usedStandalone
-        ? (hasLive ? (isEco ? 14000 : 10000) : (isEco ? 75000 : 60000))
-        : (hasLive ? (currentPageIdx === 2 ? 5000 : 7000) : (isEco ? 45000 : 35000));
+        ? (hasLive ? (isEco ? 14000 : (watchedLiveNow ? 6000 : 10000)) : (isEco ? 75000 : 60000))
+        : (hasLive
+            ? (stadiumLiveNow ? 2000 : (watchedLiveNow ? 2500 : (currentPageIdx === 2 ? 5000 : 7000)))
+            : (isEco ? 45000 : 35000));
       widgetsPollTimer = setTimeout(pollWidgets, nextMs);
     }
 

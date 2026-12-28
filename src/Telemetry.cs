@@ -25,20 +25,6 @@ namespace PCMonitor
         // Cached telemetry
         private static readonly object StatsLock = new object();
 
-        public sealed class NicAddressInfo
-        {
-            public readonly string Ip;
-            public readonly string NicName;
-            public readonly bool IsUsb;
-
-            public NicAddressInfo(string ip, string nicName, bool isUsb)
-            {
-                Ip = ip;
-                NicName = nicName;
-                IsUsb = isUsb;
-            }
-        }
-
         public sealed class NicSnapshot
         {
             public readonly DateTime CapturedUtc;
@@ -46,16 +32,14 @@ namespace PCMonitor
             public readonly long TotalTx;
             public readonly bool HasRxTx;
             public readonly bool HasRndisTether;
-            public readonly NicAddressInfo[] LocalAddresses;
 
-            public NicSnapshot(DateTime capturedUtc, long totalRx, long totalTx, bool hasRxTx, bool hasRndisTether, NicAddressInfo[] localAddresses)
+            public NicSnapshot(DateTime capturedUtc, long totalRx, long totalTx, bool hasRxTx, bool hasRndisTether)
             {
                 CapturedUtc = capturedUtc;
                 TotalRx = totalRx;
                 TotalTx = totalTx;
                 HasRxTx = hasRxTx;
                 HasRndisTether = hasRndisTether;
-                LocalAddresses = localAddresses ?? new NicAddressInfo[0];
             }
         }
 
@@ -77,7 +61,6 @@ namespace PCMonitor
                 long totalTx = 0;
                 bool hasRxTx = false;
                 bool hasRndis = false;
-                List<NicAddressInfo> addrs = new List<NicAddressInfo>();
 
                 try
                 {
@@ -95,43 +78,21 @@ namespace PCMonitor
                         }
 
                         NetworkInterfaceType niType = ni.NetworkInterfaceType;
-                        if (niType != NetworkInterfaceType.Loopback)
+                        if (niType != NetworkInterfaceType.Loopback && niType != NetworkInterfaceType.Tunnel)
                         {
-                            if (!desc.Contains("virtual") && !desc.Contains("vmware") && !desc.Contains("vbox") && !desc.Contains("wsl"))
+                            try
                             {
-                                try
-                                {
-                                    IPInterfaceProperties props = ni.GetIPProperties();
-                                    bool isUsb = desc.Contains("rndis") || desc.Contains("usb") || desc.Contains("remote ndis") || desc.Contains("apple") || desc.Contains("android");
-                                    foreach (UnicastIPAddressInformation addr in props.UnicastAddresses)
-                                    {
-                                        if (addr.Address.AddressFamily == AddressFamily.InterNetwork)
-                                        {
-                                            string ip = addr.Address.ToString();
-                                            if (ip.StartsWith("169.254.") || ip.StartsWith("127.")) continue;
-                                            addrs.Add(new NicAddressInfo(ip, ni.Name, isUsb));
-                                        }
-                                    }
-                                }
-                                catch { }
+                                IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
+                                totalRx += st.BytesReceived;
+                                totalTx += st.BytesSent;
                             }
-
-                            if (niType != NetworkInterfaceType.Tunnel)
-                            {
-                                try
-                                {
-                                    IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
-                                    totalRx += st.BytesReceived;
-                                    totalTx += st.BytesSent;
-                                }
-                                catch { }
-                            }
+                            catch { }
                         }
                     }
                 }
                 catch { }
 
-                CachedNicSnapshot = new NicSnapshot(now, totalRx, totalTx, hasRxTx, hasRndis, addrs.ToArray());
+                CachedNicSnapshot = new NicSnapshot(now, totalRx, totalTx, hasRxTx, hasRndis);
                 return CachedNicSnapshot;
             }
         }
@@ -143,14 +104,15 @@ namespace PCMonitor
         private static double RamPercent = 0;
         private static int RamSpeedMHz = 0;
 
-        private static double DiskCFreeGB = -1;
-        private static double DiskCTotalGB = -1;
-        private static double DiskCUsedPct = -1;
-        private static double DiskCActivePct = -1;
-        private static double DiskEFreeGB = -1;
-        private static double DiskETotalGB = -1;
-        private static double DiskEUsedPct = -1;
-        private static double DiskEActivePct = -1;
+        private class DiskSnapshot
+        {
+            public string Drive;
+            public double FreeGB;
+            public double TotalGB;
+            public double UsedPct;
+            public double ActivePct;
+        }
+        private static List<DiskSnapshot> DiskSnapshots = new List<DiskSnapshot>();
         private static double NetDownMbps = 0;
         private static double NetUpMbps = 0;
         private static volatile string LastActiveApp = "";
@@ -368,30 +330,16 @@ namespace PCMonitor
         private static void CpuRamSamplerLoop()
         {
             PerformanceCounter cpuCounter = null;
-            PerformanceCounter diskCCounter = null;
-            PerformanceCounter diskECounter = null;
+            Dictionary<string, PerformanceCounter> diskCounters = new Dictionary<string, PerformanceCounter>(StringComparer.OrdinalIgnoreCase);
+            List<DiskSnapshot> localDisks = new List<DiskSnapshot>();
             try
             {
                 cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
                 cpuCounter.NextValue();
             }
             catch { }
-            try
-            {
-                diskCCounter = new PerformanceCounter("LogicalDisk", "% Disk Time", "C:");
-                diskCCounter.NextValue();
-            }
-            catch { diskCCounter = null; }
-            try
-            {
-                diskECounter = new PerformanceCounter("LogicalDisk", "% Disk Time", "E:");
-                diskECounter.NextValue();
-            }
-            catch { diskECounter = null; }
 
             DateTime lastDiskSpaceUtc = DateTime.MinValue;
-            double cFree = -1, cTotal = -1, cUsedPct = -1;
-            double eFree = -1, eTotal = -1, eUsedPct = -1;
             DateTime lastNetUtc = DateTime.MinValue;
             long prevRx = -1, prevTx = -1;
             double netDown = 0, netUp = 0;
@@ -413,55 +361,103 @@ namespace PCMonitor
                         try { cpuPct = Math.Round(cpuCounter.NextValue(), 1); } catch { }
                     }
 
-                    double cAct = 0;
-                    if (diskCCounter != null)
-                    {
-                        try
-                        {
-                            cAct = Math.Round(diskCCounter.NextValue(), 0);
-                            if (cAct < 0) cAct = 0;
-                            if (cAct > 100) cAct = 100;
-                        }
-                        catch { cAct = 0; }
-                    }
-
-                    double eAct = 0;
-                    if (diskECounter != null)
-                    {
-                        try
-                        {
-                            eAct = Math.Round(diskECounter.NextValue(), 0);
-                            if (eAct < 0) eAct = 0;
-                            if (eAct > 100) eAct = 100;
-                        }
-                        catch { eAct = 0; }
-                    }
-
                     if ((DateTime.UtcNow - lastDiskSpaceUtc).TotalSeconds >= 10)
                     {
                         lastDiskSpaceUtc = DateTime.UtcNow;
+                        List<DiskSnapshot> scanned = new List<DiskSnapshot>();
+                        HashSet<string> activeDrives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         try
                         {
-                            DriveInfo dc = new DriveInfo("C");
-                            if (dc.IsReady && dc.TotalSize > 0)
+                            DriveInfo[] allDrives = DriveInfo.GetDrives();
+                            for (int di = 0; di < allDrives.Length; di++)
                             {
-                                cTotal = dc.TotalSize / (1024.0 * 1024.0 * 1024.0);
-                                cFree = dc.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
-                                cUsedPct = ((cTotal - cFree) / cTotal) * 100.0;
+                                DriveInfo drv = allDrives[di];
+                                try
+                                {
+                                    if (drv.DriveType != DriveType.Fixed || !drv.IsReady || drv.TotalSize <= 0) continue;
+                                    string nm = drv.Name;
+                                    if (string.IsNullOrEmpty(nm) || nm.Length < 2) continue;
+                                    string key = nm.Substring(0, 2).ToUpperInvariant();
+                                    double tot = drv.TotalSize / (1024.0 * 1024.0 * 1024.0);
+                                    double free = drv.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
+                                    double usedPct = ((tot - free) / tot) * 100.0;
+                                    DiskSnapshot ds = new DiskSnapshot();
+                                    ds.Drive = key;
+                                    ds.TotalGB = tot;
+                                    ds.FreeGB = free;
+                                    ds.UsedPct = usedPct;
+                                    ds.ActivePct = 0;
+                                    scanned.Add(ds);
+                                    activeDrives.Add(key);
+
+                                    if (!diskCounters.ContainsKey(key))
+                                    {
+                                        PerformanceCounter pc = null;
+                                        try
+                                        {
+                                            pc = new PerformanceCounter("LogicalDisk", "% Disk Time", key);
+                                            pc.NextValue();
+                                        }
+                                        catch
+                                        {
+                                            if (pc != null) { try { pc.Dispose(); } catch { } pc = null; }
+                                        }
+                                        diskCounters[key] = pc;
+                                    }
+                                }
+                                catch { }
                             }
                         }
                         catch { }
-                        try
+
+                        scanned.Sort(delegate(DiskSnapshot a, DiskSnapshot b)
                         {
-                            DriveInfo de = new DriveInfo("E");
-                            if (de.IsReady && de.TotalSize > 0)
-                            {
-                                eTotal = de.TotalSize / (1024.0 * 1024.0 * 1024.0);
-                                eFree = de.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
-                                eUsedPct = ((eTotal - eFree) / eTotal) * 100.0;
-                            }
+                            return string.Compare(a.Drive, b.Drive, StringComparison.OrdinalIgnoreCase);
+                        });
+                        localDisks = scanned;
+
+                        List<string> staleKeys = new List<string>();
+                        foreach (string dk in diskCounters.Keys)
+                        {
+                            if (!activeDrives.Contains(dk)) staleKeys.Add(dk);
                         }
-                        catch { }
+                        for (int si = 0; si < staleKeys.Count; si++)
+                        {
+                            PerformanceCounter oldPc = diskCounters[staleKeys[si]];
+                            if (oldPc != null) { try { oldPc.Dispose(); } catch { } }
+                            diskCounters.Remove(staleKeys[si]);
+                        }
+                    }
+
+                    for (int li = 0; li < localDisks.Count; li++)
+                    {
+                        DiskSnapshot ds = localDisks[li];
+                        double act = 0;
+                        PerformanceCounter pc;
+                        if (diskCounters.TryGetValue(ds.Drive, out pc) && pc != null)
+                        {
+                            try
+                            {
+                                act = Math.Round(pc.NextValue(), 0);
+                                if (act < 0) act = 0;
+                                if (act > 100) act = 100;
+                            }
+                            catch { act = 0; }
+                        }
+                        ds.ActivePct = act;
+                    }
+
+                    List<DiskSnapshot> diskCopy = new List<DiskSnapshot>(localDisks.Count);
+                    for (int li = 0; li < localDisks.Count; li++)
+                    {
+                        DiskSnapshot src = localDisks[li];
+                        DiskSnapshot cp = new DiskSnapshot();
+                        cp.Drive = src.Drive;
+                        cp.FreeGB = src.FreeGB;
+                        cp.TotalGB = src.TotalGB;
+                        cp.UsedPct = src.UsedPct;
+                        cp.ActivePct = src.ActivePct;
+                        diskCopy.Add(cp);
                     }
 
                     if ((DateTime.UtcNow - lastNetUtc).TotalMilliseconds >= 1200)
@@ -508,14 +504,7 @@ namespace PCMonitor
                         RamUsedGB = rUsed;
                         RamTotalGB = rTotal;
                         RamPercent = rPct;
-                        DiskCFreeGB = cFree;
-                        DiskCTotalGB = cTotal;
-                        DiskCUsedPct = cUsedPct;
-                        DiskCActivePct = cAct;
-                        DiskEFreeGB = eFree;
-                        DiskETotalGB = eTotal;
-                        DiskEUsedPct = eUsedPct;
-                        DiskEActivePct = eAct;
+                        DiskSnapshots = diskCopy;
                         NetDownMbps = netDown;
                         NetUpMbps = netUp;
                     }
@@ -526,8 +515,11 @@ namespace PCMonitor
             }
 
             try { if (cpuCounter != null) cpuCounter.Dispose(); } catch { }
-            try { if (diskCCounter != null) diskCCounter.Dispose(); } catch { }
-            try { if (diskECounter != null) diskECounter.Dispose(); } catch { }
+            foreach (PerformanceCounter pc in diskCounters.Values)
+            {
+                if (pc != null) { try { pc.Dispose(); } catch { } }
+            }
+            diskCounters.Clear();
         }
 
         private static void MediaAndAudioLoop()
@@ -556,12 +548,14 @@ namespace PCMonitor
                 try
                 {
                     MediaManager.Refresh();
+                    bool audioChanged = false;
                     int vol;
                     bool muted;
                     if (AudioManager.GetMasterVolume(out vol, out muted))
                     {
                         lock (StatsLock)
                         {
+                            if (MasterVol != vol || MasterMuted != muted) audioChanged = true;
                             MasterVol = vol;
                             MasterMuted = muted;
                         }
@@ -569,8 +563,13 @@ namespace PCMonitor
                     bool micM;
                     if (AudioManager.GetMicMute(out micM))
                     {
-                        lock (StatsLock) { MicMuted = micM; }
+                        lock (StatsLock)
+                        {
+                            if (MicMuted != micM) audioChanged = true;
+                            MicMuted = micM;
+                        }
                     }
+                    if (audioChanged) InvalidateStatsCache();
                     // Adaptive refresh: every 2s on Page 1 (Deck), every 5s otherwise, or immediately on action
                     int appInterval = (LastClientPage == 1) ? 2 : 5;
                     if (ForceAppRefresh || (tick % appInterval == 0))
@@ -898,8 +897,45 @@ namespace PCMonitor
             bool bluetoothOn = BluetoothManager.GetCachedRadioOn(false);
             List<GameLauncherManager.RunningGameInfo> runningGames = GameLauncherManager.DetectRunningGames(gameCandidateProcs);
             DisplayBrightnessManager.UpdateRunningGames(runningGames);
+            bool appsChanged = false;
             lock (StatsLock)
             {
+                if (AppSteam != steamOpen ||
+                    AppDiscord != discordOpen ||
+                    AppSwgoh != swgohOpen ||
+                    AppStremio != stremioOpen ||
+                    AppYtMusic != ytOpen ||
+                    AppTaskMgr != taskOpen ||
+                    AppSettings != settingsOpen ||
+                    AppXbox != xboxOpen ||
+                    AppEpic != epicOpen ||
+                    AppEa != eaOpen ||
+                    AppUbisoft != ubiOpen ||
+                    AppPhoneUsbTether != phoneUsbTetherOn ||
+                    AppBluetooth != bluetoothOn ||
+                    ActiveCustomAppIds.Count != activeCustom.Count ||
+                    ActiveRunningGames.Count != runningGames.Count)
+                {
+                    appsChanged = true;
+                }
+                else
+                {
+                    if (!ActiveCustomAppIds.SetEquals(activeCustom))
+                    {
+                        appsChanged = true;
+                    }
+                    if (!appsChanged)
+                    {
+                        for (int ri = 0; ri < runningGames.Count; ri++)
+                        {
+                            if (!string.Equals(ActiveRunningGames[ri].Id, runningGames[ri].Id, StringComparison.Ordinal))
+                            {
+                                appsChanged = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 AppSteam = steamOpen;
                 AppDiscord = discordOpen;
                 AppSwgoh = swgohOpen;
@@ -916,6 +952,7 @@ namespace PCMonitor
                 ActiveCustomAppIds = activeCustom;
                 ActiveRunningGames = runningGames;
             }
+            if (appsChanged) InvalidateStatsCache();
 
             bool stremioClosed = false;
             lock (StremioAudioLock)
@@ -1504,7 +1541,8 @@ namespace PCMonitor
 
             double gpuTemp, gpuUsage, vramUsedMB, vramTotalMB, gpuClock, gpuFan, gpuPower;
             double cpuUsage, ramUsedGB, ramTotalGB, ramPct;
-            double dCFree, dCTot, dCUsed, dCAct, dEFree, dETot, dEUsed, dEAct, nDown, nUp;
+            double nDown, nUp;
+            List<DiskSnapshot> disksSnap;
             string cpuName, gpuName;
             bool nvOk, mMuted, micM;
             bool aSteam, aDiscord, aSwgoh, aStremio, aYtMusic, aTaskMgr;
@@ -1532,14 +1570,7 @@ namespace PCMonitor
                 ramUsedGB = RamUsedGB;
                 ramTotalGB = RamTotalGB;
                 ramPct = RamPercent;
-                dCFree = DiskCFreeGB;
-                dCTot = DiskCTotalGB;
-                dCUsed = DiskCUsedPct;
-                dCAct = DiskCActivePct;
-                dEFree = DiskEFreeGB;
-                dETot = DiskETotalGB;
-                dEUsed = DiskEUsedPct;
-                dEAct = DiskEActivePct;
+                disksSnap = new List<DiskSnapshot>(DiskSnapshots);
                 nDown = NetDownMbps;
                 nUp = NetUpMbps;
                 mVol = MasterVol;
@@ -1603,6 +1634,9 @@ namespace PCMonitor
             int navSteps;
             GetRemoteNavState(out navSeq, out navSteps);
             long voiceSeq = GetRemoteVoiceSeq();
+            long hwTestSeq;
+            string hwTestMsg;
+            GetRemoteHwTestAlertState(out hwTestSeq, out hwTestMsg);
 
             StringBuilder sb = new StringBuilder();
             sb.Append("{");
@@ -1616,6 +1650,7 @@ namespace PCMonitor
             sb.Append("\"pipActive\":").Append(PipManager.HasActivePipCached() ? "true" : "false").Append(",");
             sb.Append("\"remoteNav\":{\"seq\":").Append(navSeq).Append(",\"steps\":").Append(navSteps).Append(",\"ok\":").Append(RemoteHotkeysOk ? "true" : "false").Append("},");
             sb.Append("\"remoteVoice\":{\"seq\":").Append(voiceSeq).Append(",\"enabled\":").Append(AppConfig.VoiceHotkeyEnabled ? "true" : "false").Append(",\"ok\":").Append(VoiceHotkeyOk ? "true" : "false").Append("},");
+            sb.Append("\"remoteHwTestAlert\":{\"seq\":").Append(hwTestSeq).Append(",\"msg\":\"").Append(Esc(hwTestMsg)).Append("\"},");
             sb.Append("\"activeApp\":\"").Append(Esc(activeApp)).Append("\",");
             sb.Append("\"fps\":").Append(Fmt(fps, 0)).Append(",");
             sb.Append("\"fpsAvg\":").Append(Fmt(fpsAvg, 0)).Append(",");
@@ -1653,21 +1688,17 @@ namespace PCMonitor
 
             sb.Append("\"disks\":[");
             bool firstDisk = true;
-            if (dCTot > 0)
+            for (int di = 0; di < disksSnap.Count; di++)
             {
-                sb.Append("{\"drive\":\"C:\",\"freeGB\":").Append(Fmt(dCFree, 0))
-                  .Append(",\"totalGB\":").Append(Fmt(dCTot, 0))
-                  .Append(",\"usedPct\":").Append(Fmt(dCUsed, 0))
-                  .Append(",\"activePct\":").Append(Fmt(dCAct, 0)).Append("}");
-                firstDisk = false;
-            }
-            if (dETot > 0)
-            {
+                DiskSnapshot ds = disksSnap[di];
+                if (ds == null || ds.TotalGB <= 0) continue;
                 if (!firstDisk) sb.Append(",");
-                sb.Append("{\"drive\":\"E:\",\"freeGB\":").Append(Fmt(dEFree, 0))
-                  .Append(",\"totalGB\":").Append(Fmt(dETot, 0))
-                  .Append(",\"usedPct\":").Append(Fmt(dEUsed, 0))
-                  .Append(",\"activePct\":").Append(Fmt(dEAct, 0)).Append("}");
+                sb.Append("{\"drive\":\"").Append(Esc(ds.Drive))
+                  .Append("\",\"freeGB\":").Append(Fmt(ds.FreeGB, 0))
+                  .Append(",\"totalGB\":").Append(Fmt(ds.TotalGB, 0))
+                  .Append(",\"usedPct\":").Append(Fmt(ds.UsedPct, 0))
+                  .Append(",\"activePct\":").Append(Fmt(ds.ActivePct, 0)).Append("}");
+                firstDisk = false;
             }
             sb.Append("],");
 

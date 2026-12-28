@@ -1116,6 +1116,64 @@ namespace PCMonitor
             }
         }
 
+        public static string GetLiveMatchFastJson(string evId)
+        {
+            lock (StateLock)
+            {
+                DemoMatch m = null;
+                for (int i = 0; i < Matches.Count; i++)
+                {
+                    if (string.Equals(Matches[i].Id, evId, StringComparison.Ordinal))
+                    {
+                        m = Matches[i];
+                        break;
+                    }
+                }
+                if (m == null && Matches.Count > 0 && (evId ?? "").StartsWith("9900"))
+                {
+                    m = Matches[0];
+                }
+                if (m == null) return "{\"ok\":false,\"error\":\"Partido demo no encontrado\"}";
+
+                string state = m.IsFinished ? "post" : "in";
+                string clk = m.IsFinished ? "90'" : (m.Minute.ToString(CultureInfo.InvariantCulture) + "'");
+                string shortDetail = m.IsFinished ? "FT" : clk;
+
+                StringBuilder sb = new StringBuilder(512);
+                sb.Append("{\"ok\":true,\"id\":\"").Append(Program.Esc(m.Id)).Append("\",");
+                sb.Append("\"state\":\"").Append(state).Append("\",");
+                sb.Append("\"shortDetail\":\"").Append(Program.Esc(shortDetail)).Append("\",");
+                sb.Append("\"clock\":\"").Append(Program.Esc(clk)).Append("\",");
+                sb.Append("\"homeScore\":\"").Append(m.HomeScore.ToString(CultureInfo.InvariantCulture)).Append("\",");
+                sb.Append("\"awayScore\":\"").Append(m.AwayScore.ToString(CultureInfo.InvariantCulture)).Append("\",");
+                sb.Append("\"homeShootout\":\"\",\"awayShootout\":\"\",\"details\":[");
+                int dc = 0;
+                for (int i = 0; i < m.Events.Count; i++)
+                {
+                    DemoMatchEvent e = m.Events[i];
+                    if (e == null) continue;
+                    if (!e.ScoringPlay && !e.YellowCard && !e.RedCard) continue;
+                    if (dc > 0) sb.Append(',');
+                    sb.Append("{\"clock\":{\"displayValue\":\"").Append(Program.Esc(e.Minute)).Append("\"},");
+                    sb.Append("\"team\":{\"id\":\"").Append(Program.Esc(e.TeamId)).Append("\"},");
+                    sb.Append("\"type\":{\"text\":\"").Append(Program.Esc(e.TypeText)).Append("\"}");
+                    if (e.ScoringPlay) sb.Append(",\"scoringPlay\":true");
+                    if (e.Penalty) sb.Append(",\"penaltyKick\":true");
+                    if (e.RedCard) sb.Append(",\"redCard\":true");
+                    if (e.YellowCard) sb.Append(",\"yellowCard\":true");
+                    if (!string.IsNullOrEmpty(e.Player))
+                    {
+                        sb.Append(",\"athletesInvolved\":[{\"displayName\":\"").Append(Program.Esc(e.Player))
+                          .Append("\",\"shortName\":\"").Append(Program.Esc(e.Player)).Append("\"}]");
+                    }
+                    sb.Append('}');
+                    dc++;
+                }
+                sb.Append("]}");
+                return sb.ToString();
+            }
+        }
+
         private static string DemoTierJson(double cpu, double gpu, double cpuMax, double gpuMax, int cnt)
         {
             return "{\"cpu\":" + cpu.ToString("F1", CultureInfo.InvariantCulture)

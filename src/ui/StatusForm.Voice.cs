@@ -25,6 +25,7 @@ namespace PCMonitor
             public Label BadgeLbl;
             public Panel HeaderDiv;
             public List<VoiceCommandRow> Rows;
+            public string TitleText;
             public string BadgeText;
             public bool WorksOffline;
             public bool IsWarnBadge;
@@ -60,6 +61,10 @@ namespace PCMonitor
         private CardPanel VoiceGuideCard;
         private Label VoiceGuideHeadingLbl;
         private Label VoiceGuideSubLbl;
+        private FlatInputHost VoiceGuideSearchHost;
+        private TextBox VoiceGuideSearchBox;
+        private FlatButton VoiceGuideClearBtn;
+        private Label VoiceGuideEmptyLbl;
         private List<VoiceCategoryBlock> VoiceCategories = new List<VoiceCategoryBlock>();
         private Label VoiceTipLbl;
         private Panel VoiceBottomSpacer;
@@ -229,6 +234,30 @@ namespace PCMonitor
             VoiceGuideSubLbl.AutoSize = false;
             VoiceGuideCard.Controls.Add(VoiceGuideSubLbl);
 
+            VoiceGuideSearchBox = new TextBox();
+            VoiceGuideSearchBox.BorderStyle = BorderStyle.None;
+            VoiceGuideSearchBox.Font = BodyFont;
+            VoiceGuideSearchBox.TextChanged += delegate
+            {
+                if (VoiceGuideClearBtn != null)
+                {
+                    VoiceGuideClearBtn.Visible = !string.IsNullOrEmpty(VoiceGuideSearchBox.Text);
+                }
+                LayoutVoiceView();
+            };
+            VoiceGuideSearchHost = MakeInputHost(VoiceGuideCard, VoiceGuideSearchBox, 20, 64, 300, 30);
+
+            VoiceGuideClearBtn = MakeFlatButton(VoiceGuideCard, "Limpiar", 328, 64, 78, 30, "ghost");
+            VoiceGuideClearBtn.Visible = false;
+            VoiceGuideClearBtn.Click += delegate
+            {
+                VoiceGuideSearchBox.Text = "";
+                VoiceGuideSearchBox.Focus();
+            };
+
+            VoiceGuideEmptyLbl = MakeMutedLabel(VoiceGuideCard, "No se encontraron comandos que coincidan con tu búsqueda.", 20, 108, 400, 22);
+            VoiceGuideEmptyLbl.Visible = false;
+
             AddVoiceCategory(
                 "1. Aire Acondicionado",
                 "IR · Funciona sin PC",
@@ -381,6 +410,7 @@ namespace PCMonitor
             string[] examples)
         {
             VoiceCategoryBlock block = new VoiceCategoryBlock();
+            block.TitleText = title;
             block.BadgeText = badgeText;
             block.WorksOffline = worksOffline;
             block.IsWarnBadge = isWarnBadge;
@@ -482,7 +512,24 @@ namespace PCMonitor
             {
                 VoiceFeedbackLbl.Text = "Tenés cambios sin guardar.";
             }
+            SyncNavDirtyDots();
             LayoutVoiceView();
+        }
+
+        private static string NormalizeVoiceSearch(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string formD = s.ToLowerInvariant().Normalize(System.Text.NormalizationForm.FormD);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(formD.Length);
+            for (int i = 0; i < formD.Length; i++)
+            {
+                System.Globalization.UnicodeCategory uc = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(formD[i]);
+                if (uc != System.Globalization.UnicodeCategory.NonSpacingMark)
+                {
+                    sb.Append(formD[i]);
+                }
+            }
+            return sb.ToString().Trim();
         }
 
         private void LoadVoiceUi()
@@ -614,16 +661,54 @@ namespace PCMonitor
                 int guideSubH = MeasureWrappedHeight(VoiceGuideSubLbl.Text, MetaFont, innerW);
                 VoiceGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
 
-                int catY = 40 + guideSubH + 14;
+                int catY = 40 + guideSubH + 10;
+                string searchNorm = (VoiceGuideSearchBox != null) ? NormalizeVoiceSearch(VoiceGuideSearchBox.Text) : "";
+                if (VoiceGuideSearchHost != null)
+                {
+                    bool hasQuery = !string.IsNullOrEmpty(searchNorm);
+                    int clearReserve = hasQuery ? 86 : 0;
+                    int searchW = Math.Max(180, innerW - clearReserve);
+                    VoiceGuideSearchHost.SetBounds(20, catY, searchW, 30);
+                    if (VoiceGuideClearBtn != null)
+                    {
+                        VoiceGuideClearBtn.Visible = hasQuery;
+                        VoiceGuideClearBtn.SetBounds(20 + searchW + 8, catY, 78, 30);
+                    }
+                    catY += 42;
+                }
+
                 int actionColW = 160;
                 int rowLeft = 18;
                 int colGap = 14;
                 int rightPad = 16;
                 int examplesColW = Math.Max(180, innerW - rowLeft - actionColW - colGap - rightPad);
 
+                int visibleCats = 0;
+                bool hasSearch = !string.IsNullOrEmpty(searchNorm);
                 for (int i = 0; i < VoiceCategories.Count; i++)
                 {
                     VoiceCategoryBlock block = VoiceCategories[i];
+                    bool catMatch = !hasSearch ||
+                        NormalizeVoiceSearch(block.TitleText).Contains(searchNorm) ||
+                        NormalizeVoiceSearch(block.BadgeText).Contains(searchNorm);
+
+                    int matchingRows = 0;
+                    for (int r = 0; r < block.Rows.Count; r++)
+                    {
+                        VoiceCommandRow row = block.Rows[r];
+                        bool rowShow = catMatch ||
+                            NormalizeVoiceSearch(row.ActionText).Contains(searchNorm) ||
+                            NormalizeVoiceSearch(row.ExamplesText).Contains(searchNorm);
+                        row.ActionLbl.Visible = rowShow;
+                        row.ExamplesLbl.Visible = rowShow;
+                        if (rowShow) matchingRows++;
+                    }
+
+                    bool showBlock = (matchingRows > 0);
+                    block.Container.Visible = showBlock;
+                    if (!showBlock) continue;
+                    visibleCats++;
+
                     Size badgeTextSize = TextRenderer.MeasureText(block.BadgeText, MetaBoldFont);
                     int badgeW = Math.Max(92, Math.Min(178, badgeTextSize.Width + 20));
                     int badgeH = 22;
@@ -637,6 +722,7 @@ namespace PCMonitor
                     for (int r = 0; r < block.Rows.Count; r++)
                     {
                         VoiceCommandRow row = block.Rows[r];
+                        if (!row.ActionLbl.Visible) continue;
                         int actH = MeasureWrappedHeight(row.ActionText, MetaBoldFont, actionColW);
                         int exH = MeasureWrappedHeight(row.ExamplesText, BodyFont, examplesColW);
                         int rowH = Math.Max(20, Math.Max(actH, exH));
@@ -650,6 +736,16 @@ namespace PCMonitor
                     block.AccentBar.SetBounds(1, 1, 3, boxH - 2);
                     block.Container.SetBounds(20, catY, innerW, boxH);
                     catY += boxH + 12;
+                }
+
+                if (VoiceGuideEmptyLbl != null)
+                {
+                    VoiceGuideEmptyLbl.Visible = (visibleCats == 0);
+                    if (visibleCats == 0)
+                    {
+                        VoiceGuideEmptyLbl.SetBounds(20, catY + 4, innerW, 24);
+                        catY += 36;
+                    }
                 }
 
                 int tipH = MeasureWrappedHeight(VoiceTipLbl.Text, MetaFont, innerW);
@@ -762,6 +858,11 @@ namespace PCMonitor
             {
                 VoiceGuideSubLbl.ForeColor = Palette.Muted;
                 VoiceGuideSubLbl.BackColor = Palette.Card;
+            }
+            if (VoiceGuideEmptyLbl != null)
+            {
+                VoiceGuideEmptyLbl.ForeColor = Palette.Muted;
+                VoiceGuideEmptyLbl.BackColor = Palette.Card;
             }
             if (VoiceTipLbl != null)
             {

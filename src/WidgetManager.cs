@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 
 namespace PCMonitor
@@ -90,7 +91,86 @@ namespace PCMonitor
 
         private static readonly object LockObj = new object();
         private static readonly object GeoLock = new object();
+        private static readonly object FocusLock = new object();
+        private static DateTime WatchedLiveUntilUtc = DateTime.MinValue;
+        private static string StadiumFocusEventId = "";
+        private static DateTime StadiumFocusUntilUtc = DateTime.MinValue;
+        private static long FocusChangeGen = 0;
         private static bool HasReady = false;
+
+        public static void WakeLoop()
+        {
+            lock (FocusLock)
+            {
+                FocusChangeGen++;
+                Monitor.PulseAll(FocusLock);
+            }
+        }
+
+        private static string SanitizeMatchEventId(string eventId)
+        {
+            if (string.IsNullOrEmpty(eventId)) return "";
+            string s = eventId.Trim();
+            if (s.Length < 4 || s.Length > 16) return "";
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] < '0' || s[i] > '9') return "";
+            }
+            return s;
+        }
+
+        public static void ReportClientLiveFocus(bool watchedLive, string stadiumEventId)
+        {
+            string cleanStadium = SanitizeMatchEventId(stadiumEventId);
+            if (!watchedLive && string.IsNullOrEmpty(cleanStadium)) return;
+            lock (FocusLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                bool wasWatched = (WatchedLiveUntilUtc > now);
+                bool wasStadium = (!string.IsNullOrEmpty(StadiumFocusEventId) && StadiumFocusUntilUtc > now);
+                string prevStadiumId = wasStadium ? StadiumFocusEventId : "";
+                bool changed = false;
+
+                if (watchedLive)
+                {
+                    WatchedLiveUntilUtc = now.AddSeconds(20.0);
+                    if (!wasWatched) changed = true;
+                }
+                if (!string.IsNullOrEmpty(cleanStadium))
+                {
+                    StadiumFocusEventId = cleanStadium;
+                    StadiumFocusUntilUtc = now.AddSeconds(15.0);
+                    if (!wasStadium || !string.Equals(prevStadiumId, cleanStadium, StringComparison.Ordinal))
+                    {
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    FocusChangeGen++;
+                    Monitor.PulseAll(FocusLock);
+                }
+            }
+        }
+
+        private static int GetLiveRefreshIntervalMs(bool hasLiveMatch)
+        {
+            if (!hasLiveMatch) return 90000;
+            lock (FocusLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                if (!string.IsNullOrEmpty(StadiumFocusEventId) && StadiumFocusUntilUtc > now)
+                {
+                    return 1500;
+                }
+                if (WatchedLiveUntilUtc > now)
+                {
+                    return 2500;
+                }
+            }
+            return 5000;
+        }
         private static long CachedUpdatedAt = 0;
         private static string LastPayloadBody = null;
         private static byte[] CachedJsonBytes = Encoding.UTF8.GetBytes("{\"ready\":false}");
@@ -556,6 +636,7 @@ namespace PCMonitor
                 GeoLoaded = false;
             }
             WeatherDirty = true;
+            WakeLoop();
             Program.TouchClient();
         }
 
@@ -614,13 +695,18 @@ namespace PCMonitor
 
         private static string FetchUrl(string url)
         {
+            return FetchUrlWithTimeout(url, 6000);
+        }
+
+        private static string FetchUrlWithTimeout(string url, int timeoutMs)
+        {
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "GET";
                 req.UserAgent = "PCMonitor/1.0";
-                req.Timeout = 6000;
-                req.ReadWriteTimeout = 6000;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                 req.Headers["Cache-Control"] = "no-cache";
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
@@ -1391,13 +1477,31 @@ namespace PCMonitor
                 }
                 catch { }
 
-                // Refresh every 5s (LIVE-only leagues) when a match is LIVE, otherwise full sweep every 90s
-                int waitSec = hasLiveMatch ? 5 : 90;
-                for (int i = 0; i < waitSec && Program.Running; i++)
+                // Adaptive live refresh: 1.5s Vista Estadio focus, 2.5s watched live, 5s general live, 90s idle
+                DateTime waitStartUtc = DateTime.UtcNow;
+                long startFocusGen;
+                lock (FocusLock) { startFocusGen = FocusChangeGen; }
+                while (Program.Running)
                 {
                     if (WeatherDirty) break;
                     if (!Program.IsClientActive(120)) break;
-                    if (Program.ShutdownEvent.WaitOne(1000)) break;
+                    int targetMs = GetLiveRefreshIntervalMs(hasLiveMatch);
+                    int elapsedMs = (int)(DateTime.UtcNow - waitStartUtc).TotalMilliseconds;
+                    int remainMs = targetMs - elapsedMs;
+                    if (remainMs <= 0) break;
+                    int slice = remainMs > 250 ? 250 : remainMs;
+                    lock (FocusLock)
+                    {
+                        if (!Program.Running || WeatherDirty) break;
+                        if (FocusChangeGen != startFocusGen)
+                        {
+                            startFocusGen = FocusChangeGen;
+                            if (hasLiveMatch) break;
+                            continue;
+                        }
+                        Monitor.Wait(FocusLock, slice);
+                    }
+                    if (Program.ShutdownEvent.WaitOne(0)) break;
                 }
             }
         }
@@ -1668,6 +1772,323 @@ namespace PCMonitor
                 SummaryCache[eventId] = entry;
             }
             return wrapped;
+        }
+
+        private static readonly object LiveMatchLock = new object();
+        private static readonly Dictionary<string, LeagueCacheEntry> LiveMatchCache = new Dictionary<string, LeagueCacheEntry>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, object> LiveMatchIdLocks = new Dictionary<string, object>(StringComparer.Ordinal);
+
+        private static object GetLiveMatchIdLock(string evId)
+        {
+            lock (LiveMatchLock)
+            {
+                object idLock;
+                if (!LiveMatchIdLocks.TryGetValue(evId, out idLock))
+                {
+                    idLock = new object();
+                    LiveMatchIdLocks[evId] = idLock;
+                }
+                return idLock;
+            }
+        }
+
+        private static string CompactLiveDetailItem(string dt, bool fromKeyEvent)
+        {
+            if (string.IsNullOrEmpty(dt)) return null;
+
+            string clkDv = "";
+            string clkObj = JsonMini.ExtractObject(dt, "clock");
+            if (!string.IsNullOrEmpty(clkObj))
+            {
+                clkDv = JsonMini.ExtractString(clkObj, "displayValue") ?? "";
+            }
+
+            string dtTeamId = "";
+            string dtTeamObj = JsonMini.ExtractObject(dt, "team");
+            if (!string.IsNullOrEmpty(dtTeamObj))
+            {
+                dtTeamId = JsonMini.ExtractScalarAsString(dtTeamObj, "id") ?? "";
+            }
+
+            string dtTypeText = "";
+            string dtTypeObj = JsonMini.ExtractObject(dt, "type");
+            if (!string.IsNullOrEmpty(dtTypeObj))
+            {
+                dtTypeText = JsonMini.ExtractString(dtTypeObj, "text") ?? "";
+            }
+
+            bool scoringPlay = false;
+            bool ownGoal = false;
+            bool penaltyKick = false;
+            bool redCard = false;
+            bool yellowCard = false;
+            bool bVal;
+            if (JsonMini.TryExtractBool(dt, "scoringPlay", out bVal) && bVal) scoringPlay = true;
+            if (JsonMini.TryExtractBool(dt, "ownGoal", out bVal) && bVal) ownGoal = true;
+            if (JsonMini.TryExtractBool(dt, "penaltyKick", out bVal) && bVal) penaltyKick = true;
+            if (JsonMini.TryExtractBool(dt, "redCard", out bVal) && bVal) redCard = true;
+            if (JsonMini.TryExtractBool(dt, "yellowCard", out bVal) && bVal) yellowCard = true;
+
+            if (fromKeyEvent)
+            {
+                string tLow = dtTypeText.ToLowerInvariant();
+                if (tLow.Contains("substitution") || tLow.Contains("sustituci")) return null;
+                if (!yellowCard && (tLow.Contains("yellow card") || tLow.Contains("amarilla"))) yellowCard = true;
+                if (!redCard && (tLow.Contains("red card") || tLow.Contains("roja"))) redCard = true;
+                if (!ownGoal && (tLow.Contains("own goal") || tLow.Contains("en contra"))) ownGoal = true;
+                if (!penaltyKick && scoringPlay && (tLow.Contains("penalty") || tLow.Contains("penal"))) penaltyKick = true;
+                if (!scoringPlay && !ownGoal && !yellowCard && !redCard) return null;
+            }
+
+            string athDisplay = "";
+            string athShort = "";
+            List<string> athletes = JsonMini.ExtractArrayObjects(dt, "athletesInvolved");
+            if (athletes.Count > 0)
+            {
+                athDisplay = JsonMini.ExtractString(athletes[0], "displayName") ?? "";
+                athShort = JsonMini.ExtractString(athletes[0], "shortName") ?? "";
+            }
+            else if (fromKeyEvent)
+            {
+                List<string> parts = JsonMini.ExtractArrayObjects(dt, "participants");
+                if (parts.Count > 0)
+                {
+                    string athObj = JsonMini.ExtractObject(parts[0], "athlete");
+                    if (!string.IsNullOrEmpty(athObj))
+                    {
+                        athDisplay = JsonMini.ExtractString(athObj, "displayName") ?? "";
+                        athShort = JsonMini.ExtractString(athObj, "shortName") ?? "";
+                    }
+                }
+            }
+
+            StringBuilder itemSb = new StringBuilder(160);
+            itemSb.Append('{');
+            bool dtComma = false;
+
+            if (!string.IsNullOrEmpty(clkDv))
+            {
+                itemSb.Append("\"clock\":{\"displayValue\":\"").Append(Program.Esc(clkDv)).Append("\"}");
+                dtComma = true;
+            }
+            if (!string.IsNullOrEmpty(dtTeamId))
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"team\":{\"id\":\"").Append(Program.Esc(dtTeamId)).Append("\"}");
+                dtComma = true;
+            }
+            if (!string.IsNullOrEmpty(dtTypeText))
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"type\":{\"text\":\"").Append(Program.Esc(dtTypeText)).Append("\"}");
+                dtComma = true;
+            }
+            if (scoringPlay)
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"scoringPlay\":true");
+                dtComma = true;
+            }
+            if (ownGoal)
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"ownGoal\":true");
+                dtComma = true;
+            }
+            if (penaltyKick)
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"penaltyKick\":true");
+                dtComma = true;
+            }
+            if (redCard)
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"redCard\":true");
+                dtComma = true;
+            }
+            if (yellowCard)
+            {
+                if (dtComma) itemSb.Append(',');
+                itemSb.Append("\"yellowCard\":true");
+                dtComma = true;
+            }
+            if (!string.IsNullOrEmpty(athDisplay) || !string.IsNullOrEmpty(athShort))
+            {
+                StringBuilder asb = new StringBuilder(64);
+                asb.Append('{');
+                bool aComma = false;
+                AppendStrProp(asb, ref aComma, "displayName", athDisplay);
+                AppendStrProp(asb, ref aComma, "shortName", athShort);
+                asb.Append('}');
+                if (aComma)
+                {
+                    if (dtComma) itemSb.Append(',');
+                    itemSb.Append("\"athletesInvolved\":[").Append(asb.ToString()).Append(']');
+                    dtComma = true;
+                }
+            }
+
+            itemSb.Append('}');
+            return dtComma ? itemSb.ToString() : null;
+        }
+
+        public static string GetLiveMatchFastJson(string evId)
+        {
+            if (DemoSimulator.Enabled) return DemoSimulator.GetLiveMatchFastJson(evId);
+            string cleanId = SanitizeMatchEventId(evId);
+            if (string.IsNullOrEmpty(cleanId))
+            {
+                return "{\"ok\":false,\"error\":\"ID invalido\"}";
+            }
+
+            ReportClientLiveFocus(false, cleanId);
+
+            lock (LiveMatchLock)
+            {
+                LeagueCacheEntry existing;
+                if (LiveMatchCache.TryGetValue(cleanId, out existing))
+                {
+                    if ((DateTime.UtcNow - existing.FetchedUtc).TotalMilliseconds < 1500.0 && !string.IsNullOrEmpty(existing.Json))
+                    {
+                        return existing.Json;
+                    }
+                }
+            }
+
+            lock (GetLiveMatchIdLock(cleanId))
+            {
+                lock (LiveMatchLock)
+                {
+                    LeagueCacheEntry existing;
+                    if (LiveMatchCache.TryGetValue(cleanId, out existing))
+                    {
+                        if ((DateTime.UtcNow - existing.FetchedUtc).TotalMilliseconds < 1500.0 && !string.IsNullOrEmpty(existing.Json))
+                        {
+                            return existing.Json;
+                        }
+                    }
+                }
+
+                string raw = FetchUrlWithTimeout("https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=" + cleanId, 3500);
+                if (!IsPlausibleJsonObject(raw))
+                {
+                    return "{\"ok\":false,\"error\":\"Sin datos\"}";
+                }
+
+                string headerObj = JsonMini.ExtractObject(raw, "header");
+                string compJson = null;
+                if (!string.IsNullOrEmpty(headerObj))
+                {
+                    List<string> comps = JsonMini.ExtractArrayObjects(headerObj, "competitions");
+                    if (comps.Count > 0) compJson = comps[0];
+                }
+
+                string statusObj = !string.IsNullOrEmpty(compJson) ? JsonMini.ExtractObject(compJson, "status") : null;
+                if (string.IsNullOrEmpty(statusObj) && !string.IsNullOrEmpty(headerObj))
+                {
+                    statusObj = JsonMini.ExtractObject(headerObj, "status");
+                }
+
+                string clock = "";
+                string state = "";
+                string shortDetail = "";
+                if (!string.IsNullOrEmpty(statusObj))
+                {
+                    clock = JsonMini.ExtractString(statusObj, "displayClock") ?? "";
+                    string typeObj = JsonMini.ExtractObject(statusObj, "type");
+                    if (!string.IsNullOrEmpty(typeObj))
+                    {
+                        state = JsonMini.ExtractString(typeObj, "state") ?? "";
+                        shortDetail = JsonMini.ExtractString(typeObj, "shortDetail") ?? "";
+                        if (string.IsNullOrEmpty(shortDetail))
+                        {
+                            shortDetail = JsonMini.ExtractString(typeObj, "detail") ?? "";
+                        }
+                    }
+                }
+
+                string homeScore = "";
+                string awayScore = "";
+                string homeShootout = "";
+                string awayShootout = "";
+                if (!string.IsNullOrEmpty(compJson))
+                {
+                    List<string> competitors = JsonMini.ExtractArrayObjects(compJson, "competitors");
+                    string homeComp = null;
+                    string awayComp = null;
+                    for (int ci = 0; ci < competitors.Count; ci++)
+                    {
+                        string ha = JsonMini.ExtractString(competitors[ci], "homeAway") ?? "";
+                        if (string.Equals(ha, "home", StringComparison.OrdinalIgnoreCase)) homeComp = competitors[ci];
+                        else if (string.Equals(ha, "away", StringComparison.OrdinalIgnoreCase)) awayComp = competitors[ci];
+                    }
+                    if (homeComp == null && competitors.Count > 0) homeComp = competitors[0];
+                    if (awayComp == null && competitors.Count > 1) awayComp = competitors[1];
+
+                    if (homeComp != null)
+                    {
+                        homeScore = JsonMini.ExtractScalarAsString(homeComp, "score") ?? "";
+                        homeShootout = JsonMini.ExtractScalarAsString(homeComp, "shootoutScore") ?? "";
+                    }
+                    if (awayComp != null)
+                    {
+                        awayScore = JsonMini.ExtractScalarAsString(awayComp, "score") ?? "";
+                        awayShootout = JsonMini.ExtractScalarAsString(awayComp, "shootoutScore") ?? "";
+                    }
+                }
+
+                StringBuilder dsb = new StringBuilder(512);
+                int dCount = 0;
+                List<string> rawDetails = !string.IsNullOrEmpty(compJson)
+                    ? JsonMini.ExtractArrayObjects(compJson, "details")
+                    : new List<string>();
+                if (rawDetails.Count > 0)
+                {
+                    for (int di = 0; di < rawDetails.Count; di++)
+                    {
+                        string item = CompactLiveDetailItem(rawDetails[di], false);
+                        if (string.IsNullOrEmpty(item)) continue;
+                        if (dCount > 0) dsb.Append(',');
+                        dsb.Append(item);
+                        dCount++;
+                    }
+                }
+                else
+                {
+                    List<string> keyEvents = JsonMini.ExtractArrayObjects(raw, "keyEvents");
+                    for (int ki = 0; ki < keyEvents.Count; ki++)
+                    {
+                        string item = CompactLiveDetailItem(keyEvents[ki], true);
+                        if (string.IsNullOrEmpty(item)) continue;
+                        if (dCount > 0) dsb.Append(',');
+                        dsb.Append(item);
+                        dCount++;
+                    }
+                }
+
+                StringBuilder sb = new StringBuilder(512 + dsb.Length);
+                sb.Append("{\"ok\":true,\"id\":\"").Append(Program.Esc(cleanId)).Append("\",");
+                sb.Append("\"state\":\"").Append(Program.Esc(state)).Append("\",");
+                sb.Append("\"shortDetail\":\"").Append(Program.Esc(shortDetail)).Append("\",");
+                sb.Append("\"clock\":\"").Append(Program.Esc(clock)).Append("\",");
+                sb.Append("\"homeScore\":\"").Append(Program.Esc(homeScore)).Append("\",");
+                sb.Append("\"awayScore\":\"").Append(Program.Esc(awayScore)).Append("\",");
+                sb.Append("\"homeShootout\":\"").Append(Program.Esc(homeShootout)).Append("\",");
+                sb.Append("\"awayShootout\":\"").Append(Program.Esc(awayShootout)).Append("\",");
+                sb.Append("\"details\":[").Append(dsb.ToString()).Append("]}");
+
+                string result = sb.ToString();
+                lock (LiveMatchLock)
+                {
+                    if (LiveMatchCache.Count > 30) LiveMatchCache.Clear();
+                    LeagueCacheEntry entry = new LeagueCacheEntry();
+                    entry.Json = result;
+                    entry.FetchedUtc = DateTime.UtcNow;
+                    LiveMatchCache[cleanId] = entry;
+                }
+                return result;
+            }
         }
     }
 }

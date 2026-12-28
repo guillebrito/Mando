@@ -79,6 +79,7 @@ namespace PCMonitor
         private System.Windows.Forms.Timer CopyFeedbackTimer;
         private int RefreshInFlight = 0;
         private string PrimaryUrl = "";
+        private Rectangle LastNormalBounds = Rectangle.Empty;
 
         // Strict 4 font sizes / 2 weights (disposed in Dispose)
         private Font DisplayFont;   // 15pt Bold   (page headers)
@@ -103,11 +104,21 @@ namespace PCMonitor
             this.Icon = icon;
             this.Text = "PCMonitor — Panel de Control";
             this.AutoScaleMode = AutoScaleMode.Dpi;
-            this.ClientSize = new Size(1020, 680);
+            int initW = Math.Max(920, AppConfig.WindowWidth);
+            int initH = Math.Max(620, AppConfig.WindowHeight);
+            this.ClientSize = new Size(initW, initH);
             this.MinimumSize = new Size(920, 620);
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.MaximizeBox = true;
-            this.StartPosition = FormStartPosition.CenterScreen;
+            if (AppConfig.WindowX >= -2000 && AppConfig.WindowY >= -2000 && IsLocationOnAnyScreen(AppConfig.WindowX, AppConfig.WindowY, initW, initH))
+            {
+                this.StartPosition = FormStartPosition.Manual;
+                this.Location = new Point(AppConfig.WindowX, AppConfig.WindowY);
+            }
+            else
+            {
+                this.StartPosition = FormStartPosition.CenterScreen;
+            }
             this.KeyPreview = true;
             this.BackColor = Palette.Bg;
             this.ForeColor = Palette.Text;
@@ -132,9 +143,26 @@ namespace PCMonitor
             LoadDisplayUi();
             LoadAgentsUi();
 
-            SelectTopTab(0);
+            SelectTopTab((AppConfig.LastActiveTab >= 0 && AppConfig.LastActiveTab <= 7) ? AppConfig.LastActiveTab : 0);
             ApplyFormTheme(Program.CurrentTheme);
             SyncDemoUi();
+            SyncNavDirtyDots();
+
+            LastNormalBounds = this.Bounds;
+            this.Move += delegate
+            {
+                if (this.WindowState == FormWindowState.Normal && this.Visible)
+                {
+                    LastNormalBounds = this.Bounds;
+                }
+            };
+            this.ResizeEnd += delegate
+            {
+                if (this.WindowState == FormWindowState.Normal && this.Visible)
+                {
+                    LastNormalBounds = this.Bounds;
+                }
+            };
 
             RefreshTimer = new System.Windows.Forms.Timer();
             RefreshTimer.Interval = 2000;
@@ -149,10 +177,18 @@ namespace PCMonitor
                 SyncDemoUi();
             };
 
-            this.Load += delegate { RefreshInfo(); };
+            this.Load += delegate
+            {
+                if (AppConfig.WindowMaximized)
+                {
+                    this.WindowState = FormWindowState.Maximized;
+                }
+                RefreshInfo();
+            };
 
             this.FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+                SaveWindowPrefsIfChanged();
                 if (!Program.AllowExit && e.CloseReason == CloseReason.UserClosing)
                 {
                     if (!ConfirmHideWithUnsavedCheck())
@@ -166,10 +202,62 @@ namespace PCMonitor
             };
         }
 
+        private static bool IsLocationOnAnyScreen(int x, int y, int w, int h)
+        {
+            Rectangle probe = new Rectangle(x, y, Math.Max(120, Math.Min(w, 400)), Math.Max(80, Math.Min(h, 240)));
+            Screen[] screens = Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                if (screens[i].WorkingArea.IntersectsWith(probe)) return true;
+            }
+            return false;
+        }
+
+        private void SaveWindowPrefsIfChanged()
+        {
+            try
+            {
+                if (this.IsDisposed || this.Disposing) return;
+                bool isMax = (this.WindowState == FormWindowState.Maximized);
+                Rectangle norm = (this.WindowState == FormWindowState.Normal) ? this.Bounds : LastNormalBounds;
+                int saveX = (norm.Width > 0 && norm.Height > 0) ? norm.X : AppConfig.WindowX;
+                int saveY = (norm.Width > 0 && norm.Height > 0) ? norm.Y : AppConfig.WindowY;
+                int saveW = (norm.Width > 0) ? Math.Max(920, this.ClientSize.Width) : AppConfig.WindowWidth;
+                int saveH = (norm.Height > 0) ? Math.Max(620, this.ClientSize.Height) : AppConfig.WindowHeight;
+                if (this.WindowState != FormWindowState.Normal && norm.Width > 0 && norm.Height > 0)
+                {
+                    Size frame = SystemInformation.FrameBorderSize;
+                    int capH = SystemInformation.CaptionHeight;
+                    saveW = Math.Max(920, norm.Width - frame.Width * 2);
+                    saveH = Math.Max(620, norm.Height - frame.Height * 2 - capH);
+                }
+                int saveTab = (ActiveTopTab >= 0 && ActiveTopTab <= 7) ? ActiveTopTab : 0;
+
+                bool changed =
+                    AppConfig.WindowX != saveX ||
+                    AppConfig.WindowY != saveY ||
+                    AppConfig.WindowWidth != saveW ||
+                    AppConfig.WindowHeight != saveH ||
+                    AppConfig.WindowMaximized != isMax ||
+                    AppConfig.LastActiveTab != saveTab;
+
+                if (!changed) return;
+                AppConfig.WindowX = saveX;
+                AppConfig.WindowY = saveY;
+                AppConfig.WindowWidth = saveW;
+                AppConfig.WindowHeight = saveH;
+                AppConfig.WindowMaximized = isMax;
+                AppConfig.LastActiveTab = saveTab;
+                AppConfig.Save(Program.BaseDir);
+            }
+            catch { }
+        }
+
         private void HideToTray()
         {
             if (ConfirmHideWithUnsavedCheck())
             {
+                SaveWindowPrefsIfChanged();
                 this.Hide();
             }
         }
@@ -297,6 +385,7 @@ namespace PCMonitor
 
         public void StopTimersForShutdown()
         {
+            SaveWindowPrefsIfChanged();
             if (RefreshTimer != null)
             {
                 try { RefreshTimer.Stop(); } catch { }
@@ -405,7 +494,7 @@ namespace PCMonitor
             SidebarPanel.Controls.Add(SidebarStatusDot);
 
             SidebarStatusLbl = new Label();
-            SidebarStatusLbl.Text = "Activo · :" + Program.Port;
+            SidebarStatusLbl.Text = "Solo USB · :" + Program.Port;
             SidebarStatusLbl.Font = MetaFont;
             SidebarStatusLbl.Location = new Point(32, 43);
             SidebarStatusLbl.Size = new Size(156, 18);
@@ -506,6 +595,15 @@ namespace PCMonitor
             if (index == 7) RefreshAgentsLiveStatus();
             SyncDisplayLiveTimerState();
             SyncAgentsLiveTimerState();
+        }
+
+        private void SyncNavDirtyDots()
+        {
+            if (NavItems == null || NavItems.Length < 8) return;
+            NavItems[1].Dirty = DeckDirty;
+            NavItems[2].Dirty = WeatherFootballDirty;
+            NavItems[3].Dirty = HwAlertsDirty;
+            NavItems[5].Dirty = VoiceDirty;
         }
 
         private void UpdateNavColors()
@@ -689,7 +787,7 @@ namespace PCMonitor
 
             StatusPageSubLbl = MakeMutedLabel(
                 tab,
-                "Dirección del servidor local, inicio automático y detección USB vía ADB.",
+                "Conexión exclusiva por cable USB vía ADB, inicio automático y apariencia.",
                 28, 52, 680, 20
             );
             StatusPageSubLbl.Font = BodyFont;
@@ -701,20 +799,21 @@ namespace PCMonitor
             DividerPanels.Add(StatusPageDivider);
 
             // Connection card
-            ConnCard = MakeCard(tab, 28, 98, 720, 178, "Conexión del servidor", false);
+            PrimaryUrl = "http://127.0.0.1:" + Program.Port;
+            ConnCard = MakeCard(tab, 28, 98, 720, 148, "Conexión USB (solo local)", false);
             ConnCardSubLbl = MakeMutedLabel(
                 ConnCard,
-                "IP fija USB vía ADB primero; direcciones Wi-Fi / LAN como respaldo.",
+                "Conexión exclusiva por cable USB vía ADB reverse (solo loopback local 127.0.0.1).",
                 20, 40, 680, 18
             );
 
             UrlBox = new TextBox();
-            UrlBox.Multiline = true;
             UrlBox.ReadOnly = true;
-            UrlBox.ScrollBars = ScrollBars.Vertical;
             UrlBox.BorderStyle = BorderStyle.None;
             UrlBox.Font = MonoFont;
-            UrlHost = MakeInputHost(ConnCard, UrlBox, 20, 64, 514, 70);
+            UrlBox.Text = PrimaryUrl;
+            UrlHost = MakeInputHost(ConnCard, UrlBox, 20, 64, 514, 38);
+            UrlHost.Padding = new Padding(10, 10, 10, 6);
 
             CopyBtn = MakeFlatButton(ConnCard, "Copiar URL USB", 546, 64, 154, 38, "primary");
             CopyFeedbackTimer = new System.Windows.Forms.Timer();
@@ -743,7 +842,7 @@ namespace PCMonitor
             };
 
             ConnStatusDot = new Panel();
-            ConnStatusDot.Location = new Point(20, 149);
+            ConnStatusDot.Location = new Point(20, 121);
             ConnStatusDot.Size = new Size(8, 8);
             ConnStatusDot.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -754,13 +853,13 @@ namespace PCMonitor
             StatusLabel = new Label();
             StatusLabel.Text = "Iniciando...";
             StatusLabel.Font = MetaFont;
-            StatusLabel.Location = new Point(34, 144);
+            StatusLabel.Location = new Point(34, 116);
             StatusLabel.Size = new Size(666, 20);
             ConnCard.Controls.Add(StatusLabel);
             MutedLabels.Add(StatusLabel);
 
             // System card
-            SysCard = MakeCard(tab, 28, 294, 720, 198, "Sistema y conexión USB", false);
+            SysCard = MakeCard(tab, 28, 264, 720, 198, "Sistema y conexión USB", false);
 
             StartupToggle = MakeFlatToggle(SysCard, "Iniciar con Windows (minimizado en iconos ocultos)", 20, 48, 660, 28);
             StartupToggle.SetCheckedSilent(Program.IsStartupEnabled());
@@ -771,7 +870,7 @@ namespace PCMonitor
                 if (Ctx != null) Ctx.SyncStartupMenu();
             };
 
-            AutoUsbToggle = MakeFlatToggle(SysCard, "Detectar celular USB (IP fija ADB + encender pantalla)", 20, 86, 660, 28);
+            AutoUsbToggle = MakeFlatToggle(SysCard, "Auto-conectar celular por USB vía ADB (túnel local + encender pantalla)", 20, 86, 660, 28);
             AutoUsbToggle.SetCheckedSilent(AppConfig.AutoUsbAdb);
             AutoUsbToggle.CheckedChanged += delegate
             {
@@ -808,7 +907,7 @@ namespace PCMonitor
             };
             SleepSecHost = MakeInputHost(SysCard, SleepSecInput, 294, 130, 96, 30);
 
-            ReapplyUsbBtn = MakeFlatButton(SysCard, "Forzar IP fija USB", 406, 128, 172, 34, "secondary");
+            ReapplyUsbBtn = MakeFlatButton(SysCard, "Reconectar USB ADB", 406, 128, 180, 34, "secondary");
             ReapplyUsbBtn.Enabled = AutoUsbToggle.Checked;
             ReapplyUsbBtn.Click += delegate
             {
@@ -817,7 +916,7 @@ namespace PCMonitor
             };
 
             // Theme card
-            ThemeCard = MakeCard(tab, 28, 508, 720, 122, "Apariencia — Tema", false);
+            ThemeCard = MakeCard(tab, 28, 478, 720, 122, "Apariencia — Tema", false);
             ThemeCardSubLbl = MakeMutedLabel(
                 ThemeCard,
                 "Cambia paleta y formas en la PC y el celular al instante.",
@@ -835,7 +934,7 @@ namespace PCMonitor
 
             StatusBottomSpacer = new Panel();
             StatusBottomSpacer.BackColor = Color.Transparent;
-            StatusBottomSpacer.SetBounds(28, 644, 10, 20);
+            StatusBottomSpacer.SetBounds(28, 614, 10, 20);
             tab.Controls.Add(StatusBottomSpacer);
 
             tab.Resize += delegate { LayoutStatusView(tab); };
@@ -854,26 +953,26 @@ namespace PCMonitor
             {
                 StatusPageDivider.SetBounds(pad + sx, 80 + sy, contentW, 1);
 
-                ConnCard.SetBounds(pad + sx, 98 + sy, contentW, 178);
+                ConnCard.SetBounds(pad + sx, 98 + sy, contentW, 148);
                 int innerW = contentW - 40;
                 ConnCardSubLbl.Size = new Size(innerW, 18);
                 int copyW = 154;
                 int gap = 12;
                 int urlW = Math.Max(260, innerW - copyW - gap);
-                UrlHost.SetBounds(20, 64, urlW, 70);
+                UrlHost.SetBounds(20, 64, urlW, 38);
                 CopyBtn.SetBounds(20 + urlW + gap, 64, copyW, 38);
-                StatusLabel.SetBounds(34, 144, innerW - 14, 20);
+                StatusLabel.SetBounds(34, 116, innerW - 14, 20);
 
-                SysCard.SetBounds(pad + sx, 294 + sy, contentW, 198);
+                SysCard.SetBounds(pad + sx, 264 + sy, contentW, 198);
                 StartupToggle.SetBounds(20, 48, innerW, 28);
                 AutoUsbToggle.SetBounds(20, 86, innerW, 28);
                 SleepSecLbl.Location = new Point(20, 135);
                 SleepSecHost.SetBounds(294, 130, 96, 30);
-                ReapplyUsbBtn.SetBounds(406, 128, 172, 34);
+                ReapplyUsbBtn.SetBounds(406, 128, 180, 34);
 
                 if (ThemeCard != null)
                 {
-                    ThemeCard.SetBounds(pad + sx, 508 + sy, contentW, 122);
+                    ThemeCard.SetBounds(pad + sx, 478 + sy, contentW, 122);
                     ThemeCardSubLbl.Size = new Size(innerW, 18);
                     int tGap = 10;
                     int tBtnW = Math.Max(140, (innerW - tGap * 2) / 3);
@@ -881,7 +980,7 @@ namespace PCMonitor
                     ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 66, tBtnW, 38);
                     ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 66, innerW - (tBtnW + tGap) * 2, 38);
                 }
-                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 644 + sy, 10, 20);
+                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 614 + sy, 10, 20);
             }
             finally
             {
@@ -1039,8 +1138,8 @@ namespace PCMonitor
                 bool ok = false;
                 try
                 {
-                    List<string> urls = Program.GetLocalUrls(out primary);
-                    urlText = urls.Count > 0 ? string.Join(Environment.NewLine, urls.ToArray()) : primary;
+                    primary = "http://127.0.0.1:" + Program.Port;
+                    urlText = primary;
                     statusText = Program.GetStatusSummary();
                     ok = true;
                 }
@@ -1080,7 +1179,7 @@ namespace PCMonitor
                             }
                             if (SidebarStatusLbl != null && !SidebarStatusLbl.IsDisposed)
                             {
-                                string sbText = "Activo · :" + Program.Port;
+                                string sbText = "Solo USB · :" + Program.Port;
                                 if (!string.Equals(SidebarStatusLbl.Text, sbText, StringComparison.Ordinal))
                                 {
                                     SidebarStatusLbl.Text = sbText;

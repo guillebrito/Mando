@@ -557,8 +557,9 @@
       return !!((g && g.classList.contains('open')) || (s && s.classList.contains('open')));
     }
 
-    function getPollIntervalMs() {
-      if (appHidden || document.hidden) return null;
+    function getPollIntervalMs(forceHttp) {
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return null;
+      if (!forceHttp && typeof isSseHealthy === 'function' && isSseHealthy()) return null;
       if (IS_NATIVE_APK && pcOfflineMode) {
         if (pcConsecutiveFailures <= 3) return 8000;
         if (pcConsecutiveFailures <= 6) return 15000;
@@ -571,14 +572,17 @@
       return ecoModeOn ? 3500 : 2500;
     }
 
-    function schedulePoll(immediate) {
+    function schedulePoll(immediate, forceHttp) {
       clearTimeout(pollTimerId);
-      const nextMs = getPollIntervalMs();
-      if (nextMs === null) return;
+      pollTimerId = null;
+      if (!forceHttp && typeof isSseHealthy === 'function' && isSseHealthy()) return;
+      const nextMs = getPollIntervalMs(forceHttp);
+      if (nextMs === null && !forceHttp) return;
       if (immediate) {
         poll().finally(() => {
           clearTimeout(pollTimerId);
-          const ms = getPollIntervalMs();
+          pollTimerId = null;
+          const ms = getPollIntervalMs(false);
           if (ms !== null) {
             pollTimerId = setTimeout(() => schedulePoll(true), ms);
           }
@@ -594,6 +598,8 @@
       if (typeof syncWeatherAnimState === 'function') syncWeatherAnimState();
       if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
       if (appHidden) {
+        if (typeof closeSse === 'function') closeSse();
+        if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
         clearTimeout(pollTimerId);
         pollTimerId = null;
         clearTimeout(widgetsPollTimer);
@@ -601,13 +607,15 @@
         if (typeof stopClockTimer === 'function') stopClockTimer();
         if (typeof stopAutoRotateTimer === 'function') stopAutoRotateTimer();
         if (pipActiveMode) stopPipMode(true);
-      } else {
+      } else if (!standbyBlackoutActive) {
         if (typeof startClockTimer === 'function') startClockTimer();
         else if (currentPageIdx === 2 && typeof updateClock === 'function') updateClock();
         if (typeof syncAutoRotateUI === 'function') syncAutoRotateUI();
         if (currentPageIdx === 3) startPipMode();
-        schedulePoll(true);
+        if (typeof resumeStatsTransport === 'function') resumeStatsTransport();
+        else schedulePoll(true);
         if (typeof pollWidgets === 'function') pollWidgets();
+        if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
       }
     }
 
@@ -725,17 +733,145 @@
     const APP_FALLBACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>';
 
     let lastGamesBtnIconKey = 'games';
+    let lastGamesBtnRenderSig = '';
+    let lastGamesBtnRunningList = [];
+    let lastGamesBtnFallbackPlat = '';
 
-    function syncGamesButtonIcon(runningPlat) {
+    function createGameCoverTileEl(gameEntry, tileClass) {
+      const gid = String((gameEntry && gameEntry.id) || '');
+      const plat = String((gameEntry && gameEntry.platform) || '').toLowerCase();
+      const allowedPlat = (plat === 'steam' || plat === 'xbox' || plat === 'epic' || plat === 'ea' || plat === 'ubisoft') ? plat : '';
+      const tile = document.createElement('div');
+      tile.className = tileClass + ' plat-' + (allowedPlat || 'default');
+
+      const fb = document.createElement('div');
+      fb.className = 'sd-games-tile-fb';
+      fb.innerHTML = PRESET_ICON_SVGS[allowedPlat || 'games'] || PRESET_ICON_SVGS.games;
+      fb.style.display = 'none';
+
+      const img = document.createElement('img');
+      img.className = 'sd-games-tile-img';
+      img.alt = '';
+      img.draggable = false;
+
+      const coverUrl = gid ? safeHttpUrl(apiUrl('/api/games/cover?id=' + encodeURIComponent(gid))) : '';
+      const cachedPlat = (allowedPlat && typeof getCachedIconDataUrl === 'function') ? getCachedIconDataUrl(allowedPlat) : '';
+      const platUrl = allowedPlat ? safeHttpUrl(apiUrl('/api/icon/custom?id=' + encodeURIComponent(allowedPlat))) : '';
+
+      let stage = 0; // 0: cover, 1: launcher cached, 2: launcher direct, 3: svg fallback
+      const tryNextFallback = () => {
+        stage++;
+        if (stage === 1 && cachedPlat) {
+          img.classList.add('is-launcher-fb');
+          img.src = cachedPlat;
+          return;
+        }
+        if (stage <= 2 && platUrl) {
+          stage = 2;
+          img.classList.add('is-launcher-fb');
+          img.src = platUrl;
+          return;
+        }
+        img.style.display = 'none';
+        fb.style.display = 'flex';
+      };
+
+      img.onerror = tryNextFallback;
+      if (coverUrl) {
+        img.src = coverUrl;
+      } else {
+        tryNextFallback();
+      }
+
+      tile.appendChild(img);
+      tile.appendChild(fb);
+      return tile;
+    }
+
+    function syncGamesButtonIcon(runningGamesList, fallbackLauncherPlat) {
       const gamesBtn = document.getElementById('btn-games');
       if (!gamesBtn) return;
-      const plat = String(runningPlat || '').toLowerCase();
-      const allowed = (plat === 'steam' || plat === 'xbox' || plat === 'epic' || plat === 'ea' || plat === 'ubisoft');
-      const nextKey = (allowed && PRESET_ICON_SVGS[plat]) ? plat : 'games';
-      let curSvg = gamesBtn.querySelector('svg');
-      let img = gamesBtn.querySelector('img.sd-games-launcher-icon');
 
-      // Update fallback SVG when key changes or SVG is missing
+      let gamesList = [];
+      let fallbackPlat = '';
+      if (Array.isArray(runningGamesList)) {
+        gamesList = runningGamesList.filter(g => g && g.id);
+        fallbackPlat = String(fallbackLauncherPlat || '').toLowerCase();
+      } else if (typeof runningGamesList === 'string') {
+        fallbackPlat = runningGamesList.toLowerCase();
+      }
+      const allowedFb = (fallbackPlat === 'steam' || fallbackPlat === 'xbox' || fallbackPlat === 'epic' || fallbackPlat === 'ea' || fallbackPlat === 'ubisoft') ? fallbackPlat : '';
+      lastGamesBtnRunningList = gamesList.slice();
+      lastGamesBtnFallbackPlat = allowedFb;
+
+      const sig = gamesList.map(g => String(g.id) + ':' + String(g.platform || '')).join('|') + '#' + allowedFb;
+      const existingMedia = gamesBtn.querySelector('.sd-games-stack, .sd-games-single');
+      if (sig === lastGamesBtnRenderSig && (gamesList.length === 0 || existingMedia)) {
+        return;
+      }
+      lastGamesBtnRenderSig = sig;
+
+      const oldStack = gamesBtn.querySelector('.sd-games-stack');
+      if (oldStack) oldStack.remove();
+      const oldSingle = gamesBtn.querySelector('.sd-games-single');
+      if (oldSingle) oldSingle.remove();
+      const oldBadge = gamesBtn.querySelector('.sd-games-count-badge');
+      if (oldBadge) oldBadge.remove();
+
+      let curSvg = gamesBtn.querySelector(':scope > svg');
+      let img = gamesBtn.querySelector(':scope > img.sd-games-launcher-icon');
+      const labelSpan = gamesBtn.querySelector(':scope > span');
+
+      if (gamesList.length >= 2) {
+        gamesBtn.classList.add('has-running-game', 'has-running-stack');
+        const topRawPlat = String((gamesList[gamesList.length - 1] && gamesList[gamesList.length - 1].platform) || '').toLowerCase();
+        const topPlat = (topRawPlat === 'steam' || topRawPlat === 'xbox' || topRawPlat === 'epic' || topRawPlat === 'ea' || topRawPlat === 'ubisoft') ? topRawPlat : 'default';
+        gamesBtn.setAttribute('data-top-plat', topPlat);
+        if (curSvg) curSvg.style.display = 'none';
+        if (img) img.style.display = 'none';
+
+        // Last opened game is at the end of gamesList -> highest z-index on top
+        const visibleGames = gamesList.slice(-3);
+        const stack = document.createElement('div');
+        stack.className = 'sd-games-stack stack-n-' + visibleGames.length;
+        visibleGames.forEach((g, idx) => {
+          const isTop = (idx === visibleGames.length - 1);
+          const tile = createGameCoverTileEl(g, 'sd-games-stack-tile layer-' + idx + (isTop ? ' is-top' : ''));
+          tile.style.zIndex = String(idx + 1);
+          stack.appendChild(tile);
+        });
+        gamesBtn.insertBefore(stack, labelSpan || gamesBtn.firstChild);
+
+        const countBadge = document.createElement('div');
+        countBadge.className = 'sd-games-count-badge';
+        countBadge.textContent = String(gamesList.length);
+        gamesBtn.appendChild(countBadge);
+        gamesBtn.setAttribute('data-icon-key', 'stack');
+        lastGamesBtnIconKey = 'stack';
+        return;
+      }
+
+      if (gamesList.length === 1) {
+        gamesBtn.classList.add('has-running-game');
+        gamesBtn.classList.remove('has-running-stack');
+        const singleRawPlat = String((gamesList[0] && gamesList[0].platform) || '').toLowerCase();
+        const singlePlat = (singleRawPlat === 'steam' || singleRawPlat === 'xbox' || singleRawPlat === 'epic' || singleRawPlat === 'ea' || singleRawPlat === 'ubisoft') ? singleRawPlat : 'default';
+        gamesBtn.setAttribute('data-top-plat', singlePlat);
+        if (curSvg) curSvg.style.display = 'none';
+        if (img) img.style.display = 'none';
+
+        const singleWrap = createGameCoverTileEl(gamesList[0], 'sd-games-single');
+        gamesBtn.insertBefore(singleWrap, labelSpan || gamesBtn.firstChild);
+        gamesBtn.setAttribute('data-icon-key', 'game_' + String(gamesList[0].id));
+        lastGamesBtnIconKey = 'game_' + String(gamesList[0].id);
+        return;
+      }
+
+      // 0 running games: default rounded Juegos icon or active launcher icon
+      gamesBtn.classList.remove('has-running-game', 'has-running-stack');
+      gamesBtn.removeAttribute('data-top-plat');
+      const nextKey = (allowedFb && PRESET_ICON_SVGS[allowedFb]) ? allowedFb : 'games';
+
       if (gamesBtn.getAttribute('data-icon-key') !== nextKey || !curSvg) {
         const svgHtml = PRESET_ICON_SVGS[nextKey] || PRESET_ICON_SVGS.games;
         const tmp = document.createElement('div');
@@ -745,7 +881,6 @@
           if (curSvg && curSvg.parentNode) {
             curSvg.parentNode.replaceChild(newSvg, curSvg);
           } else {
-            const labelSpan = gamesBtn.querySelector('span');
             gamesBtn.insertBefore(newSvg, labelSpan || gamesBtn.firstChild);
           }
           curSvg = newSvg;
@@ -777,7 +912,7 @@
       img.onload = function () {
         if (img.getAttribute('data-icon-id') !== lastGamesBtnIconKey) return;
         img.style.display = '';
-        const s = gamesBtn.querySelector('svg');
+        const s = gamesBtn.querySelector(':scope > svg');
         if (s) s.style.display = 'none';
       };
       img.onerror = function () {
@@ -787,7 +922,7 @@
           return;
         }
         img.style.display = 'none';
-        const s = gamesBtn.querySelector('svg');
+        const s = gamesBtn.querySelector(':scope > svg');
         if (s) s.style.display = '';
       };
 
@@ -1593,7 +1728,8 @@
       const vmBtn = document.getElementById('btn-volmute');
       if (vmBtn) vmBtn.classList.toggle('active-mute', !!(typeof lastStatsData !== 'undefined' && lastStatsData && lastStatsData.audio && lastStatsData.audio.muted));
       syncBrightDeckLabel();
-      if (lastGamesBtnIconKey) syncGamesButtonIcon(lastGamesBtnIconKey === 'games' ? '' : lastGamesBtnIconKey);
+      lastGamesBtnRenderSig = '';
+      syncGamesButtonIcon(lastGamesBtnRunningList, lastGamesBtnFallbackPlat);
       // Adjust grid cleanly for expanded (4 cols) vs collapsed rail (6 cols)
       container.style.gridTemplateColumns = '';
       const cols = isCollapsed ? 6 : 4;
@@ -2196,9 +2332,9 @@
     }
 
     function setGamesPlatform(plat) {
-      activeGamesPlatform = plat;
+      activeGamesPlatform = (plat === 'recent') ? 'all' : plat;
       document.querySelectorAll('#gamesPlatPills .games-pill').forEach(p => {
-        p.classList.toggle('active', p.getAttribute('data-plat') === plat);
+        p.classList.toggle('active', p.getAttribute('data-plat') === activeGamesPlatform);
       });
       renderGamesView();
     }
@@ -2285,22 +2421,46 @@
       const all = Array.isArray(gamesLibraryData.games) ? gamesLibraryData.games : [];
       const filtered = all.filter(g => {
         const sid = String(g.id || '');
-        if (activeGamesPlatform === 'fav') return favoriteGameIds.indexOf(sid) !== -1;
         const plat = String(g.platform || '').toLowerCase();
-        if (activeGamesPlatform !== 'all' && plat !== activeGamesPlatform) return false;
+        if (activeGamesPlatform === 'fav') {
+          if (favoriteGameIds.indexOf(sid) === -1) return false;
+        } else if (activeGamesPlatform !== 'all' && plat !== activeGamesPlatform) {
+          return false;
+        }
         return true;
       });
       if (!filtered.length) {
-        const emptyMsg = (activeGamesPlatform === 'fav')
+        const emptyMsg = activeGamesPlatform === 'fav'
           ? 'Mantené apretada la carátula de un juego para agregarlo a favoritos.'
           : 'No hay juegos que coincidan con el filtro.';
         scroll.innerHTML = `<div class="empty-state"><div class="empty-state-title">Sin juegos</div><div class="empty-state-sub">${emptyMsg}</div></div>`;
         return;
       }
 
+      const runOrderRank = {};
+      if (typeof runningGamesOrder !== 'undefined' && Array.isArray(runningGamesOrder)) {
+        for (let i = 0; i < runningGamesOrder.length; i++) {
+          const entry = runningGamesOrder[i];
+          if (entry && entry.id) runOrderRank[String(entry.id)] = i;
+        }
+        lastRunningGamesModalSig = runningGamesOrder.map(x => String(x.id || '')).join(',');
+      } else {
+        lastRunningGamesModalSig = Array.from(runningGameIdSet).sort().join(',');
+      }
+
       filtered.sort((a, b) => {
-        const fa = favoriteGameIds.indexOf(String(a.id || ''));
-        const fb = favoriteGameIds.indexOf(String(b.id || ''));
+        const aid = String(a.id || '');
+        const bid = String(b.id || '');
+        const aRun = runningGameIdSet.has(aid);
+        const bRun = runningGameIdSet.has(bid);
+        if (aRun !== bRun) return aRun ? -1 : 1;
+        if (aRun && bRun) {
+          const ra = Object.prototype.hasOwnProperty.call(runOrderRank, aid) ? runOrderRank[aid] : -1;
+          const rb = Object.prototype.hasOwnProperty.call(runOrderRank, bid) ? runOrderRank[bid] : -1;
+          if (ra !== rb) return rb - ra; // Last opened game first
+        }
+        const fa = favoriteGameIds.indexOf(aid);
+        const fb = favoriteGameIds.indexOf(bid);
         const aFav = (fa !== -1);
         const bFav = (fb !== -1);
         if (aFav && bFav) return fa - fb;
@@ -2327,7 +2487,7 @@
             <div class="game-cover-fallback" style="display:${safeCover ? 'none' : 'block'};">${safeTitle}</div>
             <span class="game-plat-badge ${safePlat}">${escMd(plat)}</span>
             ${isFav ? '<span class="game-fav-badge">★</span>' : ''}
-            <span class="game-running-pill">ABIERTO</span>
+            <span class="game-running-pill">JUGANDO</span>
           </div>
           <div class="game-title">${safeTitle}</div>
         </div>`;
@@ -2535,6 +2695,161 @@
     let stadiumLastScoreSig = '';
     let stadiumLastRenderSig = '';
     let stadiumControlsTimer = null;
+    let stadiumLiveTimer = null;
+    let stadiumLiveInFlight = false;
+    let stadiumLiveSnapshot = null;
+
+    function stopStadiumLiveLoop() {
+      if (stadiumLiveTimer) {
+        clearTimeout(stadiumLiveTimer);
+        stadiumLiveTimer = null;
+      }
+    }
+
+    function isStadiumMatchCurrentlyLive() {
+      if (!stadiumMatchId) return false;
+      if (stadiumLiveSnapshot && String(stadiumLiveSnapshot.id || '') === String(stadiumMatchId)) {
+        const snapState = String(stadiumLiveSnapshot.state || '').toLowerCase();
+        if (snapState === 'in') return true;
+        if (snapState === 'post' || snapState === 'pre') return false;
+      }
+      if (lastWidgetsData) {
+        const found = findMatchByIdInWidgets(lastWidgetsData, stadiumMatchId);
+        if (found && found.ev) {
+          return getEventStatus(found.ev).state === 'in';
+        }
+      }
+      return false;
+    }
+
+    function syncStadiumLiveLoopState() {
+      const overlay = document.getElementById('stadiumOverlay');
+      const open = !!(overlay && overlay.classList.contains('open') && stadiumMatchId);
+      if (!open || appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) || pcOfflineMode) {
+        stopStadiumLiveLoop();
+        return;
+      }
+      if (isStadiumMatchCurrentlyLive()) {
+        startStadiumLiveLoop(true);
+      } else {
+        stopStadiumLiveLoop();
+      }
+    }
+
+    function startStadiumLiveLoop(immediate) {
+      stopStadiumLiveLoop();
+      const overlay = document.getElementById('stadiumOverlay');
+      if (!overlay || !overlay.classList.contains('open') || !stadiumMatchId) return;
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) || pcOfflineMode) return;
+      if (!isStadiumMatchCurrentlyLive()) return;
+      if (immediate) {
+        pollStadiumLiveMatch();
+      } else {
+        stadiumLiveTimer = setTimeout(pollStadiumLiveMatch, 1500);
+      }
+    }
+
+    function applyStadiumLiveSnapshotToMatch(snap) {
+      if (!snap || !snap.ok || !stadiumMatchId) return;
+      const sid = String(snap.id || stadiumMatchId);
+      if (sid !== String(stadiumMatchId)) return;
+      stadiumLiveSnapshot = snap;
+
+      if (lastWidgetsData) {
+        const found = findMatchByIdInWidgets(lastWidgetsData, sid);
+        if (found && found.ev) {
+          const ev = found.ev;
+          const comp = ev.competitions && ev.competitions[0];
+          const snapState = String(snap.state || '').toLowerCase();
+          const snapShort = String(snap.shortDetail || snap.clock || '');
+          if (snapState) {
+            if (!ev.status) ev.status = {};
+            if (!ev.status.type) ev.status.type = {};
+            ev.status.type.state = snapState;
+            if (snapShort) ev.status.type.shortDetail = snapShort;
+            if (snap.clock) ev.status.displayClock = String(snap.clock);
+            if (comp) {
+              if (!comp.status) comp.status = {};
+              if (!comp.status.type) comp.status.type = {};
+              comp.status.type.state = snapState;
+              if (snapShort) comp.status.type.shortDetail = snapShort;
+            }
+          }
+          if (comp && Array.isArray(comp.competitors) && comp.competitors.length >= 2) {
+            const home = comp.competitors.find(c => c.homeAway === 'home') || comp.competitors[0];
+            const away = comp.competitors.find(c => c.homeAway === 'away') || comp.competitors[1];
+            if (snap.homeScore !== undefined && snap.homeScore !== null && String(snap.homeScore) !== '') {
+              home.score = String(snap.homeScore);
+            }
+            if (snap.awayScore !== undefined && snap.awayScore !== null && String(snap.awayScore) !== '') {
+              away.score = String(snap.awayScore);
+            }
+            if (snap.homeShootout !== undefined && snap.homeShootout !== null && String(snap.homeShootout) !== '') {
+              home.shootoutScore = String(snap.homeShootout);
+            } else if (snap.homeShootout === '') {
+              delete home.shootoutScore;
+            }
+            if (snap.awayShootout !== undefined && snap.awayShootout !== null && String(snap.awayShootout) !== '') {
+              away.shootoutScore = String(snap.awayShootout);
+            } else if (snap.awayShootout === '') {
+              delete away.shootoutScore;
+            }
+            if (Array.isArray(snap.details) && snap.details.length > 0) {
+              comp.details = snap.details;
+            }
+          }
+        }
+      }
+      syncStadiumOverlay(lastWidgetsData, snap);
+    }
+
+    async function pollStadiumLiveMatch() {
+      if (stadiumLiveInFlight || !stadiumMatchId) return;
+      const overlay = document.getElementById('stadiumOverlay');
+      if (!overlay || !overlay.classList.contains('open')) {
+        stopStadiumLiveLoop();
+        return;
+      }
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) || pcOfflineMode) {
+        stopStadiumLiveLoop();
+        return;
+      }
+      const reqId = String(stadiumMatchId);
+      stadiumLiveInFlight = true;
+      let reqTimer = null;
+      let stillLive = true;
+      try {
+        const fetchOpts = { cache: 'no-store' };
+        if (typeof AbortController !== 'undefined') {
+          const ac = new AbortController();
+          reqTimer = setTimeout(() => { try { ac.abort(); } catch (_) {} }, 4000);
+          fetchOpts.signal = ac.signal;
+        }
+        const res = await apiFetch('/api/match/live?event=' + encodeURIComponent(reqId), fetchOpts);
+        if (reqTimer) { clearTimeout(reqTimer); reqTimer = null; }
+        if (res && res.ok) {
+          const d = await res.json();
+          if (d && d.ok && String(stadiumMatchId || '') === reqId && overlay.classList.contains('open')) {
+            applyStadiumLiveSnapshotToMatch(d);
+            const stNow = String(d.state || '').toLowerCase();
+            stillLive = (stNow === 'in');
+            if (!stillLive && typeof pollWidgets === 'function') {
+              clearTimeout(widgetsPollTimer);
+              widgetsPollTimer = setTimeout(pollWidgets, 150);
+            }
+          }
+        }
+      } catch (e) {
+      } finally {
+        if (reqTimer) { clearTimeout(reqTimer); reqTimer = null; }
+        stadiumLiveInFlight = false;
+      }
+      stopStadiumLiveLoop();
+      if (stillLive && String(stadiumMatchId || '') === reqId && overlay.classList.contains('open') &&
+          !appHidden && !document.hidden && !(typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) && !pcOfflineMode) {
+        stadiumLiveTimer = setTimeout(pollStadiumLiveMatch, 1500);
+      }
+    }
 
     function findMatchByIdInWidgets(w, matchId) {
       if (!w || !w.futbolLists || !matchId) return null;
@@ -2569,17 +2884,29 @@
       stadiumMatchId = String(matchId);
       stadiumLastScoreSig = '';
       stadiumLastRenderSig = '';
+      stadiumLiveSnapshot = null;
       const overlay = document.getElementById('stadiumOverlay');
       if (!overlay) return;
       overlay.classList.add('open');
       overlay.classList.remove('show-controls');
       syncStadiumOverlay(lastWidgetsData);
+      if (isStadiumMatchCurrentlyLive()) {
+        startStadiumLiveLoop(true);
+        if (typeof pollWidgets === 'function' && !pcOfflineMode) {
+          clearTimeout(widgetsPollTimer);
+          widgetsPollTimer = setTimeout(pollWidgets, 120);
+        }
+      } else {
+        stopStadiumLiveLoop();
+      }
     }
 
     function closeStadiumMode() {
+      stopStadiumLiveLoop();
       stadiumMatchId = null;
       stadiumLastScoreSig = '';
       stadiumLastRenderSig = '';
+      stadiumLiveSnapshot = null;
       stadiumEventsOpen = false;
       const drawer = document.getElementById('stadiumEventsDrawer');
       if (drawer) drawer.classList.remove('open');
@@ -2623,7 +2950,7 @@
       return 'rgba(' + r + ', ' + g + ', ' + b + ', 0.34)';
     }
 
-    function syncStadiumOverlay(w) {
+    function syncStadiumOverlay(w, liveOverride) {
       const overlay = document.getElementById('stadiumOverlay');
       if (!overlay || !overlay.classList.contains('open') || !stadiumMatchId || !w) return;
       const found = findMatchByIdInWidgets(w, stadiumMatchId);
@@ -2634,15 +2961,37 @@
       const home = comp.competitors.find(c => c.homeAway === 'home') || comp.competitors[0];
       const away = comp.competitors.find(c => c.homeAway === 'away') || comp.competitors[1];
       const st = getEventStatus(ev);
-      const isLive = st.state === 'in';
-      const isPost = st.state === 'post';
+      const snap = (liveOverride && String(liveOverride.id || '') === String(stadiumMatchId)) ? liveOverride : null;
+      const effectiveState = (snap && snap.state) ? String(snap.state).toLowerCase() : String(st.state || '').toLowerCase();
+      const effectiveDetail = (snap && (snap.shortDetail || snap.clock)) ? String(snap.shortDetail || snap.clock) : String(st.shortDetail || '');
+      const isLive = effectiveState === 'in';
+      const isPost = effectiveState === 'post';
 
-      const hScore = (isLive || isPost) ? String(getCompScore(home)) : '-';
-      const aScore = (isLive || isPost) ? String(getCompScore(away)) : '-';
-      const scoreSig = hScore + '-' + aScore;
+      const hScore = (isLive || isPost)
+        ? ((snap && snap.homeScore !== undefined && snap.homeScore !== null && String(snap.homeScore) !== '') ? String(snap.homeScore) : String(getCompScore(home)))
+        : '-';
+      const aScore = (isLive || isPost)
+        ? ((snap && snap.awayScore !== undefined && snap.awayScore !== null && String(snap.awayScore) !== '') ? String(snap.awayScore) : String(getCompScore(away)))
+        : '-';
+      const hPenRaw = (snap && snap.homeShootout !== undefined && snap.homeShootout !== null)
+        ? String(snap.homeShootout)
+        : ((home && home.shootoutScore !== undefined && home.shootoutScore !== null) ? String(home.shootoutScore) : '');
+      const aPenRaw = (snap && snap.awayShootout !== undefined && snap.awayShootout !== null)
+        ? String(snap.awayShootout)
+        : ((away && away.shootoutScore !== undefined && away.shootoutScore !== null) ? String(away.shootoutScore) : '');
+      const hasPen = (hPenRaw !== '' && aPenRaw !== '');
+      const scoreSig = hScore + '-' + aScore + (hasPen ? ('(' + hPenRaw + '-' + aPenRaw + ')') : '');
       const watched = isMatchWatched(stadiumMatchId, ev);
-      const detailsCount = Array.isArray(comp.details) ? comp.details.length : 0;
-      const renderSig = String(found.id) + '|' + String(found.tag || '') + '|' + scoreSig + '|' + st.state + '|' + String(st.shortDetail || '') + '|' + (watched ? '1' : '0') + '|' + detailsCount;
+      const detailsArr = (snap && Array.isArray(snap.details) && snap.details.length > 0)
+        ? snap.details
+        : (Array.isArray(comp.details) ? comp.details : []);
+      const detailsSig = detailsArr.slice(-8).map(dt => {
+        const c = (dt && dt.clock && dt.clock.displayValue) ? dt.clock.displayValue : (typeof dt.clock === 'string' ? dt.clock : '');
+        const a = (dt && dt.athletesInvolved && dt.athletesInvolved[0] && (dt.athletesInvolved[0].shortName || dt.athletesInvolved[0].displayName)) || (dt && dt.athlete) || '';
+        const t = (dt && dt.type && dt.type.text) || (typeof dt.type === 'string' ? dt.type : '');
+        return c + ':' + a + ':' + t;
+      }).join(';');
+      const renderSig = String(found.id) + '|' + String(found.tag || '') + '|' + scoreSig + '|' + effectiveState + '|' + effectiveDetail + '|' + (watched ? '1' : '0') + '|' + detailsArr.length + '|' + detailsSig;
       if (renderSig === stadiumLastRenderSig) {
         if (stadiumEventsOpen) refreshStadiumEventsDrawer(found, comp);
         return;
@@ -2663,6 +3012,16 @@
           '<span class="stadium-score-num">' + escMd(hScore) + '</span>' +
           '<span class="stadium-score-sep">–</span>' +
           '<span class="stadium-score-num">' + escMd(aScore) + '</span>';
+      }
+      const penEl = document.getElementById('stadiumPenalties');
+      if (penEl) {
+        if (hasPen) {
+          penEl.textContent = 'PEN ' + hPenRaw + ' – ' + aPenRaw;
+          penEl.style.display = 'inline-flex';
+        } else {
+          penEl.textContent = '';
+          penEl.style.display = 'none';
+        }
       }
 
       const hLogo = safeHttpUrl(getCompLogo(home));
@@ -2694,13 +3053,13 @@
       if (pill) {
         if (isLive) {
           pill.className = 'stadium-clock-pill is-live';
-          pill.textContent = 'EN VIVO' + (st.shortDetail ? (' · ' + st.shortDetail) : '');
+          pill.textContent = 'EN VIVO' + (effectiveDetail ? (' · ' + effectiveDetail) : '');
         } else if (isPost) {
           pill.className = 'stadium-clock-pill post';
           pill.textContent = 'FINAL';
         } else {
           pill.className = 'stadium-clock-pill pre';
-          pill.textContent = st.shortDetail || 'PRÓXIMO';
+          pill.textContent = effectiveDetail || 'PRÓXIMO';
         }
       }
 
@@ -2712,18 +3071,25 @@
 
       const evStrip = document.getElementById('stadiumEvents');
       if (evStrip) {
-        const details = Array.isArray(comp.details) ? comp.details.slice(-8) : [];
+        const details = detailsArr.slice(-8);
         const homeId = (home.team && home.team.id !== undefined) ? String(home.team.id) : '';
         const awayId = (away.team && away.team.id !== undefined) ? String(away.team.id) : '';
         const buildChip = function (dt) {
-          const clk = (dt.clock && dt.clock.displayValue) ? dt.clock.displayValue : '';
-          const ath = (dt.athletesInvolved && dt.athletesInvolved[0] && (dt.athletesInvolved[0].shortName || dt.athletesInvolved[0].displayName)) || '';
-          const typeTxt = (dt.type && dt.type.text) || '';
+          const clk = (dt.clock && dt.clock.displayValue) ? dt.clock.displayValue : (typeof dt.clock === 'string' ? dt.clock : '');
+          const ath = (dt.athletesInvolved && dt.athletesInvolved[0] && (dt.athletesInvolved[0].shortName || dt.athletesInvolved[0].displayName)) || (dt.athlete || '');
+          const typeTxt = (dt.type && dt.type.text) || (typeof dt.type === 'string' ? dt.type : '');
           let icon = '•';
           let chipCls = 'stadium-ev-chip';
-          if (dt.scoringPlay || /goal|gol/i.test(typeTxt)) { icon = '⚽'; chipCls += ' is-goal'; }
-          else if (dt.redCard || /red/i.test(typeTxt)) { icon = '🟥'; chipCls += ' is-red'; }
-          else if (dt.yellowCard || /yellow/i.test(typeTxt)) { icon = '🟨'; chipCls += ' is-yellow'; }
+          if (dt.scoringPlay || /goal|gol/i.test(typeTxt)) {
+            icon = dt.ownGoal ? '⚽ (EC)' : (dt.penaltyKick ? '⚽ (P)' : '⚽');
+            chipCls += ' is-goal';
+          } else if (dt.redCard || /red/i.test(typeTxt)) {
+            icon = '🟥';
+            chipCls += ' is-red';
+          } else if (dt.yellowCard || /yellow/i.test(typeTxt)) {
+            icon = '🟨';
+            chipCls += ' is-yellow';
+          }
           return '<span class="' + chipCls + '">' +
             '<span>' + icon + '</span>' +
             (clk ? ('<span class="stadium-ev-min">' + escMd(clk) + '</span>') : '') +
@@ -2735,7 +3101,9 @@
         const unaligned = [];
         for (let i = 0; i < details.length; i++) {
           const dt = details[i];
-          const dtTeamId = (dt && dt.team && dt.team.id !== undefined) ? String(dt.team.id) : '';
+          const dtTeamId = (dt && dt.team && dt.team.id !== undefined)
+            ? String(dt.team.id)
+            : ((dt && dt.teamId !== undefined && dt.teamId !== null) ? String(dt.teamId) : '');
           if (homeId && dtTeamId === homeId) homeChips.push(buildChip(dt));
           else if (awayId && dtTeamId === awayId) awayChips.push(buildChip(dt));
           else unaligned.push(buildChip(dt));
@@ -2758,6 +3126,11 @@
         overlay.classList.add('goal-flash');
       }
       stadiumLastScoreSig = scoreSig;
+      if (isLive && !stadiumLiveTimer && !stadiumLiveInFlight && !pcOfflineMode) {
+        startStadiumLiveLoop(false);
+      } else if (!isLive) {
+        stopStadiumLiveLoop();
+      }
       refreshStadiumEventsDrawer(found, comp);
     }
 
@@ -3091,8 +3464,19 @@
       }
     }
 
+    let lastRemoteHwTestSeq = -1;
+
     function checkHardwareAlerts(d) {
       checkBluetoothBatteryAlerts(d);
+      if (d && d.remoteHwTestAlert && typeof d.remoteHwTestAlert.seq === 'number') {
+        const seq = d.remoteHwTestAlert.seq;
+        if (lastRemoteHwTestSeq < 0) {
+          lastRemoteHwTestSeq = seq;
+        } else if (seq > lastRemoteHwTestSeq) {
+          lastRemoteHwTestSeq = seq;
+          showHwAlert(d.remoteHwTestAlert.msg || '🔔 Alerta de prueba desde PCMonitor');
+        }
+      }
       const cfg = hwAlertCfg;
       if (!cfg || !cfg.enabled || !d) return;
       const now = Date.now();
@@ -3126,6 +3510,8 @@
       });
     }
 
+    let lastRunningGamesModalSig = '';
+
     function updateRunningGameIndicators(runningGames) {
       const next = new Set();
       if (Array.isArray(runningGames)) {
@@ -3136,6 +3522,14 @@
       runningGameIdSet = next;
       const modal = document.getElementById('gamesModal');
       if (!modal || !modal.classList.contains('open')) return;
+      const orderSig = (typeof runningGamesOrder !== 'undefined' && Array.isArray(runningGamesOrder))
+        ? runningGamesOrder.map(x => String(x.id || '')).join(',')
+        : Array.from(next).sort().join(',');
+      if (orderSig !== lastRunningGamesModalSig) {
+        lastRunningGamesModalSig = orderSig;
+        renderGamesView();
+        return;
+      }
       document.querySelectorAll('#gamesScroll .game-card[data-game-id]').forEach(card => {
         const gid = card.getAttribute('data-game-id');
         card.classList.toggle('is-running', !!(gid && runningGameIdSet.has(gid)));
@@ -4170,4 +4564,5 @@
       }
     }
 
-    schedulePoll(true);
+    if (typeof resumeStatsTransport === 'function') resumeStatsTransport();
+    else schedulePoll(true);

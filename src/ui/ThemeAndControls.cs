@@ -1178,6 +1178,7 @@ namespace PCMonitor
         public string LabelText = "";
         public string IconKey = "status";
         private bool _active = false;
+        private bool _dirty = false;
         private bool _hovered = false;
         private bool _pressed = false;
         private UiPalette Palette = UiPalette.FromTheme("slate");
@@ -1207,6 +1208,17 @@ namespace PCMonitor
             {
                 if (_active == value) return;
                 _active = value;
+                this.Invalidate();
+            }
+        }
+
+        public bool Dirty
+        {
+            get { return _dirty; }
+            set
+            {
+                if (_dirty == value) return;
+                _dirty = value;
                 this.Invalidate();
             }
         }
@@ -1413,13 +1425,26 @@ namespace PCMonitor
                 int iconX = 14;
                 int iconY = (this.Height - 16) / 2;
                 DrawNavIcon(g, IconKey, new Rectangle(iconX, iconY, 16, 16), iconColor);
+
+                if (_dirty)
+                {
+                    bool hasLed = (_active && (style == "console" || style == "stealth"));
+                    int dotSize = 7;
+                    int dotX = hasLed ? (this.Width - 24) : (this.Width - 14);
+                    int dotY = (this.Height - dotSize) / 2;
+                    using (SolidBrush dirtyBrush = new SolidBrush(Palette.Warn))
+                    {
+                        g.FillEllipse(dirtyBrush, dotX, dotY, dotSize, dotSize);
+                    }
+                }
             }
             finally
             {
                 g.SmoothingMode = prevMode;
             }
 
-            Rectangle textRect = new Rectangle(38, 0, Math.Max(0, this.Width - 46), this.Height);
+            int rightReserve = _dirty ? 26 : 8;
+            Rectangle textRect = new Rectangle(38, 0, Math.Max(0, this.Width - 38 - rightReserve), this.Height);
             TextFormatFlags flags =
                 TextFormatFlags.Left |
                 TextFormatFlags.VerticalCenter |

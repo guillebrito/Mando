@@ -29,7 +29,7 @@ namespace PCMonitor
 
         private static string FormatStatusHeaderText()
         {
-            return "PCMonitor \u00B7 Activo :" + Program.Port + (DemoSimulator.Enabled ? " (Demo)" : "");
+            return "PCMonitor \u00B7 Solo USB :" + Program.Port + (DemoSimulator.Enabled ? " (Demo)" : "");
         }
 
         public MonitorAppContext(bool startMinimized)
@@ -70,12 +70,8 @@ namespace PCMonitor
             ToolStripMenuItem copyItem = new ToolStripMenuItem("Copiar URL USB");
             copyItem.Click += delegate
             {
-                string primary;
-                Program.GetLocalUrls(out primary);
-                if (!string.IsNullOrEmpty(primary))
-                {
-                    try { Clipboard.SetText(primary); } catch { }
-                }
+                string primary = "http://127.0.0.1:" + Program.Port;
+                try { Clipboard.SetText(primary); } catch { }
             };
             TrayMenu.Items.Add(copyItem);
 
@@ -123,7 +119,7 @@ namespace PCMonitor
 
             TrayIcon = new NotifyIcon();
             TrayIcon.Icon = AppIcon;
-            TrayIcon.Text = "PCMonitor - Activo en puerto " + Program.Port;
+            TrayIcon.Text = "PCMonitor - Solo USB (127.0.0.1:" + Program.Port + ")";
             TrayIcon.ContextMenuStrip = TrayMenu;
             TrayIcon.Visible = true;
             TrayIcon.DoubleClick += delegate { ShowMainWindow(); };
