@@ -53,6 +53,9 @@ public class HubServerService extends Service {
     public static final int HUB_PORT = 8765;
     public static final String MDNS_SERVICE_TYPE = "_mando-hub._tcp.";
     public static final String MDNS_SERVICE_NAME = "Mando-Hub";
+    public static final long REMOTE_ACTIVE_TTL_MS = 12000L;
+
+    private static volatile long lastRemoteSeenMs = 0L;
 
     private static final String CHANNEL_ID = "mando_hub";
     private static final String CHANNEL_NAME = "Mando Hub Wi-Fi";
@@ -85,6 +88,11 @@ public class HubServerService extends Service {
     private NsdManager nsdManager = null;
     private NsdManager.RegistrationListener nsdRegistrationListener = null;
     private volatile boolean mdnsRegistered = false;
+
+    public static boolean isRemoteClientActive() {
+        long last = lastRemoteSeenMs;
+        return last > 0L && (System.currentTimeMillis() - last) <= REMOTE_ACTIVE_TTL_MS;
+    }
 
     public static void start(Context ctx) {
         if (ctx == null) return;
@@ -251,6 +259,8 @@ public class HubServerService extends Service {
     }
 
     private void stopHubServer() {
+        lastRemoteSeenMs = 0L;
+        MandoBridge.onRemoteClientHeartbeatStatic(0L);
         synchronized (serverLifecycleLock) {
             running = false;
             ServerSocket ss = serverSocket;
@@ -448,6 +458,15 @@ public class HubServerService extends Service {
             if ("OPTIONS".equals(req.method)) {
                 writeEmptyResponse(out, 204, "No Content");
                 return;
+            }
+
+            if (req.path != null && req.path.startsWith("/hub/")) {
+                InetAddress remoteAddr = socket.getInetAddress();
+                if (remoteAddr != null && !remoteAddr.isLoopbackAddress()) {
+                    long nowMs = System.currentTimeMillis();
+                    lastRemoteSeenMs = nowMs;
+                    MandoBridge.onRemoteClientHeartbeatStatic(nowMs);
+                }
             }
 
             routeRequest(req, out);

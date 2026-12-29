@@ -261,10 +261,11 @@
               <span></span>
             </div>
           </div>
-          <div class="ir-nav-row">
+          <div class="ir-nav-row is-four">
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_back', this)">Atrás</button>
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_home', this)">Home</button>
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_options', this)">Opciones</button>
+            <button class="ir-chip-btn" id="tvTimerOpenBtn" onclick="openIrTimerModal('tv')">Timer</button>
           </div>
         </div>
         <div class="ir-col">
@@ -302,7 +303,7 @@
           <div class="ir-ac-grid4">
             <button class="ir-chip-btn" data-ac-flag="swing" onclick="toggleIrAcFlag('swing', this)">↕ Swing</button>
             <button class="ir-chip-btn" data-ac-flag="turbo" onclick="toggleIrAcFlag('turbo', this)">Turbo</button>
-            <button class="ir-chip-btn" id="acTimerOpenBtn" onclick="openAcTimerModal()">Timer</button>
+            <button class="ir-chip-btn" id="acTimerOpenBtn" onclick="openIrTimerModal('ac')">Timer</button>
             <button class="ir-chip-btn" data-ac-flag="light" onclick="toggleIrAcFlag('light', this)">Luz</button>
           </div>
         </div>
@@ -313,7 +314,7 @@
   <div class="modal-bg ac-timer-modal-bg" id="acTimerModal" onclick="if(event.target===this) closeAcTimerModal()">
     <div class="power-modal-box ac-timer-box">
       <div class="ir-remote-head">
-        <span class="tag">Temporizador del Aire</span>
+        <span class="tag" id="irTimerModalTitle">Temporizadores · IR</span>
         <button class="m-btn cancel" style="flex:0;" onclick="closeAcTimerModal()" aria-label="Cerrar">&times;</button>
       </div>
       <div class="ac-timers-wrap" id="acTimersWrap" style="display:none;">
@@ -323,9 +324,13 @@
         </div>
         <div class="ac-timers-list" id="acTimersList"></div>
       </div>
+      <div class="ir-timer-target-row" id="irTimerTargetRow">
+        <button type="button" class="ir-timer-target-btn active" data-timer-target="ac" onclick="setIrTimerTarget('ac')">Aire Philco</button>
+        <button type="button" class="ir-timer-target-btn" data-timer-target="tv" onclick="setIrTimerTarget('tv')">TV Philips</button>
+      </div>
       <div class="ac-timer-action-row">
-        <button class="ac-timer-act-btn is-off active" data-timer-act="off" onclick="setAcTimerAction('off', this)">Apagar aire</button>
-        <button class="ac-timer-act-btn is-on" data-timer-act="on" onclick="setAcTimerAction('on', this)">Encender aire</button>
+        <button class="ac-timer-act-btn is-off active" id="irTimerActOffBtn" data-timer-act="off" onclick="setAcTimerAction('off', this)">Apagar aire</button>
+        <button class="ac-timer-act-btn is-on" id="irTimerActOnBtn" data-timer-act="on" onclick="setAcTimerAction('on', this)">Encender aire</button>
       </div>
       <div class="ac-timer-stepper">
         <button class="ac-timer-step-btn" onclick="stepAcTimerMinutes(-15)">&minus;15m</button>
@@ -802,7 +807,7 @@
     <div class="page">
       <main class="hud">
         <!-- COL 1: RENDIMIENTO / FPS -->
-        <section class="card">
+        <section class="card fps-card">
           <div class="card-header">
             <span class="tag">Rendimiento</span>
             <div class="hdr-right-group">
@@ -860,128 +865,146 @@
           </div>
         </section>
 
-        <!-- COL 2: GPU + VRAM / RED -->
-        <div class="mid-col">
-          <section class="card">
+        <!-- RIGHT: UNIFIED MONITOREO PC (GPU + CPU) + VRAM / RAM -->
+        <div class="hud-right-stack">
+          <section class="card hud-monitor-card">
             <div class="card-header">
-              <span class="tag">GPU</span>
-              <span class="sub-name" id="gpuName">NVIDIA GPU</span>
-            </div>
-
-            <div class="metric-row">
-              <div class="tm-chart gpu-box">
-                <div class="tm-pct-overlay" id="gpuUsage">--%</div>
-                <div class="tm-temp-overlay cold" id="gpuTemp" onclick="openTempHistoryModal('both')" title="Ver historial de temperaturas (CPU y GPU)">--<span class="deg-c">°C</span></div>
-                <svg viewBox="0 0 240 100" preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="gpuGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#5A9BF6" stop-opacity="0.16" />
-                      <stop offset="100%" stop-color="#5A9BF6" stop-opacity="0.01" />
-                    </linearGradient>
-                    <pattern id="gridGpu" width="24" height="25" patternUnits="userSpaceOnUse">
-                      <path d="M 24 0 L 0 0 0 25" fill="none" stroke="#2A2F3A" stroke-opacity="0.6" stroke-width="0.7" />
-                    </pattern>
-                  </defs>
-                  <rect width="240" height="100" fill="url(#gridGpu)" />
-                  <path id="gpuArea" fill="url(#gpuGrad)" d="" />
-                  <polyline id="gpuLine" fill="none" stroke="#5A9BF6" stroke-width="1.75" stroke-linejoin="round" points="" />
-                </svg>
-              </div>
-            </div>
-
-            <div class="bar-meta">
-              <span>Reloj: <strong id="gpuClock">--</strong></span>
-              <span>Consumo: <strong id="gpuPower">--</strong></span>
-            </div>
-          </section>
-
-          <section class="card vram-card">
-            <div class="card-header">
-              <span class="tag">Memoria VRAM</span>
-              <div>
-                PC: <strong id="totalPower">-- W</strong>
-              </div>
-            </div>
-
-            <div class="ram-body">
-              <div class="ram-top">
-                <span class="ram-gb" id="vramText">-- / -- GB</span>
-                <span class="vram-fan-pill" id="gpuFan">FAN --</span>
-                <span class="ram-pct" id="vramPct">--%</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill" id="vramBar"></div>
-              </div>
-              <div class="disk-strip">
-                <div class="disk-item" id="netDown"><div class="disk-top"><span class="disk-label"><strong>↓</strong> RED</span><span class="net-val idle">0 Kb/s</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
-                <div class="disk-item" id="netUp"><div class="disk-top"><span class="disk-label"><strong>↑</strong> RED</span><span class="net-val up idle">0 Kb/s</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <!-- COL 3: CPU + RAM -->
-        <div class="right-col">
-          <section class="card">
-            <div class="card-header">
-              <span class="tag">CPU</span>
+              <span class="tag">Monitoreo PC</span>
               <div class="hdr-right-group">
-                <span class="sub-name" id="cpuName" style="max-width:none;">Procesador</span>
+                <span class="hdr-clock" id="hdrClock1" aria-label="Hora">--:--</span>
+                <button type="button" class="hdr-icon-btn hdr-alert-btn" id="hdrAlertBtn1" onclick="onHdrAlertClick(event)" style="display:none;" title="Alerta activa" aria-label="Alerta activa"></button>
+                <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn1" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
+                <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn1" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+                <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn1" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+                <button type="button" class="hdr-timer-btn" id="hdrTimerBtn1" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+                  <span class="hdr-timer-cnt"></span>
+                </button>
+                <div class="bt-batt-group" id="btBattGroup1" aria-label="Baterías Bluetooth"></div>
                 <span class="batt-pill" id="batt1" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+                <span class="hdr-wifi-ind" id="wifiInd1" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+                <span class="hdr-remote-ind" id="hdrRemoteInd1" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+                <div id="connBadge1" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
+                  <span class="status-dot" id="connDot"></span>
+                </div>
               </div>
             </div>
 
-            <div class="metric-row">
-              <div class="tm-chart cpu-box">
-                <div class="tm-pct-overlay" id="cpuUsage">--%</div>
-                <div class="tm-temp-overlay cold" id="cpuTemp" onclick="openTempHistoryModal('both')" title="Ver historial de temperaturas (CPU y GPU)">--<span class="deg-c">°C</span></div>
-                <svg viewBox="0 0 240 100" preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#5A9BF6" stop-opacity="0.16" />
-                      <stop offset="100%" stop-color="#5A9BF6" stop-opacity="0.01" />
-                    </linearGradient>
-                    <pattern id="gridCpu" width="24" height="25" patternUnits="userSpaceOnUse">
-                      <path d="M 24 0 L 0 0 0 25" fill="none" stroke="#2A2F3A" stroke-opacity="0.6" stroke-width="0.7" />
-                    </pattern>
-                  </defs>
-                  <rect width="240" height="100" fill="url(#gridCpu)" />
-                  <path id="cpuArea" fill="url(#cpuGrad)" d="" />
-                  <polyline id="cpuLine" fill="none" stroke="#5A9BF6" stroke-width="1.75" stroke-linejoin="round" points="" />
-                </svg>
-              </div>
-            </div>
+            <div class="hud-dual-metrics">
+              <div class="hud-metric-col">
+                <div class="hud-metric-head">
+                  <span class="tag">GPU</span>
+                  <span class="sub-name" id="gpuName">NVIDIA GPU</span>
+                </div>
 
-            <div class="bar-meta">
-              <span>Reloj: <strong id="cpuClock">--</strong></span>
-              <span>Consumo: <strong id="cpuPower">--</strong></span>
+                <div class="metric-row">
+                  <div class="tm-chart gpu-box">
+                    <div class="tm-pct-overlay" id="gpuUsage">--%</div>
+                    <div class="tm-temp-overlay cold" id="gpuTemp" onclick="openTempHistoryModal('both')" title="Ver historial de temperaturas (CPU y GPU)">--<span class="deg-c">°C</span></div>
+                    <svg viewBox="0 0 240 100" preserveAspectRatio="none">
+                      <defs>
+                        <linearGradient id="gpuGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="#5A9BF6" stop-opacity="0.16" />
+                          <stop offset="100%" stop-color="#5A9BF6" stop-opacity="0.01" />
+                        </linearGradient>
+                        <pattern id="gridGpu" width="24" height="25" patternUnits="userSpaceOnUse">
+                          <path d="M 24 0 L 0 0 0 25" fill="none" stroke="#2A2F3A" stroke-opacity="0.6" stroke-width="0.7" />
+                        </pattern>
+                      </defs>
+                      <rect width="240" height="100" fill="url(#gridGpu)" />
+                      <path id="gpuArea" fill="url(#gpuGrad)" d="" />
+                      <polyline id="gpuLine" fill="none" stroke="#5A9BF6" stroke-width="1.75" stroke-linejoin="round" points="" />
+                    </svg>
+                  </div>
+                </div>
+
+                <div class="bar-meta">
+                  <span>Reloj: <strong id="gpuClock">--</strong></span>
+                  <span>Consumo: <strong id="gpuPower">--</strong></span>
+                </div>
+              </div>
+
+              <div class="hud-metric-col">
+                <div class="hud-metric-head">
+                  <span class="tag">CPU</span>
+                  <span class="sub-name" id="cpuName">Procesador</span>
+                </div>
+
+                <div class="metric-row">
+                  <div class="tm-chart cpu-box">
+                    <div class="tm-pct-overlay" id="cpuUsage">--%</div>
+                    <div class="tm-temp-overlay cold" id="cpuTemp" onclick="openTempHistoryModal('both')" title="Ver historial de temperaturas (CPU y GPU)">--<span class="deg-c">°C</span></div>
+                    <svg viewBox="0 0 240 100" preserveAspectRatio="none">
+                      <defs>
+                        <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stop-color="#5A9BF6" stop-opacity="0.16" />
+                          <stop offset="100%" stop-color="#5A9BF6" stop-opacity="0.01" />
+                        </linearGradient>
+                        <pattern id="gridCpu" width="24" height="25" patternUnits="userSpaceOnUse">
+                          <path d="M 24 0 L 0 0 0 25" fill="none" stroke="#2A2F3A" stroke-opacity="0.6" stroke-width="0.7" />
+                        </pattern>
+                      </defs>
+                      <rect width="240" height="100" fill="url(#gridCpu)" />
+                      <path id="cpuArea" fill="url(#cpuGrad)" d="" />
+                      <polyline id="cpuLine" fill="none" stroke="#5A9BF6" stroke-width="1.75" stroke-linejoin="round" points="" />
+                    </svg>
+                  </div>
+                </div>
+
+                <div class="bar-meta">
+                  <span>Reloj: <strong id="cpuClock">--</strong></span>
+                  <span>Consumo: <strong id="cpuPower">--</strong></span>
+                </div>
+              </div>
             </div>
           </section>
 
-          <section class="card ram-card">
-            <div class="card-header">
-              <span class="tag">Memoria RAM</span>
-              <div id="connBadge1" onclick="onConnBadgeClick()" style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--muted);">
-                <span class="status-dot" id="connDot"></span>
-                <span id="connText">LIVE</span>
+          <div class="hud-mem-row">
+            <section class="card vram-card">
+              <div class="card-header">
+                <span class="tag">Memoria VRAM</span>
+                <div>
+                  PC: <strong id="totalPower">-- W</strong>
+                </div>
               </div>
-            </div>
 
-            <div class="ram-body">
-              <div class="ram-top">
-                <span class="ram-gb" id="ramText">-- / -- GB</span>
-                <span class="ram-speed" id="ramSpeed" style="display:none;">-- MHz</span>
-                <span class="ram-pct" id="ramPct">--%</span>
+              <div class="ram-body">
+                <div class="ram-top">
+                  <span class="ram-gb" id="vramText">-- / -- GB</span>
+                  <span class="vram-fan-pill" id="gpuFan">FAN --</span>
+                  <span class="ram-pct" id="vramPct">--%</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" id="vramBar"></div>
+                </div>
+                <div class="disk-strip">
+                  <div class="disk-item" id="netDown"><div class="disk-top"><span class="disk-label"><strong>↓</strong> RED</span><span class="net-val idle">0 Kb/s</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
+                  <div class="disk-item" id="netUp"><div class="disk-top"><span class="disk-label"><strong>↑</strong> RED</span><span class="net-val up idle">0 Kb/s</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
+                </div>
               </div>
-              <div class="bar-track">
-                <div class="bar-fill" id="ramBar"></div>
+            </section>
+
+            <section class="card ram-card">
+              <div class="card-header">
+                <span class="tag">Memoria RAM</span>
               </div>
-              <div class="disk-strip" id="diskStrip">
-                <div class="disk-item" id="diskC"><div class="disk-top"><span class="disk-label"><strong>C:</strong> -- GB lib.</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
-                <div class="disk-item" id="diskE"><div class="disk-top"><span class="disk-label"><strong>E:</strong> -- GB lib.</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
+
+              <div class="ram-body">
+                <div class="ram-top">
+                  <span class="ram-gb" id="ramText">-- / -- GB</span>
+                  <span class="ram-speed" id="ramSpeed" style="display:none;">-- MHz</span>
+                  <span class="ram-pct" id="ramPct">--%</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" id="ramBar"></div>
+                </div>
+                <div class="disk-strip" id="diskStrip">
+                  <div class="disk-item" id="diskC"><div class="disk-top"><span class="disk-label"><strong>C:</strong> -- GB lib.</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
+                  <div class="disk-item" id="diskE"><div class="disk-top"><span class="disk-label"><strong>E:</strong> -- GB lib.</span><span class="disk-used">--%</span></div><div class="disk-bar-track"><div class="disk-bar-fill" style="width:0%;"></div></div></div>
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
         </div>
       </main>
     </div>
@@ -1094,8 +1117,19 @@
           <div class="card-header">
             <span class="tag">Accesos Rápidos</span>
             <div class="hdr-right-group">
+              <span class="hdr-clock" id="hdrClock2" aria-label="Hora">--:--</span>
+              <button type="button" class="hdr-icon-btn hdr-alert-btn" id="hdrAlertBtn2" onclick="onHdrAlertClick(event)" style="display:none;" title="Alerta activa" aria-label="Alerta activa"></button>
+              <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn2" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
+              <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn2" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+              <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn2" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+              <button type="button" class="hdr-timer-btn" id="hdrTimerBtn2" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+                <span class="hdr-timer-cnt"></span>
+              </button>
               <div class="bt-batt-group" id="btBattGroup" aria-label="Baterías Bluetooth"></div>
               <span class="batt-pill" id="batt2" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              <span class="hdr-wifi-ind" id="wifiInd2" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+              <span class="hdr-remote-ind" id="hdrRemoteInd2" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
               <div id="connBadge2" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
                 <span class="status-dot" id="connDot2"></span>
               </div>
@@ -1245,8 +1279,18 @@
           <div class="card-header">
             <span class="tag">La pelotita</span>
             <div class="hdr-right-group">
+              <button type="button" class="hdr-icon-btn hdr-alert-btn" id="hdrAlertBtn3" onclick="onHdrAlertClick(event)" style="display:none;" title="Alerta activa" aria-label="Alerta activa"></button>
+              <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn3" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
+              <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn3" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+              <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn3" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+              <button type="button" class="hdr-timer-btn" id="hdrTimerBtn3" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+                <span class="hdr-timer-cnt"></span>
+              </button>
               <div class="bt-batt-group" id="btBattGroup3" aria-label="Baterías Bluetooth"></div>
               <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              <span class="hdr-wifi-ind" id="wifiInd3" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+              <span class="hdr-remote-ind" id="hdrRemoteInd3" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
               <div id="connBadge3" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
                 <span class="status-dot" id="connDot3"></span>
               </div>

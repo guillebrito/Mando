@@ -12,6 +12,10 @@ import android.content.pm.PackageManager;
 import android.hardware.ConsumerIrManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -90,7 +94,7 @@ public class MandoBridge {
     static final String KEY_AC_LIGHT = "ac_state_light";
     static final String KEY_AC_XFAN = "ac_state_xfan";
     static final String EXTRA_TIMER_ID = "ac_timer_id";
-    static final int MAX_AC_TIMERS = 6;
+    static final int MAX_AC_TIMERS = 10;
     private static final long AC_TIMER_PRUNE_GRACE_MS = 20000L;
     static final int AC_TIMER_REQ_CODE_MIN = 4100;
     static final int AC_TIMER_REQ_CODE_MAX = 4199;
@@ -100,6 +104,9 @@ public class MandoBridge {
     private static final String USB_SERVER_URL = "http://127.0.0.1:8080";
     private static final String USER_AGENT = "Mando-Android/1.0";
     private static final int MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+    private static final long REMOTE_EXPIRY_CHECK_DELAY_MS = HubServerService.REMOTE_ACTIVE_TTL_MS + 500L;
+
+    private static volatile MandoBridge activeInstance = null;
 
     private static final long[] PATTERN_LOW20 = new long[]{0, 260, 120, 260, 120, 360};
     private static final long[] PATTERN_CRITICAL10 = new long[]{0, 400, 100, 400, 100, 500, 120, 500};
@@ -163,6 +170,22 @@ public class MandoBridge {
         mainHandler.postDelayed(resumePhoneMicRunnable, 300L);
     }
     private volatile boolean destroyed = false;
+    private volatile boolean lastPushedRemoteConnected = false;
+    private final Runnable remoteClientExpiryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || webView == null) return;
+            boolean active = HubServerService.isRemoteClientActive();
+            if (!active) {
+                if (lastPushedRemoteConnected) {
+                    pushRemoteClientStateInternal(false);
+                }
+            } else {
+                mainHandler.removeCallbacks(this);
+                mainHandler.postDelayed(this, REMOTE_EXPIRY_CHECK_DELAY_MS);
+            }
+        }
+    };
     private volatile boolean flashlightOn = false;
     private static boolean tvIrToggle = false;
     private CameraManager cameraManager;
@@ -188,6 +211,7 @@ public class MandoBridge {
         this.activity = activity;
         this.appContext = activity.getApplicationContext();
         this.webView = webView;
+        activeInstance = this;
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.httpPool = new ThreadPoolExecutor(
                 4, 4, 25L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
@@ -221,6 +245,9 @@ public class MandoBridge {
 
     public void shutdown() {
         destroyed = true;
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         cancelPendingVoiceStart();
         PhoneMicService.clearStopCallback(phoneMicServiceStopCallback);
         stopPhoneMic();
@@ -1532,42 +1559,65 @@ public class MandoBridge {
         return stored;
     }
 
-    private static JSONObject buildAcTimerStateJsonLocked(List<JSONObject> stored, long now) {
+    private static boolean isTvTimerObj(JSONObject obj) {
+        return obj != null && "tv".equalsIgnoreCase(obj.optString("target", "ac"));
+    }
+
+    private static JSONObject buildIrTimersStateJsonLocked(List<JSONObject> stored, long now, String filterTarget) {
         JSONObject root = new JSONObject();
         JSONArray arr = new JSONArray();
+        int acCount = 0;
+        int tvCount = 0;
         try {
             for (int i = 0; i < stored.size(); i++) {
                 JSONObject src = stored.get(i);
                 long trig = src.optLong("triggerAt", 0L);
                 if (trig <= now) continue;
+                boolean isTv = isTvTimerObj(src);
+                if (isTv) tvCount++; else acCount++;
+                if (filterTarget != null && !filterTarget.isEmpty()) {
+                    if ("ac".equalsIgnoreCase(filterTarget) && isTv) continue;
+                    if ("tv".equalsIgnoreCase(filterTarget) && !isTv) continue;
+                }
                 JSONObject copy = new JSONObject(src.toString());
+                copy.put("target", isTv ? "tv" : "ac");
                 long remSec = Math.max(0L, (trig - now) / 1000L);
                 copy.put("remainingSec", remSec);
                 arr.put(copy);
             }
             root.put("timers", arr);
             root.put("count", arr.length());
+            root.put("acCount", acCount);
+            root.put("tvCount", tvCount);
             if (arr.length() > 0) {
                 JSONObject soonest = arr.getJSONObject(0);
+                boolean sTv = isTvTimerObj(soonest);
                 root.put("active", true);
                 root.put("id", soonest.optString("id", ""));
                 root.put("reqCode", soonest.optInt("reqCode", 0));
+                root.put("target", sTv ? "tv" : "ac");
                 root.put("action", soonest.optString("action", "off"));
                 root.put("triggerAt", soonest.optLong("triggerAt", 0L));
                 root.put("remainingSec", soonest.optLong("remainingSec", 0L));
-                root.put("mode", soonest.optInt("mode", 1));
-                root.put("temp", soonest.optInt("temp", 24));
-                root.put("fan", soonest.optInt("fan", 0));
-                root.put("swing", soonest.optBoolean("swing", false));
-                root.put("turbo", soonest.optBoolean("turbo", false));
-                root.put("light", soonest.optBoolean("light", true));
-                root.put("xfan", soonest.optBoolean("xfan", false));
+                if (!sTv) {
+                    root.put("mode", soonest.optInt("mode", 1));
+                    root.put("temp", soonest.optInt("temp", 24));
+                    root.put("fan", soonest.optInt("fan", 0));
+                    root.put("swing", soonest.optBoolean("swing", false));
+                    root.put("turbo", soonest.optBoolean("turbo", false));
+                    root.put("light", soonest.optBoolean("light", true));
+                    root.put("xfan", soonest.optBoolean("xfan", false));
+                }
             } else {
                 root.put("active", false);
             }
         } catch (Exception ignored) {
         }
         return root;
+    }
+
+    private static JSONObject buildAcTimerStateJsonLocked(List<JSONObject> stored, long now) {
+        return buildIrTimersStateJsonLocked(stored, now, "ac");
     }
 
     public static String setAcTimerStatic(
@@ -1618,6 +1668,7 @@ public class MandoBridge {
                 timer.put("id", id);
                 timer.put("reqCode", reqCode);
                 timer.put("triggerAt", triggerAt);
+                timer.put("target", "ac");
                 timer.put("action", act);
                 timer.put("mode", clampedMode);
                 timer.put("temp", clampedTemp);
@@ -1774,6 +1825,259 @@ public class MandoBridge {
     @JavascriptInterface
     public String getAcTimerState() {
         return getAcTimerStateStatic(appContext);
+    }
+
+    public static String setTvTimerStatic(Context ctx, String action, int minutes) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
+        }
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
+            int mins = Math.max(1, Math.min(720, minutes));
+            if (!hasIrEmitterStatic(appCtx)) {
+                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
+            }
+            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
+            }
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
+                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
+                    err.put("ok", false);
+                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
+                    return err.toString();
+                }
+
+                int reqCode = pickUnusedAcTimerReqCode(stored);
+                long triggerAt = now + (mins * 60000L);
+                String id = "tv_" + now + "_" + reqCode;
+
+                JSONObject timer = new JSONObject();
+                timer.put("id", id);
+                timer.put("reqCode", reqCode);
+                timer.put("triggerAt", triggerAt);
+                timer.put("target", "tv");
+                timer.put("action", act);
+
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
+                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
+
+                stored.add(timer);
+                sortAcTimersAsc(stored);
+                saveAcTimersLocked(sp, stored);
+
+                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
+                resp.put("ok", true);
+                resp.put("id", id);
+                resp.put("reqCode", reqCode);
+                resp.put("target", "tv");
+                resp.put("action", act);
+                resp.put("triggerAt", triggerAt);
+                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
+                return resp.toString();
+            }
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"No se pudo programar el timer de TV\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String setTvTimer(String action, int minutes) {
+        return setTvTimerStatic(appContext, action, minutes);
+    }
+
+    public static String getIrTimersStateStatic(Context ctx) {
+        if (ctx == null) {
+            return "{\"active\":false,\"count\":0,\"acCount\":0,\"tvCount\":0,\"timers\":[]}";
+        }
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                return buildIrTimersStateJsonLocked(active, now, null).toString();
+            }
+        } catch (Exception ignored) {
+            return "{\"active\":false,\"count\":0,\"acCount\":0,\"tvCount\":0,\"timers\":[]}";
+        }
+    }
+
+    @JavascriptInterface
+    public String getIrTimersState() {
+        return getIrTimersStateStatic(appContext);
+    }
+
+    public static String cancelIrTimersByTargetStatic(Context ctx, String target) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"active\":false,\"count\":0,\"acCount\":0,\"tvCount\":0,\"timers\":[]}";
+        }
+        String norm = (target != null) ? target.trim().toLowerCase(Locale.US) : "all";
+        if (!"ac".equals(norm) && !"tv".equals(norm)) norm = "all";
+        if ("all".equals(norm)) {
+            return cancelAcTimerStatic(ctx);
+        }
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
+                boolean removed = false;
+                for (int i = stored.size() - 1; i >= 0; i--) {
+                    JSONObject obj = stored.get(i);
+                    boolean isTv = isTvTimerObj(obj);
+                    if (("tv".equals(norm) && isTv) || ("ac".equals(norm) && !isTv)) {
+                        int reqCode = obj.optInt("reqCode", -1);
+                        String id = obj.optString("id", "");
+                        if (reqCode >= 0) {
+                            PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
+                            if (am != null) {
+                                am.cancel(pi);
+                            }
+                            try { pi.cancel(); } catch (Exception ignored) {}
+                        }
+                        stored.remove(i);
+                        removed = true;
+                    }
+                }
+                if (removed) {
+                    saveAcTimersLocked(sp, stored);
+                }
+                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
+                resp.put("ok", true);
+                resp.put("removed", removed);
+                return resp.toString();
+            }
+        } catch (Exception ignored) {
+            return "{\"ok\":false,\"removed\":false,\"active\":false,\"count\":0,\"acCount\":0,\"tvCount\":0,\"timers\":[]}";
+        }
+    }
+
+    @JavascriptInterface
+    public String cancelIrTimersByTarget(String target) {
+        return cancelIrTimersByTargetStatic(appContext, target);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static boolean isWifiConnectedStatic(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        return true;
+                    }
+                }
+                Network[] all = cm.getAllNetworks();
+                if (all != null) {
+                    for (int i = 0; i < all.length; i++) {
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(all[i]);
+                        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            NetworkInfo info = cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+            return info != null && info.isConnected();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String getWifiState() {
+        boolean connected = isWifiConnectedStatic(appContext);
+        return "{\"connected\":" + (connected ? "true" : "false") + "}";
+    }
+
+    public void pushWifiStateToWebView() {
+        if (destroyed || webView == null) return;
+        final boolean connected = isWifiConnectedStatic(appContext);
+        final String js = "if(window.onNativeWifiState)window.onNativeWifiState({connected:" + (connected ? "true" : "false") + "});";
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || webView == null) return;
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    public static void onRemoteClientHeartbeatStatic(final long seenMs) {
+        final MandoBridge inst = activeInstance;
+        if (inst == null || inst.destroyed) return;
+        inst.onRemoteClientHeartbeat(seenMs);
+    }
+
+    private void onRemoteClientHeartbeat(final long seenMs) {
+        if (destroyed || webView == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || webView == null) return;
+                mainHandler.removeCallbacks(remoteClientExpiryRunnable);
+                if (seenMs <= 0L || !HubServerService.isRemoteClientActive()) {
+                    if (lastPushedRemoteConnected) {
+                        pushRemoteClientStateInternal(false);
+                    }
+                    return;
+                }
+                if (!lastPushedRemoteConnected) {
+                    pushRemoteClientStateInternal(true);
+                }
+                mainHandler.postDelayed(remoteClientExpiryRunnable, REMOTE_EXPIRY_CHECK_DELAY_MS);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String getRemoteClientState() {
+        boolean connected = HubServerService.isRemoteClientActive();
+        return "{\"connected\":" + (connected ? "true" : "false") + "}";
+    }
+
+    public void pushRemoteClientStateToWebView() {
+        if (destroyed || webView == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed || webView == null) return;
+                boolean connected = HubServerService.isRemoteClientActive();
+                mainHandler.removeCallbacks(remoteClientExpiryRunnable);
+                if (connected) {
+                    mainHandler.postDelayed(remoteClientExpiryRunnable, REMOTE_EXPIRY_CHECK_DELAY_MS);
+                }
+                pushRemoteClientStateInternal(connected);
+            }
+        });
+    }
+
+    private void pushRemoteClientStateInternal(boolean connected) {
+        if (destroyed || webView == null) return;
+        lastPushedRemoteConnected = connected;
+        final String js = "if(window.onNativeRemoteState)window.onNativeRemoteState({connected:" + (connected ? "true" : "false") + "});";
+        try {
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
     }
 
     private static int calcGreeChecksum(int[] b) {

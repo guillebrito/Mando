@@ -1089,7 +1089,7 @@
     }
 
     function renderBluetoothBatteryPills(list) {
-      const groups = ['btBattGroup', 'btBattGroup3']
+      const groups = ['btBattGroup1', 'btBattGroup', 'btBattGroup3']
         .map(id => document.getElementById(id))
         .filter(Boolean);
       if (!groups.length) return;
@@ -1138,6 +1138,299 @@
       });
     }
 
+    const WIFI_ON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+    const WIFI_OFF_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+    const HDR_ALERT_THERMO_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>';
+    const HDR_ALERT_WARN_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+    let lastWifiConnectedState = null;
+    let lastRemoteConnectedState = null;
+    let lastHdrMicMuted = null;
+    let lastHdrSpkMuted = null;
+    let lastHdrDiscordSig = '';
+    let lastHdrClockHM = '';
+    let lastHdrAlertSig = '';
+    let hdrAlertTarget = '';
+
+    function renderWifiIndicator(connected) {
+      const on = !!connected;
+      if (lastWifiConnectedState === on) return;
+      lastWifiConnectedState = on;
+      ['wifiInd1', 'wifiInd2', 'wifiInd3'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('is-off', !on);
+        el.innerHTML = on ? WIFI_ON_SVG : WIFI_OFF_SVG;
+        el.title = on ? 'Wi-Fi conectado' : 'Sin Wi-Fi';
+        el.setAttribute('aria-label', el.title);
+      });
+    }
+
+    window.onNativeWifiState = function (info) {
+      renderWifiIndicator(!!(info && info.connected));
+    };
+
+    function renderRemoteClientIndicator(connected) {
+      const on = !!connected;
+      if (lastRemoteConnectedState === on) return;
+      lastRemoteConnectedState = on;
+      ['hdrRemoteInd1', 'hdrRemoteInd2', 'hdrRemoteInd3'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = on ? 'inline-flex' : 'none';
+      });
+    }
+
+    window.onNativeRemoteState = function (info) {
+      renderRemoteClientIndicator(!!(info && info.connected));
+    };
+
+    function renderHeaderMicMuteIndicator(muted) {
+      const show = !pcOfflineMode && !!muted;
+      if (lastHdrMicMuted === show) return;
+      lastHdrMicMuted = show;
+      ['hdrMicMuteBtn1', 'hdrMicMuteBtn2', 'hdrMicMuteBtn3'].forEach(function (id) {
+        const btn = document.getElementById(id);
+        if (btn) btn.style.display = show ? 'inline-flex' : 'none';
+      });
+    }
+
+    function renderHeaderSpkMuteIndicator(muted) {
+      const show = !pcOfflineMode && !!muted;
+      if (lastHdrSpkMuted === show) return;
+      lastHdrSpkMuted = show;
+      ['hdrSpkMuteBtn1', 'hdrSpkMuteBtn2', 'hdrSpkMuteBtn3'].forEach(function (id) {
+        const btn = document.getElementById(id);
+        if (btn) btn.style.display = show ? 'inline-flex' : 'none';
+      });
+    }
+
+    function renderHeaderAudioMuteIndicators(micMuted, spkMuted) {
+      renderHeaderMicMuteIndicator(micMuted);
+      renderHeaderSpkMuteIndicator(spkMuted);
+    }
+
+    async function onHdrSpkMuteClick(ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      try {
+        const res = await apiFetch('/api/volume/mute', { method: 'POST' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (typeof d.muted === 'boolean') {
+          updateVolMuteUI(d.muted);
+          if (typeof showToast === 'function') {
+            showToast(d.muted ? 'Audio de PC silenciado' : 'Audio de PC activado');
+          }
+        }
+        setTimeout(() => { if (typeof schedulePoll === 'function') schedulePoll(true); }, 300);
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('Sin conexión con la PC');
+      }
+    }
+
+    function renderHeaderDiscordIndicator(dc) {
+      const inVoice = !pcOfflineMode && !!(dc && dc.channelName);
+      const count = (inVoice && Array.isArray(dc.participants)) ? dc.participants.length : 0;
+      const chName = inVoice ? String(dc.channelName || '') : '';
+      const sig = (inVoice ? '1' : '0') + '|' + count + '|' + chName;
+      if (sig === lastHdrDiscordSig) return;
+      lastHdrDiscordSig = sig;
+      const tip = inVoice
+        ? ('Discord: ' + chName + (count > 0 ? (' (' + count + ')') : ''))
+        : 'Discord en canal de voz';
+      ['hdrDiscordBtn1', 'hdrDiscordBtn2', 'hdrDiscordBtn3'].forEach(function (id) {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.style.display = inVoice ? 'inline-flex' : 'none';
+        btn.title = tip;
+        btn.setAttribute('aria-label', tip);
+        const cntEl = btn.querySelector('.hdr-discord-cnt');
+        if (cntEl) cntEl.textContent = count > 0 ? String(count) : '';
+      });
+    }
+
+    function updateHeaderMiniClock(force) {
+      if (!force && (appHidden || document.hidden || standbyBlackoutActive)) return;
+      const now = new Date();
+      const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      if (!force && hm === lastHdrClockHM) return;
+      lastHdrClockHM = hm;
+      const c1 = document.getElementById('hdrClock1');
+      if (c1) c1.textContent = hm;
+      const c2 = document.getElementById('hdrClock2');
+      if (c2) c2.textContent = hm;
+    }
+
+    function getEffectiveHwAlertCfg() {
+      if (typeof hwAlertCfg !== 'undefined' && hwAlertCfg && typeof hwAlertCfg === 'object') {
+        return hwAlertCfg;
+      }
+      if (lastStatsData && lastStatsData.prefs && lastStatsData.prefs.hwAlerts && typeof lastStatsData.prefs.hwAlerts === 'object') {
+        return lastStatsData.prefs.hwAlerts;
+      }
+      return null;
+    }
+
+    function updateHeaderAlertIndicator(forcePcOffline) {
+      let hwSeverity = '';
+      const hwReasons = [];
+      if (!forcePcOffline && !pcOfflineMode && lastStatsData) {
+        const cfg = getEffectiveHwAlertCfg();
+        const hwEnabled = !(cfg && cfg.enabled === false);
+        if (hwEnabled) {
+          const cpuLim = (cfg && Number(cfg.cpuTempC) > 0) ? Number(cfg.cpuTempC) : 85;
+          const gpuLim = (cfg && Number(cfg.gpuTempC) > 0) ? Number(cfg.gpuTempC) : 85;
+          const cpuTemp = (lastStatsData.cpu && lastStatsData.cpu.temp !== null && lastStatsData.cpu.temp !== undefined)
+            ? Number(lastStatsData.cpu.temp) : null;
+          const gpuTemp = (lastStatsData.gpu && lastStatsData.gpu.temp !== null && lastStatsData.gpu.temp !== undefined)
+            ? Number(lastStatsData.gpu.temp) : null;
+          if (cpuTemp !== null && isFinite(cpuTemp) && cpuLim > 0 && cpuTemp >= cpuLim) {
+            hwReasons.push('CPU ' + Math.round(cpuTemp) + '°C');
+            hwSeverity = (cpuTemp >= cpuLim + 5) ? 'crit' : (hwSeverity || 'warn');
+          }
+          if (gpuTemp !== null && isFinite(gpuTemp) && gpuLim > 0 && gpuTemp >= gpuLim) {
+            hwReasons.push('GPU ' + Math.round(gpuTemp) + '°C');
+            if (gpuTemp >= gpuLim + 5) hwSeverity = 'crit';
+            else if (!hwSeverity) hwSeverity = 'warn';
+          }
+        }
+      }
+
+      let battSeverity = '';
+      let battThermal = false;
+      const battReasons = [];
+      const bd = (typeof battDetailsState === 'object' && battDetailsState) ? battDetailsState : {};
+      const health = String(bd.health || 'unknown').toLowerCase();
+      const tempC = (typeof bd.tempC === 'number' && !isNaN(bd.tempC)) ? bd.tempC : null;
+      const tempCfg = (typeof phoneBattTempAlertCfg === 'object' && phoneBattTempAlertCfg)
+        ? phoneBattTempAlertCfg
+        : { enabled: true, warnC: 40, critC: 45 };
+      const tempTier = (typeof battTempAlertState === 'object' && battTempAlertState) ? battTempAlertState.activeTier : '';
+      const isFaultHealth = (health === 'overheat' || health === 'dead' || health === 'over_voltage' || health === 'failure');
+
+      if (tempCfg.enabled) {
+        if (health === 'overheat' || tempTier === 'crit' || (tempC !== null && tempC >= tempCfg.critC)) {
+          battSeverity = 'crit';
+          battThermal = true;
+          battReasons.push(tempC !== null ? ('Batería ' + tempC.toFixed(1) + ' °C') : 'Batería sobrecalentada');
+        } else if (tempTier === 'warn' || (tempC !== null && tempC >= tempCfg.warnC)) {
+          battSeverity = 'warn';
+          battThermal = true;
+          battReasons.push(tempC !== null ? ('Batería ' + tempC.toFixed(1) + ' °C') : 'Batería tibia');
+        }
+      }
+      if (isFaultHealth && health !== 'overheat') {
+        battSeverity = 'crit';
+        battReasons.push('Salud de batería crítica');
+      }
+
+      const pct = (typeof bd.pct === 'number' && bd.pct >= 0)
+        ? Math.round(bd.pct)
+        : ((typeof battAlertState === 'object' && battAlertState && battAlertState.prevPct !== null) ? battAlertState.prevPct : -1);
+      const charging = (typeof bd.pct === 'number' && bd.pct >= 0)
+        ? !!bd.charging
+        : !!(typeof battAlertState === 'object' && battAlertState && battAlertState.prevCharging);
+      if (pct >= 0 && !charging && pct <= 20) {
+        if (pct <= 10) {
+          battSeverity = 'crit';
+          battReasons.push('Batería ' + pct + '%');
+        } else {
+          if (!battSeverity) battSeverity = 'warn';
+          battReasons.push('Batería ' + pct + '%');
+        }
+      }
+
+      const active = !!(hwSeverity || battSeverity);
+      const finalSeverity = (hwSeverity === 'crit' || battSeverity === 'crit') ? 'crit' : (active ? 'warn' : '');
+      const target = hwSeverity ? 'hw' : (battSeverity ? 'batt' : '');
+      const useThermo = !!(hwSeverity || battThermal);
+      const allReasons = hwReasons.concat(battReasons);
+      const tip = active
+        ? ('Alerta: ' + allReasons.join(' · ') + (target === 'hw' ? ' · Ver historial térmico' : ' · Ver batería'))
+        : 'Sin alertas';
+      const sig = (active ? '1' : '0') + '|' + finalSeverity + '|' + target + '|' + (useThermo ? 't' : 'w') + '|' + tip;
+      hdrAlertTarget = target;
+      if (sig === lastHdrAlertSig) return;
+      lastHdrAlertSig = sig;
+
+      ['hdrAlertBtn1', 'hdrAlertBtn2', 'hdrAlertBtn3'].forEach(function (id) {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.style.display = active ? 'inline-flex' : 'none';
+        btn.classList.toggle('is-warn', finalSeverity === 'warn');
+        btn.classList.toggle('is-crit', finalSeverity === 'crit');
+        btn.innerHTML = useThermo ? HDR_ALERT_THERMO_SVG : HDR_ALERT_WARN_SVG;
+        btn.title = tip;
+        btn.setAttribute('aria-label', tip);
+      });
+    }
+
+    function onHdrAlertClick(ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (hdrAlertTarget === 'hw') {
+        if (typeof openTempHistoryModal === 'function') openTempHistoryModal('both');
+      } else if (hdrAlertTarget === 'batt') {
+        if (typeof openBatteryHealthModal === 'function') openBatteryHealthModal(ev);
+      }
+    }
+
+    window.updateHeaderTimerBadges = function (st) {
+      const count = (st && Number(st.count) > 0) ? Number(st.count) : 0;
+      const acCount = (st && Number(st.acCount) > 0) ? Number(st.acCount) : 0;
+      const tvCount = (st && Number(st.tvCount) > 0) ? Number(st.tvCount) : 0;
+      let tip = 'Timers programados';
+      if (count > 0) {
+        const parts = [];
+        if (acCount > 0) parts.push(acCount + ' Aire');
+        if (tvCount > 0) parts.push(tvCount + ' TV');
+        tip = count === 1
+          ? ('1 timer activo' + (parts.length ? ' (' + parts[0] + ')' : ''))
+          : (count + ' timers activos' + (parts.length ? ' (' + parts.join(' · ') + ')' : ''));
+      }
+      ['hdrTimerBtn1', 'hdrTimerBtn2', 'hdrTimerBtn3'].forEach(function (id) {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.style.display = count > 0 ? 'inline-flex' : 'none';
+        btn.title = tip;
+        btn.setAttribute('aria-label', tip);
+        const cntEl = btn.querySelector('.hdr-timer-cnt');
+        if (cntEl) cntEl.textContent = count >= 2 ? String(count) : '';
+      });
+    };
+
+    (function initWifiIndicator() {
+      let initial = (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') ? navigator.onLine : true;
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getWifiState === 'function') {
+        try {
+          const parsed = JSON.parse(window.MandoNative.getWifiState() || '{}');
+          if (parsed && typeof parsed.connected === 'boolean') initial = parsed.connected;
+        } catch (e) {}
+      }
+      renderWifiIndicator(initial);
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', function () {
+          if (!IS_NATIVE_APK) renderWifiIndicator(true);
+        });
+        window.addEventListener('offline', function () {
+          if (!IS_NATIVE_APK) renderWifiIndicator(false);
+        });
+      }
+    })();
+
+    (function initRemoteClientIndicator() {
+      let initial = false;
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getRemoteClientState === 'function') {
+        try {
+          const parsed = JSON.parse(window.MandoNative.getRemoteClientState() || '{}');
+          if (parsed && typeof parsed.connected === 'boolean') initial = parsed.connected;
+        } catch (e) {}
+      }
+      renderRemoteClientIndicator(initial);
+    })();
+
+    (function initHeaderMiniClock() {
+      updateHeaderMiniClock(true);
+      setInterval(function () { updateHeaderMiniClock(false); }, 10000);
+    })();
     function showBatteryAlert(tier, msg, autoDismissMs) {
       const banner = document.getElementById('battAlertBanner');
       const msgEl = document.getElementById('battAlertMsg');
@@ -1226,6 +1519,7 @@
 
       battAlertState.prevPct = p;
       battAlertState.prevCharging = chg;
+      updateHeaderAlertIndicator();
     }
 
     const BATT_TEMP_CFG_KEY = 'mando_batt_temp_alerts_v1';
@@ -1305,6 +1599,7 @@
       battTempAlertState.activeTier = '';
       var banner = document.getElementById('battTempAlertBanner');
       if (banner) banner.classList.remove('show', 'warn', 'crit');
+      updateHeaderAlertIndicator();
     };
 
     function evaluateBatteryTempAlerts(details) {
@@ -1351,6 +1646,7 @@
           nativeVibrate('low20', [240, 120, 240]);
         }
       }
+      updateHeaderAlertIndicator();
     }
 
     window.applyPhoneBattTempAlertConfig = function (cfg) {
@@ -1366,6 +1662,7 @@
       if (isBatteryHealthModalOpen()) {
         renderBatteryHealthModal(battDetailsState);
       }
+      updateHeaderAlertIndicator();
     };
 
     let battDetailsState = {
@@ -1600,6 +1897,7 @@
       details.isNative = true;
       battDetailsState = details;
       evaluateBatteryTempAlerts(details);
+      updateHeaderAlertIndicator();
       if (isBatteryHealthModalOpen()) {
         renderBatteryHealthModal(details);
       }
@@ -2302,6 +2600,7 @@
         if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
         if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
         if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
+        updateHeaderMiniClock(true);
       }
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
@@ -2488,15 +2787,17 @@
     }
 
     function updateMicUI(muted) {
+      const m = !!muted;
       const btn = document.getElementById('micBtn');
       const lbl = document.getElementById('micLabel');
-      if (muted) {
+      if (m) {
         if (btn) btn.classList.add('active-mute');
         if (lbl) lbl.textContent = 'Mic Silenc.';
       } else {
         if (btn) btn.classList.remove('active-mute');
         if (lbl) lbl.textContent = 'Mute Mic';
       }
+      renderHeaderMicMuteIndicator(m);
     }
 
     function onVolInput(val) {
@@ -2543,6 +2844,7 @@
       if (railMute) railMute.classList.toggle('muted', m);
       const vmBtn = document.getElementById('btn-volmute');
       if (vmBtn) vmBtn.classList.toggle('active-mute', m);
+      renderHeaderSpkMuteIndicator(m);
     }
 
     function fmtTime(sec) {
@@ -2605,7 +2907,10 @@
     document.addEventListener('fullscreenchange', updateFsHint);
     document.addEventListener('visibilitychange', () => {
       syncWeatherAnimState();
-      if (document.visibilityState === 'visible') enterFullscreenAndWakeLock();
+      if (document.visibilityState === 'visible') {
+        updateHeaderMiniClock(true);
+        enterFullscreenAndWakeLock();
+      }
     });
     updateFsHint();
 
@@ -2721,6 +3026,7 @@
 
     function renderPage0Stats(d) {
       if (!d) return;
+      renderBluetoothBatteryPills(d.btBatteries);
       const fpsEl = document.getElementById('fpsVal');
       const ftEl = document.getElementById('ftVal');
       const badge = document.getElementById('fpsBadge');
@@ -3496,6 +3802,13 @@
       if (typeof updateDemoBadge === 'function') updateDemoBadge(!!d.demoMode);
       if (typeof trackPostGameSession === 'function') trackPostGameSession(d);
       if (typeof checkHardwareAlerts === 'function') checkHardwareAlerts(d);
+      if (d.audio) {
+        renderHeaderAudioMuteIndicators(!!d.audio.micMuted, !!d.audio.muted);
+      } else {
+        renderHeaderAudioMuteIndicators(false, false);
+      }
+      renderHeaderDiscordIndicator(d.discord);
+      updateHeaderAlertIndicator(false);
       syncRunningGamesOrder(d.runningGames);
       if (typeof updateLauncherIndicators === 'function' && d.apps) updateLauncherIndicators(d.apps);
       if (typeof updateRunningGameIndicators === 'function') updateRunningGameIndicators(d.runningGames);
@@ -3667,6 +3980,9 @@
             stopMediaClockLoop();
             closeSse();
             renderBluetoothBatteryPills([]);
+            renderHeaderAudioMuteIndicators(false, false);
+            renderHeaderDiscordIndicator(null);
+            updateHeaderAlertIndicator(true);
             if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
             if (typeof syncPipAvailability === 'function') syncPipAvailability(false);
             setConnStatusUI(false, false);
@@ -3681,6 +3997,10 @@
             setConnStatusUI(false, false);
           }
         } else {
+          renderBluetoothBatteryPills([]);
+          renderHeaderAudioMuteIndicators(false, false);
+          renderHeaderDiscordIndicator(null);
+          updateHeaderAlertIndicator(true);
           setConnStatusUI(false, false);
         }
       } finally {

@@ -39,6 +39,7 @@ public class AcTimerReceiver extends BroadcastReceiver {
                             MandoBridge.PREFS_NAME, Context.MODE_PRIVATE);
 
                     boolean found = false;
+                    String target = "ac";
                     boolean powerOn = false;
                     int mode = 1;
                     int temp = 24;
@@ -57,6 +58,7 @@ public class AcTimerReceiver extends BroadcastReceiver {
                                 if (timerId.equals(obj.optString("id", ""))) {
                                     if (!found) {
                                         found = true;
+                                        target = obj.optString("target", "ac");
                                         powerOn = "on".equalsIgnoreCase(obj.optString("action", "off"));
                                         mode = obj.optInt("mode", 1);
                                         temp = obj.optInt("temp", 24);
@@ -93,6 +95,11 @@ public class AcTimerReceiver extends BroadcastReceiver {
                     }
 
                     if (!found) {
+                        return;
+                    }
+
+                    if ("tv".equalsIgnoreCase(target)) {
+                        MandoBridge.sendTvAutoPowerStatic(appCtx, powerOn ? "on" : "off");
                         return;
                     }
 

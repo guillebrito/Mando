@@ -1034,9 +1034,11 @@
       });
     }
 
+    let irTimerTarget = 'ac';
     let acTimerAction = 'off';
     let acTimerMinutes = 60;
     let acTimerUiInterval = null;
+    let headerTimerBgInterval = null;
 
     function fmtAcTimerDuration(mins) {
       const m = Math.max(0, Math.round(mins));
@@ -1063,13 +1065,19 @@
       return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
     }
 
-    function readNativeAcTimerState() {
-      var empty = { active: false, count: 0, timers: [], triggerAt: 0, remainingSec: 0, action: 'off' };
-      if (!IS_NATIVE_APK || typeof window.MandoNative.getAcTimerState !== 'function') {
-        return empty;
-      }
+    function readNativeIrTimersState() {
+      var empty = {
+        active: false, count: 0, acCount: 0, tvCount: 0,
+        timers: [], acSoonest: null, tvSoonest: null,
+        triggerAt: 0, remainingSec: 0, action: 'off', target: 'ac'
+      };
+      if (!IS_NATIVE_APK || !window.MandoNative) return empty;
+      const fn = (typeof window.MandoNative.getIrTimersState === 'function')
+        ? window.MandoNative.getIrTimersState
+        : (typeof window.MandoNative.getAcTimerState === 'function' ? window.MandoNative.getAcTimerState : null);
+      if (!fn) return empty;
       try {
-        const raw = window.MandoNative.getAcTimerState();
+        const raw = fn.call(window.MandoNative);
         const st = JSON.parse(raw || '{}');
         if (!st || typeof st !== 'object') return empty;
         const now = Date.now();
@@ -1080,9 +1088,11 @@
             if (!t || typeof t !== 'object') continue;
             const trig = Number(t.triggerAt) || 0;
             if (trig <= now) continue;
+            const tgt = (String(t.target || 'ac').toLowerCase() === 'tv') ? 'tv' : 'ac';
             timers.push({
               id: String(t.id || ('t_' + i + '_' + trig)),
               reqCode: Number(t.reqCode) || 0,
+              target: tgt,
               triggerAt: trig,
               remainingSec: Math.max(0, Math.floor((trig - now) / 1000)),
               action: (String(t.action || 'off').toLowerCase() === 'on') ? 'on' : 'off',
@@ -1098,9 +1108,11 @@
           timers.sort(function (a, b) { return a.triggerAt - b.triggerAt; });
         } else if (st.active && Number(st.triggerAt) > now) {
           const trig = Number(st.triggerAt) || 0;
+          const tgt = (String(st.target || 'ac').toLowerCase() === 'tv') ? 'tv' : 'ac';
           timers.push({
             id: String(st.id || ('legacy_' + trig)),
             reqCode: Number(st.reqCode) || 0,
+            target: tgt,
             triggerAt: trig,
             remainingSec: Math.max(0, Math.floor((trig - now) / 1000)),
             action: (String(st.action || 'off').toLowerCase() === 'on') ? 'on' : 'off',
@@ -1114,11 +1126,26 @@
           });
         }
         if (timers.length === 0) return empty;
+        let acCount = 0, tvCount = 0, acSoonest = null, tvSoonest = null;
+        for (let i = 0; i < timers.length; i++) {
+          if (timers[i].target === 'tv') {
+            tvCount++;
+            if (!tvSoonest) tvSoonest = timers[i];
+          } else {
+            acCount++;
+            if (!acSoonest) acSoonest = timers[i];
+          }
+        }
         const soonest = timers[0];
         return {
           active: true,
           count: timers.length,
+          acCount: acCount,
+          tvCount: tvCount,
+          acSoonest: acSoonest,
+          tvSoonest: tvSoonest,
           timers: timers,
+          target: soonest.target,
           triggerAt: soonest.triggerAt,
           remainingSec: soonest.remainingSec,
           action: soonest.action
@@ -1128,9 +1155,16 @@
       }
     }
 
+    function readNativeAcTimerState() {
+      return readNativeIrTimersState();
+    }
+
     function fmtAcTimerModeSummary(t) {
       if (!t) return '';
-      if (t.action === 'off') return 'Apagar equipo';
+      if (t.target === 'tv') {
+        return t.action === 'on' ? 'Encender TV Philips' : 'Apagar TV Philips';
+      }
+      if (t.action === 'off') return 'Apagar aire';
       let modeTxt = '';
       if (typeof t.mode === 'number' || /^\d+$/.test(String(t.mode))) {
         modeTxt = AC_MODE_NAMES[Number(t.mode)] || 'Frío';
@@ -1172,7 +1206,7 @@
       if (txt) {
         txt.textContent = count === 1
           ? '1 timer programado'
-          : (count + ' timers programados (máx. 6)');
+          : (count + ' timers programados (máx. 10)');
       }
       if (cancelAllBtn) {
         cancelAllBtn.style.display = count >= 2 ? '' : 'none';
@@ -1183,8 +1217,11 @@
       for (let i = 0; i < st.timers.length; i++) {
         const t = st.timers[i];
         const isOn = t.action === 'on';
+        const isTv = t.target === 'tv';
         const actCls = isOn ? 'is-on' : 'is-off';
         const actLbl = isOn ? 'ON' : 'OFF';
+        const tgtCls = isTv ? 'is-tv' : 'is-ac';
+        const tgtLbl = isTv ? 'TV' : 'AIRE';
         const summary = fmtAcTimerModeSummary(t);
         const safeId = escMd(t.id);
         htmlParts.push(
@@ -1193,6 +1230,7 @@
               '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>' +
               '<span>' + actLbl + '</span>' +
             '</span>' +
+            '<span class="ac-timer-row-target ' + tgtCls + '">' + tgtLbl + '</span>' +
             '<div class="ac-timer-row-info">' +
               '<div class="ac-timer-row-top">' +
                 '<span class="ac-timer-row-clock">' + escMd(fmtAcClock(t.triggerAt)) + '</span>' +
@@ -1212,28 +1250,49 @@
       });
     }
 
-    function refreshAcTimerBadge() {
-      const btn = document.getElementById('acTimerOpenBtn');
-      const st = readNativeAcTimerState();
-      if (btn) {
-        btn.classList.remove('is-armed-off', 'is-armed-on');
-        if (st.active && st.count > 0) {
-          const isOff = st.action !== 'on';
-          btn.classList.add(isOff ? 'is-armed-off' : 'is-armed-on');
-          if (st.count >= 2) {
-            btn.textContent = st.count + ' Timers';
-          } else {
-            const minsLeft = Math.max(1, Math.ceil((st.remainingSec || 0) / 60));
-            const shortLbl = minsLeft >= 60
-              ? (Math.floor(minsLeft / 60) + 'h' + (minsLeft % 60 > 0 ? (minsLeft % 60) : ''))
-              : (minsLeft + 'm');
-            btn.textContent = (isOff ? 'Apagar ' : 'Prender ') + shortLbl;
-          }
+    function applySingleTimerBtn(btn, count, soonest) {
+      if (!btn) return;
+      btn.classList.remove('is-armed-off', 'is-armed-on');
+      if (count > 0 && soonest) {
+        const isOff = soonest.action !== 'on';
+        btn.classList.add(isOff ? 'is-armed-off' : 'is-armed-on');
+        if (count >= 2) {
+          btn.textContent = count + ' Timers';
         } else {
-          btn.textContent = 'Timer';
+          const minsLeft = Math.max(1, Math.ceil((soonest.remainingSec || 0) / 60));
+          const shortLbl = minsLeft >= 60
+            ? (Math.floor(minsLeft / 60) + 'h' + (minsLeft % 60 > 0 ? (minsLeft % 60) : ''))
+            : (minsLeft + 'm');
+          btn.textContent = (isOff ? 'Apagar ' : 'Prender ') + shortLbl;
         }
+      } else {
+        btn.textContent = 'Timer';
       }
+    }
+
+    function syncHeaderTimerBgLoop(hasActiveTimers) {
+      if (hasActiveTimers) {
+        if (!headerTimerBgInterval) {
+          headerTimerBgInterval = setInterval(function () {
+            if ((typeof appHidden !== 'undefined' && appHidden) || document.hidden) return;
+            refreshAcTimerBadge();
+          }, 10000);
+        }
+      } else if (headerTimerBgInterval) {
+        clearInterval(headerTimerBgInterval);
+        headerTimerBgInterval = null;
+      }
+    }
+
+    function refreshAcTimerBadge() {
+      const st = readNativeIrTimersState();
+      applySingleTimerBtn(document.getElementById('acTimerOpenBtn'), st.acCount, st.acSoonest);
+      applySingleTimerBtn(document.getElementById('tvTimerOpenBtn'), st.tvCount, st.tvSoonest);
       renderAcTimersList(st);
+      if (typeof window.updateHeaderTimerBadges === 'function') {
+        window.updateHeaderTimerBadges(st);
+      }
+      syncHeaderTimerBgLoop(st.count > 0);
     }
 
     function startAcTimerUiTick() {
@@ -1258,6 +1317,17 @@
     }
 
     function renderAcTimerModal() {
+      const isTv = irTimerTarget === 'tv';
+      const titleEl = document.getElementById('irTimerModalTitle');
+      if (titleEl) titleEl.textContent = 'Temporizadores · IR';
+      document.querySelectorAll('#acTimerModal [data-timer-target]').forEach(el => {
+        el.classList.toggle('active', el.getAttribute('data-timer-target') === irTimerTarget);
+      });
+      const offBtn = document.getElementById('irTimerActOffBtn');
+      const onBtn = document.getElementById('irTimerActOnBtn');
+      if (offBtn) offBtn.textContent = isTv ? 'Apagar TV' : 'Apagar aire';
+      if (onBtn) onBtn.textContent = isTv ? 'Encender TV' : 'Encender aire';
+
       document.querySelectorAll('#acTimerModal [data-timer-act]').forEach(el => {
         el.classList.toggle('active', el.getAttribute('data-timer-act') === acTimerAction);
       });
@@ -1272,16 +1342,30 @@
       if (eta) eta.textContent = '→ ' + fmtAcClock(Date.now() + acTimerMinutes * 60000);
       if (confirmBtn) {
         confirmBtn.classList.toggle('is-off', acTimerAction === 'off');
-        confirmBtn.textContent = (acTimerAction === 'off' ? 'Agregar apagado (' : 'Agregar encendido (') + durTxt + ')';
+        const tgtWord = isTv ? 'TV' : 'aire';
+        confirmBtn.textContent = (acTimerAction === 'off' ? 'Agregar apagado ' : 'Agregar encendido ') + tgtWord + ' (' + durTxt + ')';
       }
       refreshAcTimerBadge();
     }
 
-    function openAcTimerModal() {
+    function setIrTimerTarget(target) {
+      irTimerTarget = (target === 'tv') ? 'tv' : 'ac';
+      renderAcTimerModal();
+    }
+
+    function openIrTimerModal(target) {
+      const st = readNativeIrTimersState();
+      if (target === 'tv') irTimerTarget = 'tv';
+      else if (target === 'ac') irTimerTarget = 'ac';
+      else irTimerTarget = (st.acCount === 0 && st.tvCount > 0) ? 'tv' : 'ac';
       renderAcTimerModal();
       const modal = document.getElementById('acTimerModal');
       if (modal) modal.classList.add('open');
       startAcTimerUiTick();
+    }
+
+    function openAcTimerModal() {
+      openIrTimerModal('ac');
     }
 
     function closeAcTimerModal() {
@@ -1305,26 +1389,37 @@
     }
 
     function confirmAcTimer() {
-      if (!IS_NATIVE_APK || typeof window.MandoNative.setAcTimer !== 'function') {
+      const isTv = irTimerTarget === 'tv';
+      if (!IS_NATIVE_APK || !window.MandoNative) {
         showToast('Disponible solo en la App Android (IR)');
         return;
       }
-      const curState = readNativeAcTimerState();
-      if (curState.count >= 6) {
-        showToast('Máximo 6 timers simultáneos', 'warn');
+      if (isTv && typeof window.MandoNative.setTvTimer !== 'function') {
+        showToast('Actualizá la app para timers de TV');
+        return;
+      }
+      if (!isTv && typeof window.MandoNative.setAcTimer !== 'function') {
+        showToast('Disponible solo en la App Android (IR)');
+        return;
+      }
+      const curState = readNativeIrTimersState();
+      if (curState.count >= 10) {
+        showToast('Máximo 10 timers simultáneos', 'warn');
         return;
       }
       try {
-        const raw = window.MandoNative.setAcTimer(
-          acTimerAction, acTimerMinutes,
-          acState.mode, acState.temp, acState.fan,
-          !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
-        );
+        const raw = isTv
+          ? window.MandoNative.setTvTimer(acTimerAction, acTimerMinutes)
+          : window.MandoNative.setAcTimer(
+              acTimerAction, acTimerMinutes,
+              acState.mode, acState.temp, acState.fan,
+              !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
+            );
         const res = JSON.parse(raw || '{}');
         if (res && res.ok) {
           nativeVibrate('default', [35]);
           const verb = acTimerAction === 'on' ? 'Encender' : 'Apagar';
-          showToast('Timer: ' + verb + ' aire a las ' + fmtAcClock(res.triggerAt));
+          showToast('Timer: ' + verb + (isTv ? ' TV a las ' : ' aire a las ') + fmtAcClock(res.triggerAt));
           renderAcTimerModal();
         } else {
           showToast((res && res.message) ? res.message : 'No se pudo programar el timer');
@@ -1358,9 +1453,15 @@
     }
 
     function cancelAllAcTimersUi() {
-      if (!IS_NATIVE_APK || typeof window.MandoNative.cancelAcTimer !== 'function') return;
+      if (!IS_NATIVE_APK || !window.MandoNative) return;
       try {
-        window.MandoNative.cancelAcTimer();
+        if (typeof window.MandoNative.cancelIrTimersByTarget === 'function') {
+          window.MandoNative.cancelIrTimersByTarget('all');
+        } else if (typeof window.MandoNative.cancelAcTimer === 'function') {
+          window.MandoNative.cancelAcTimer();
+        } else {
+          return;
+        }
         nativeVibrate('default', [25]);
         showToast('Todos los timers cancelados');
         renderAcTimerModal();
@@ -1383,6 +1484,14 @@
       clearInterval(acTimerUiInterval);
       acTimerUiInterval = null;
     }
+
+    (function initHeaderTimerSync() {
+      if (typeof document === 'undefined') return;
+      refreshAcTimerBadge();
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) refreshAcTimerBadge();
+      });
+    })();
 
     function pulseIrBtn(btnEl) {
       if (!btnEl) return;

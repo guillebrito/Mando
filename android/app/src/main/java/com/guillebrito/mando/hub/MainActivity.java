@@ -15,7 +15,9 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.ConnectivityManager;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -98,6 +100,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long lastUserTouchMs = 0L;
     private volatile String pendingVoiceSource = "manual";
     private boolean batteryReceiverRegistered = false;
+    private boolean wifiReceiverRegistered = false;
     private boolean powerReceiverRegistered = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
@@ -209,6 +212,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     };
 
+    private final BroadcastReceiver wifiReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (bridge != null) {
+                bridge.pushWifiStateToWebView();
+            }
+        }
+    };
+
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -315,6 +327,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 pushStickyBatteryState();
+                if (bridge != null) {
+                    bridge.pushWifiStateToWebView();
+                    bridge.pushRemoteClientStateToWebView();
+                }
             }
         });
 
@@ -682,6 +698,18 @@ public class MainActivity extends Activity implements SensorEventListener {
                 bridge.pushBatteryToWebView(sticky);
             }
         }
+        if (!wifiReceiverRegistered) {
+            IntentFilter wifiFilter = new IntentFilter();
+            wifiFilter.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
+            wifiFilter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+            wifiFilter.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+            registerLocalReceiver(wifiReceiver, wifiFilter);
+            wifiReceiverRegistered = true;
+        }
+        if (bridge != null) {
+            bridge.pushWifiStateToWebView();
+            bridge.pushRemoteClientStateToWebView();
+        }
         syncProximitySensor();
         syncLightSensor();
         if (lightRegistered && lightLastRawLux >= 0f && !inStandbyBlackout && bridge != null) {
@@ -711,6 +739,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             } catch (Exception ignored) {
             }
             batteryReceiverRegistered = false;
+        }
+        if (wifiReceiverRegistered) {
+            try {
+                unregisterReceiver(wifiReceiver);
+            } catch (Exception ignored) {
+            }
+            wifiReceiverRegistered = false;
         }
         if (webView != null) {
             webView.onPause();
@@ -1114,6 +1149,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             } catch (Exception ignored) {
             }
             batteryReceiverRegistered = false;
+        }
+        if (wifiReceiverRegistered) {
+            try {
+                unregisterReceiver(wifiReceiver);
+            } catch (Exception ignored) {
+            }
+            wifiReceiverRegistered = false;
         }
         if (powerReceiverRegistered) {
             try {
