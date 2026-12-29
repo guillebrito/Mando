@@ -397,7 +397,7 @@
       }
     }
 
-    ['connBadge1', 'connBadge2'].forEach(id => {
+    ['connBadge1', 'connBadge2', 'connBadge3'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('conn-badge-clickable');
     });
@@ -846,6 +846,7 @@
       if (lastStatsData) {
         if (idx === 0 && typeof renderPage0Stats === 'function') renderPage0Stats(lastStatsData);
         else if (idx === 1 && typeof renderPage1Stats === 'function') renderPage1Stats(lastStatsData);
+        else if (idx === 2) renderBluetoothBatteryPills(lastStatsData.btBatteries);
         else if (idx === 3 && typeof updatePipMediaUI === 'function') updatePipMediaUI(lastStatsData.media, lastStatsData.audio);
       }
       if (idx === 2) {
@@ -1088,17 +1089,19 @@
     }
 
     function renderBluetoothBatteryPills(list) {
-      const group = document.getElementById('btBattGroup');
-      if (!group) return;
+      const groups = ['btBattGroup', 'btBattGroup3']
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
+      if (!groups.length) return;
       const items = (!pcOfflineMode && Array.isArray(list))
         ? list.filter(dev => dev && typeof dev.battery === 'number' && isFinite(dev.battery) && dev.battery >= 0 && dev.battery <= 100)
         : [];
       if (!items.length) {
         if (lastBtBattGroupSig !== '') {
           lastBtBattGroupSig = '';
-          group.innerHTML = '';
+          groups.forEach(group => { group.innerHTML = ''; });
         }
-        group.style.display = 'none';
+        groups.forEach(group => { group.style.display = 'none'; });
         return;
       }
       const sig = items.map(dev => {
@@ -1107,30 +1110,32 @@
         const cat = String(dev.category || 'device').toLowerCase();
         return key + ':' + p + ':' + (dev.charging ? '1' : '0') + ':' + cat;
       }).join('|');
-      if (sig === lastBtBattGroupSig && group.style.display === 'inline-flex') return;
+      if (sig === lastBtBattGroupSig && groups.every(g => g.style.display === 'inline-flex')) return;
       lastBtBattGroupSig = sig;
-      group.innerHTML = '';
-      for (let i = 0; i < items.length; i++) {
-        const dev = items[i];
-        const p = Math.max(0, Math.min(100, Math.round(Number(dev.battery))));
-        const chg = !!dev.charging;
-        const cat = String(dev.category || 'device').toLowerCase();
-        const catSvg = BT_PILL_ICONS[cat] || BT_PILL_ICONS.device;
-        const devName = String(dev.name || 'Bluetooth');
-        const pill = document.createElement('span');
-        pill.className = 'batt-pill bt-batt-pill' + getBatteryPillStateClass(p, chg);
-        pill.setAttribute('role', 'button');
-        pill.setAttribute('tabindex', '0');
-        pill.title = devName + ' · ' + p + '%';
-        pill.setAttribute('aria-label', devName + ' ' + p + '%');
-        pill.innerHTML = buildBatteryPillInnerHtml(p, chg, catSvg);
-        pill.onclick = function (ev) {
-          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-          if (typeof openBluetoothModal === 'function') openBluetoothModal();
-        };
-        group.appendChild(pill);
-      }
-      group.style.display = 'inline-flex';
+      groups.forEach(group => {
+        group.innerHTML = '';
+        for (let i = 0; i < items.length; i++) {
+          const dev = items[i];
+          const p = Math.max(0, Math.min(100, Math.round(Number(dev.battery))));
+          const chg = !!dev.charging;
+          const cat = String(dev.category || 'device').toLowerCase();
+          const catSvg = BT_PILL_ICONS[cat] || BT_PILL_ICONS.device;
+          const devName = String(dev.name || 'Bluetooth');
+          const pill = document.createElement('span');
+          pill.className = 'batt-pill bt-batt-pill' + getBatteryPillStateClass(p, chg);
+          pill.setAttribute('role', 'button');
+          pill.setAttribute('tabindex', '0');
+          pill.title = devName + ' · ' + p + '%';
+          pill.setAttribute('aria-label', devName + ' ' + p + '%');
+          pill.innerHTML = buildBatteryPillInnerHtml(p, chg, catSvg);
+          pill.onclick = function (ev) {
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            if (typeof openBluetoothModal === 'function') openBluetoothModal();
+          };
+          group.appendChild(pill);
+        }
+        group.style.display = 'inline-flex';
+      });
     }
 
     function showBatteryAlert(tier, msg, autoDismissMs) {
@@ -3409,13 +3414,16 @@
     function setConnStatusUI(connected, afterburner) {
       const dot1 = document.getElementById('connDot');
       const dot2 = document.getElementById('connDot2');
+      const dot3 = document.getElementById('connDot3');
       const txt1 = document.getElementById('connText');
       const txt2 = document.getElementById('connText2');
       const badge1 = document.getElementById('connBadge1');
       const badge2 = document.getElementById('connBadge2');
+      const badge3 = document.getElementById('connBadge3');
       if (connected) {
         if (dot1) dot1.className = 'status-dot';
         if (dot2) dot2.className = 'status-dot';
+        if (dot3) dot3.className = 'status-dot';
         if (txt1) {
           txt1.textContent = afterburner ? 'AB + LIVE' : 'LIVE';
           txt1.style.display = '';
@@ -3432,9 +3440,14 @@
           badge2.classList.remove('is-disconnected');
           badge2.title = 'Conectado por USB';
         }
+        if (badge3) {
+          badge3.classList.remove('is-disconnected');
+          badge3.title = 'Conectado por USB';
+        }
       } else {
         if (dot1) dot1.className = 'status-dot err';
         if (dot2) dot2.className = 'status-dot err';
+        if (dot3) dot3.className = 'status-dot err';
         if (txt1) {
           txt1.textContent = '';
           txt1.style.display = 'none';
@@ -3450,6 +3463,10 @@
         if (badge2) {
           badge2.classList.add('is-disconnected');
           badge2.title = 'Desconectado · Tocá para reconectar';
+        }
+        if (badge3) {
+          badge3.classList.add('is-disconnected');
+          badge3.title = 'Desconectado · Tocá para reconectar';
         }
       }
     }
@@ -3573,6 +3590,8 @@
           renderPage0Stats(d);
         } else if (currentPageIdx === 1) {
           renderPage1Stats(d);
+        } else if (currentPageIdx === 2) {
+          renderBluetoothBatteryPills(d.btBatteries);
         } else if (currentPageIdx === 3 && typeof updatePipMediaUI === 'function') {
           updatePipMediaUI(d.media, d.audio);
         }

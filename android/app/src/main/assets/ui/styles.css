@@ -1475,14 +1475,21 @@
       justify-content: flex-end;
     }
 
-    .card-header.futbol-header {
-      height: auto;
-      min-height: 36px;
-      gap: 8px;
-      align-items: center;
-      padding-bottom: 6px;
+    .futbol-card {
+      gap: 6px;
     }
-    .futbol-header .futbol-tabs {
+
+    .futbol-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+      min-height: 34px;
+    }
+    .futbol-footer .futbol-tabs {
       flex: 1;
       min-width: 0;
       overflow-x: auto;
@@ -1490,9 +1497,24 @@
       gap: 6px;
       padding-right: 4px;
     }
-    .futbol-header .hdr-right-group {
+    .futbol-footer .hdr-right-group {
       flex-shrink: 0;
       gap: 6px;
+    }
+    .futbol-footer .f-tab {
+      min-height: 28px;
+      padding: 3px 9px;
+      font-size: 10.5px;
+    }
+    .futbol-footer .auto-rot-btn,
+    .futbol-footer .restore-matches-btn {
+      height: 28px;
+      min-height: 28px;
+      min-width: 28px;
+    }
+    .futbol-footer .auto-rot-btn {
+      width: 28px;
+      font-size: 15px;
     }
 
     .batt-pill {
@@ -6896,6 +6918,48 @@
 .th-tier-badge.medium { background: var(--status-warn-bg); color: var(--status-warn); }
 .th-tier-badge.high { background: var(--status-error-bg); color: var(--status-error); }
 @media (max-height: 360px) {
+  .futbol-card {
+    gap: 5px;
+  }
+  .futbol-footer {
+    padding-top: 5px;
+    min-height: 31px;
+  }
+  .futbol-footer .f-tab {
+    min-height: 26px;
+    padding: 2px 8px;
+    font-size: 10px;
+  }
+  .futbol-footer .auto-rot-btn,
+  .futbol-footer .restore-matches-btn {
+    height: 26px;
+    min-height: 26px;
+    min-width: 26px;
+  }
+  .futbol-footer .auto-rot-btn {
+    width: 26px;
+    font-size: 14px;
+  }
+  .futbol-card .match-list {
+    gap: 5px;
+  }
+  .futbol-card .match-item {
+    flex: 0 0 max(46px, calc((100% - 25px) / 6));
+    padding: 4px 10px;
+    gap: 2px;
+  }
+  .futbol-card .m-logo {
+    width: 18px;
+    height: 18px;
+  }
+  .futbol-card .m-team {
+    font-size: 11.5px;
+  }
+  .futbol-card .m-score {
+    font-size: 13.5px;
+    padding: 1px 8px;
+    min-width: 52px;
+  }
   .torneos-grid {
     grid-template-rows: none;
     grid-auto-rows: minmax(58px, auto);

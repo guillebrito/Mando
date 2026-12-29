@@ -1208,12 +1208,7 @@
             <div>
               <span class="clock-hm" id="clockHM">--:--</span><span class="clock-sec" id="clockSec">00</span>
             </div>
-            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
-              <div class="hdr-right-group" style="gap:5px;">
-                <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
-              </div>
-              <div class="clock-date" id="clockDate">---</div>
-            </div>
+            <div class="clock-date" id="clockDate">---</div>
           </div>
 
           <div class="weather-now" onclick="openHourlyModal()" title="Ver pronóstico hora por hora">
@@ -1245,9 +1240,25 @@
           </div>
         </section>
 
-        <!-- COL 2: FUTBOL (4 TABS + AUTO ROTATE) -->
-        <section class="card">
-          <div class="card-header futbol-header">
+        <!-- COL 2: FUTBOL (TOP BAR + MATCHES/TORNEOS + BOTTOM TABS) -->
+        <section class="card futbol-card">
+          <div class="card-header">
+            <span class="tag">La pelotita</span>
+            <div class="hdr-right-group">
+              <div class="bt-batt-group" id="btBattGroup3" aria-label="Baterías Bluetooth"></div>
+              <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              <div id="connBadge3" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
+                <span class="status-dot" id="connDot3"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="match-list" id="matchList">
+            <div class="sk-stack" style="grid-column:1/-1; grid-row:1/-1; margin:auto; width:min(100%, 360px);"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>
+          </div>
+          <div class="torneos-view" id="torneosView" style="display:none;"></div>
+
+          <div class="futbol-footer">
             <div class="futbol-tabs" id="futbolTabs">
               <button class="f-tab active" data-tab="arg" onclick="selectFutbolTab('arg', true)">ARG</button>
               <button class="f-tab tab-boca" data-tab="boca" onclick="selectFutbolTab('boca', true)">LOS MÁS GRANDES</button>
@@ -1261,11 +1272,6 @@
               <button class="auto-rot-btn" id="autoRotBtn" onclick="toggleAutoRotate()" title="Rotación automática">↻</button>
             </div>
           </div>
-
-          <div class="match-list" id="matchList">
-            <div class="sk-stack" style="grid-column:1/-1; grid-row:1/-1; margin:auto; width:min(100%, 360px);"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>
-          </div>
-          <div class="torneos-view" id="torneosView" style="display:none;"></div>
         </section>
       </div>
     </div>
