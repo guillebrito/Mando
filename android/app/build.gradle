@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.guillebrito.pcmonitor'
+    namespace 'com.guillebrito.mando.hub'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.guillebrito.pcmonitor"
+        applicationId "com.guillebrito.mando.hub"
         minSdk 24
         targetSdk 34
         versionCode 1

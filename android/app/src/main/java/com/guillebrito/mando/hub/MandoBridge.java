@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor;
+package com.guillebrito.mando.hub;
 
 import android.Manifest;
 import android.app.Activity;
@@ -58,11 +58,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
 /**
- * JavascriptInterface exposed to WebView as window.PCMonitorNative.
+ * JavascriptInterface exposed to WebView as window.MandoNative.
  */
-public class PCMonitorBridge {
+public class MandoBridge {
 
-    static final String PREFS_NAME = "pcmonitor_prefs";
+    static final String PREFS_NAME = "mando_hub_prefs";
     private static final String KEY_BRIGHTNESS = "screen_brightness";
     private static final String KEY_AUTO_BRIGHT_SCALE = "auto_brightness_scale";
     private static final String KEY_DISCONNECT_SLEEP = "disconnect_sleep_sec";
@@ -98,7 +98,7 @@ public class PCMonitorBridge {
     static final Object acStateLock = new Object();
     private static final int AC_TIMER_REQ_CODE = 4071;
     private static final String USB_SERVER_URL = "http://127.0.0.1:8080";
-    private static final String USER_AGENT = "PCMonitor-Android/1.0";
+    private static final String USER_AGENT = "Mando-Android/1.0";
     private static final int MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
     private static final long[] PATTERN_LOW20 = new long[]{0, 260, 120, 260, 120, 360};
@@ -184,7 +184,7 @@ public class PCMonitorBridge {
         }
     };
 
-    public PCMonitorBridge(Activity activity, WebView webView) {
+    public MandoBridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.appContext = activity.getApplicationContext();
         this.webView = webView;
@@ -1021,7 +1021,7 @@ public class PCMonitorBridge {
                     try {
                         PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
                         if (pm != null) {
-                            wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pcmonitor:tv_ir_burst");
+                            wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mando:tv_ir_burst");
                             wl.setReferenceCounted(false);
                             wl.acquire(6500L);
                         }

@@ -12,7 +12,7 @@ using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
 using Windows.Foundation;
 
-namespace PCMonitor
+namespace Mando
 {
     public static class BluetoothManager
     {

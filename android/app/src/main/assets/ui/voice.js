@@ -1,13 +1,13 @@
     // ==================== VOICE COMMANDS (PHASE 1A · es-AR) ====================
-    const VOICE_PROX_KEY = 'pcmon_voice_proximity_v1';
-    const VOICE_DTAP_KEY = 'pcmon_voice_doubletap_v1';
+    const VOICE_PROX_KEY = 'mando_voice_proximity_v1';
+    const VOICE_DTAP_KEY = 'mando_voice_doubletap_v1';
     const VOICE_DTAP_MAX_MS = 380;
     const VOICE_DTAP_MOVE_PX = 32;
     const VOICE_DTAP_DEDUP_MS = 800;
     const VOICE_IGNORE_SELECTOR = 'button, a, input, select, #connBadge1, #connBadge2, .f-tab, .batt-pill, .hdr-voice-btn, .hdr-action-btn, .sess-open-btn, .restore-matches-btn, .auto-rot-btn';
 
     function isNativeVoiceSupported() {
-      return !!(IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.startVoiceCommand === 'function');
+      return !!(IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.startVoiceCommand === 'function');
     }
 
     function syncHeaderVoiceButtonsVisibility() {
@@ -64,9 +64,9 @@
     let voiceIsListening = false;
 
     function pushVoiceTriggersToNative() {
-      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.setVoiceTriggers === 'function') {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.setVoiceTriggers === 'function') {
         try {
-          window.PCMonitorNative.setVoiceTriggers(!!voiceProximityEnabled, !!voiceDoubleTapEnabled);
+          window.MandoNative.setVoiceTriggers(!!voiceProximityEnabled, !!voiceDoubleTapEnabled);
         } catch (e) {}
       }
     }
@@ -217,8 +217,8 @@
       voicePendingGamesSeq++;
       voiceIsListening = false;
       syncHeaderVoiceButtonsUI();
-      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.stopVoiceCommand === 'function') {
-        try { window.PCMonitorNative.stopVoiceCommand(); } catch (e) {}
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopVoiceCommand === 'function') {
+        try { window.MandoNative.stopVoiceCommand(); } catch (e) {}
       }
       if (voiceWebRec) {
         try { voiceWebRec.abort(); } catch (e) {}
@@ -321,7 +321,7 @@
       if (typeof sendIrTvCmd !== 'function') {
         return { ok: false, message: 'Control IR no disponible' };
       }
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.sendTvIr !== 'function') {
+      if (!IS_NATIVE_APK || !window.MandoNative || typeof window.MandoNative.sendTvIr !== 'function') {
         return { ok: false, message: 'Disponible solo en la App Android (IR)' };
       }
       sendIrTvCmd(cmd, null);
@@ -341,7 +341,7 @@
       }
       if (typeof saveAcState === 'function') saveAcState();
       if (typeof renderAcRemoteUI === 'function') renderAcRemoteUI();
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.sendAcGreeFull !== 'function') {
+      if (!IS_NATIVE_APK || !window.MandoNative || typeof window.MandoNative.sendAcGreeFull !== 'function') {
         return { ok: false, message: 'Disponible solo en la App Android (IR)' };
       }
       if (typeof transmitAcState === 'function') {
@@ -351,18 +351,18 @@
     }
 
     function scheduleVoiceAcTimer(action, totalMinutes) {
-      if (!IS_NATIVE_APK || !window.PCMonitorNative) {
+      if (!IS_NATIVE_APK || !window.MandoNative) {
         return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
       }
-      var nativeFn = (typeof window.PCMonitorNative.scheduleAcTimer === 'function')
+      var nativeFn = (typeof window.MandoNative.scheduleAcTimer === 'function')
         ? 'scheduleAcTimer'
-        : ((typeof window.PCMonitorNative.setAcTimer === 'function') ? 'setAcTimer' : '');
+        : ((typeof window.MandoNative.setAcTimer === 'function') ? 'setAcTimer' : '');
       if (!nativeFn) {
         return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
       }
       const mins = clampInt(totalMinutes, 1, 720);
       try {
-        const raw = window.PCMonitorNative[nativeFn](
+        const raw = window.MandoNative[nativeFn](
           action, mins,
           acState.mode, acState.temp, acState.fan,
           !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
@@ -384,12 +384,12 @@
     }
 
     function cancelVoiceAcTimer() {
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.cancelAcTimer !== 'function') {
+      if (!IS_NATIVE_APK || !window.MandoNative || typeof window.MandoNative.cancelAcTimer !== 'function') {
         return { ok: false, message: 'Timer disponible solo en App Android (IR)' };
       }
       try {
         const stBefore = (typeof readNativeAcTimerState === 'function') ? readNativeAcTimerState() : null;
-        window.PCMonitorNative.cancelAcTimer();
+        window.MandoNative.cancelAcTimer();
         if (typeof refreshAcTimerBadge === 'function') refreshAcTimerBadge();
         if (typeof renderAcTimerModal === 'function') renderAcTimerModal();
         const msg = (stBefore && stBefore.count >= 2)
@@ -1124,15 +1124,15 @@
     }
 
     function setVoiceFlashlight(wantOn) {
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.toggleFlashlight !== 'function') {
+      if (!IS_NATIVE_APK || !window.MandoNative || typeof window.MandoNative.toggleFlashlight !== 'function') {
         return { ok: false, message: 'Linterna disponible solo en App Android' };
       }
       try {
-        const hasState = typeof window.PCMonitorNative.isFlashlightOn === 'function';
-        const curOn = hasState ? !!window.PCMonitorNative.isFlashlightOn() : null;
+        const hasState = typeof window.MandoNative.isFlashlightOn === 'function';
+        const curOn = hasState ? !!window.MandoNative.isFlashlightOn() : null;
         if (wantOn === true && curOn === true) return { ok: true, message: 'Linterna ya encendida' };
         if (wantOn === false && curOn === false) return { ok: true, message: 'Linterna ya apagada' };
-        const nextOn = !!window.PCMonitorNative.toggleFlashlight();
+        const nextOn = !!window.MandoNative.toggleFlashlight();
         const btnEl = document.getElementById('btn-phone_flashlight');
         if (btnEl) btnEl.classList.toggle('is-open', nextOn);
         return { ok: true, message: nextOn ? 'Linterna encendida' : 'Linterna apagada' };
@@ -1425,8 +1425,8 @@
         return {
           matched: true,
           run: function () {
-            if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.enterStandbySleep === 'function') {
-              try { window.PCMonitorNative.enterStandbySleep(); } catch (e) {}
+            if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.enterStandbySleep === 'function') {
+              try { window.MandoNative.enterStandbySleep(); } catch (e) {}
               if (typeof window.__onStandbyBlackout === 'function') window.__onStandbyBlackout(true);
               return { ok: true, message: 'Pantalla en standby' };
             }
@@ -2171,9 +2171,9 @@
       if (voiceDangerTimer) {
         clearVoiceDangerCountdown();
       }
-      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.startVoiceCommand === 'function') {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.startVoiceCommand === 'function') {
         try {
-          window.PCMonitorNative.startVoiceCommand(src);
+          window.MandoNative.startVoiceCommand(src);
         } catch (e) {
           if (typeof showToast === 'function') showToast('Error al iniciar voz', 'error');
         }

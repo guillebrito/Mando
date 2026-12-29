@@ -5,7 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace PCMonitor
+namespace Mando
 {
     static class AppConfig
     {
@@ -909,7 +909,7 @@ namespace PCMonitor
         {
             lock (LogLock)
             {
-                LogPath = Path.Combine(baseDir, "pcmonitor.log");
+                LogPath = Path.Combine(baseDir, "mando.log");
             }
         }
 

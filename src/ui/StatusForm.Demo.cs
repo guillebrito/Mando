@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== TAB 3: SIMULADOR DEMO ====================
     partial class StatusForm : Form

@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     internal class DeckSelectionEventArgs : EventArgs
     {

@@ -1,10 +1,10 @@
-# PCMonitor
+# Mando
 
-**Tu celular Android convertido en la pantalla secundaria definitiva para tu escritorio.**
+**El centro de mando OLED para tu escritorio, tu pantalla secundaria y tu cuarto.**
 
-PCMonitor reúne monitoreo de hardware con actualización instantánea, una botonera personalizable, control de música, Discord, clima, fútbol en tiempo real, comandos de voz y control remoto infrarrojo en una interfaz **OLED** diseñada para vivir junto a tu monitor.
+Mando reúne **Mando Desktop** (Windows), **Mando Hub** (tu celular fijo conectado por USB) y **Mando Remote** (tu celular personal por Wi-Fi) para controlar hardware, juegos, música, Discord, clima, fútbol, agentes de IA, TV y aire acondicionado desde un solo ecosistema.
 
-![Botonera OLED de PCMonitor](docs/screenshots/phone-deck.png)
+![Botonera OLED de Mando Hub](docs/screenshots/phone-deck.png)
 
 ---
 
@@ -36,13 +36,13 @@ Seguí en tiempo real la actividad de tus agentes de Antigravity en una vista su
 
 ![Monitor de agentes de IA en vivo](docs/screenshots/phone-agents.png)
 
-### PCMonitor Remote (app compañera en tu celular personal)
-Controlá todo a distancia desde tu teléfono de uso diario en una interfaz vertical OLED pensada para una mano. Se descubre automáticamente por Wi-Fi a través del celular hub de escritorio —sin exponer tu PC a la red— y te permite manejar música, volumen y salidas de audio, **TV y Aire Acondicionado con temporizadores (incluso con la PC apagada)**, estado rápido del equipo y acciones de energía.
+### Mando Remote (app compañera en tu celular personal)
+Controlá todo a distancia desde tu teléfono de uso diario en una interfaz vertical OLED pensada para una mano. Se descubre automáticamente por Wi-Fi a través de **Mando Hub** —sin exponer tu PC a la red— y te permite manejar música, volumen y salidas de audio, **TV y Aire Acondicionado con temporizadores (incluso con la PC apagada)**, estado rápido del equipo y acciones de energía.
 
-### Panel de control para Windows
+### Mando Desktop (panel de control para Windows)
 Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz o el modo Demo desde un solo lugar.
 
-![Panel de control en Windows](docs/screenshots/pc-dashboard.png)
+![Panel de control de Mando Desktop](docs/screenshots/pc-dashboard.png)
 
 ---
 
@@ -65,18 +65,18 @@ Administrá la conexión por USB, personalizá la botonera mediante arrastrar y 
 
 1. **Descargá el proyecto** (botón verde *Code → Download ZIP* y descomprimilo, o usá `git clone`):
    ```powershell
-   git clone https://github.com/guillebrito/PCMonitor.git
-   cd PCMonitor
+   git clone https://github.com/guillebrito/Mando.git
+   cd Mando
    ```
-2. **Prepará el celular:**
+2. **Prepará el celular fijo (Mando Hub):**
    - En Android abrí **Ajustes → Acerca del teléfono** y tocá **7 veces** en *Número de compilación*.
    - Entrá a **Opciones de desarrollador**, activá **Depuración USB**, conectalo a la PC y aceptá el permiso en la pantalla.
-3. **Compilá e iniciá todo** desde PowerShell dentro de la carpeta `PCMonitor`:
+3. **Compilá e iniciá todo** desde PowerShell dentro de la carpeta `Mando`:
    ```powershell
-   # PC + APK Android instalado y abierto automáticamente
+   # Mando Desktop + Mando Hub instalado y abierto automáticamente
    powershell -ExecutionPolicy Bypass -File .\build.ps1 -Apk -Install -Run
 
-   # Opcional: compilar también la app compañera PCMonitor Remote
+   # Opcional: compilar también la app compañera Mando Remote
    powershell -ExecutionPolicy Bypass -File .\build.ps1 -RemoteApk
    ```
 
@@ -84,8 +84,8 @@ Administrá la conexión por USB, personalizá la botonera mediante arrastrar y 
 
 ## Primer uso (en 2 minutos)
 
-1. **Conectá ambos equipos:** enchufá tu celular por cable USB; al iniciar `PCMonitor.exe`, se vincula y se sincroniza automáticamente.
-2. **Abrí el panel de Windows:** buscá el ícono de **PCMonitor** en la bandeja del sistema (junto al reloj).
+1. **Conectá ambos equipos:** enchufá tu celular hub por cable USB; al iniciar `Mando.exe`, se vincula y se sincroniza automáticamente.
+2. **Abrí Mando Desktop:** buscá el ícono de **Mando** en la bandeja del sistema (junto al reloj).
 3. **Personalizalo a tu gusto:**
    - **Estado:** elegí tu **tema visual** (se sincroniza al instante con el celular) y el inicio automático con Windows.
    - **Botonera:** arrastrá botones para ordenarlos, sumá tus apps o accesos favoritos y elegí el tamaño de los íconos.

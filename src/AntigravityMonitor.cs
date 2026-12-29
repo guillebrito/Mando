@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace PCMonitor
+namespace Mando
 {
     static class AntigravityMonitor
     {
@@ -408,7 +408,7 @@ namespace PCMonitor
         private static string BuildDemoQueenJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-            list.Add(MakeDemoAgent("demo-queen", GetQueenDisplayName(), "coordinator", "queen", "design", "Editando styles.css", "PCMonitor", true));
+            list.Add(MakeDemoAgent("demo-queen", GetQueenDisplayName(), "coordinator", "queen", "design", "Editando styles.css", "Mando", true));
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 12400;
             demoTokens.Output = 3800;
@@ -426,13 +426,13 @@ namespace PCMonitor
         private static string BuildDemoSwarmJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-            list.Add(MakeDemoAgent("demo-coordinator", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "PCMonitor", true));
-            list.Add(MakeDemoAgent("demo-worker-design", "hive-dynamic-ui", "hive-dynamic-ui", "worker", "design", "Editando styles.css", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-worker-backend", "hive-roles-backend", "hive-roles-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-worker-android", "android-bridge", "android-bridge", "worker", "android", "Editando MainActivity.java", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-worker-verify", "verifier-round", "verifier-round", "worker", "verifying", "Verificando endpoints", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-worker-thinking", "thinking-scout", "thinking-scout", "worker", "thinking", "Pensando...", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-worker-secret", "secret-ops", "secret-ops", "worker", "secret", "Tarea secreta", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-coordinator", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "Mando", true));
+            list.Add(MakeDemoAgent("demo-worker-design", "hive-dynamic-ui", "hive-dynamic-ui", "worker", "design", "Editando styles.css", "Mando", false));
+            list.Add(MakeDemoAgent("demo-worker-backend", "hive-roles-backend", "hive-roles-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "Mando", false));
+            list.Add(MakeDemoAgent("demo-worker-android", "android-bridge", "android-bridge", "worker", "android", "Editando MainActivity.java", "Mando", false));
+            list.Add(MakeDemoAgent("demo-worker-verify", "verifier-round", "verifier-round", "worker", "verifying", "Verificando endpoints", "Mando", false));
+            list.Add(MakeDemoAgent("demo-worker-thinking", "thinking-scout", "thinking-scout", "worker", "thinking", "Pensando...", "Mando", false));
+            list.Add(MakeDemoAgent("demo-worker-secret", "secret-ops", "secret-ops", "worker", "secret", "Tarea secreta", "Mando", false));
 
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 48200;
@@ -451,10 +451,10 @@ namespace PCMonitor
         private static string BuildDemoStatesJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-            list.Add(MakeDemoAgent("demo-states-queen", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "PCMonitor", true));
-            list.Add(MakeDemoAgent("demo-states-error", "worker-error", "worker-error", "worker", "error", "Error / trabada", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-states-thinking", "worker-thinking", "worker-thinking", "worker", "thinking", "Pensando...", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-states-secret", "worker-secret", "worker-secret", "worker", "secret", "Tarea secreta", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-states-queen", GetQueenDisplayName(), "coordinator", "queen", "waiting", "Esperando obreras...", "Mando", true));
+            list.Add(MakeDemoAgent("demo-states-error", "worker-error", "worker-error", "worker", "error", "Error / trabada", "Mando", false));
+            list.Add(MakeDemoAgent("demo-states-thinking", "worker-thinking", "worker-thinking", "worker", "thinking", "Pensando...", "Mando", false));
+            list.Add(MakeDemoAgent("demo-states-secret", "worker-secret", "worker-secret", "worker", "secret", "Tarea secreta", "Mando", false));
 
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 29100;
@@ -473,17 +473,17 @@ namespace PCMonitor
         private static string BuildDemoFlowersJson()
         {
             List<AgentInfo> list = new List<AgentInfo>();
-            list.Add(MakeDemoAgent("demo-flowers-queen", GetQueenDisplayName(), "coordinator", "queen", "coordinating", "Coordinando enjambre", "PCMonitor", true));
-            list.Add(MakeDemoAgent("demo-fl-design", "flor-design", "flor-design", "worker", "design", "Editando styles.css", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-backend", "flor-backend", "flor-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-frontend", "flor-frontend", "flor-frontend", "worker", "frontend", "Editando hive.js", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-android", "flor-android", "flor-android", "worker", "android", "Editando MainActivity.java", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-research", "flor-research", "flor-research", "worker", "research", "Leyendo código", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-building", "flor-building", "flor-building", "worker", "building", "Compilando proyecto", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-verifying", "flor-verifying", "flor-verifying", "worker", "verifying", "Verificando endpoints", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-docs", "flor-docs", "flor-docs", "worker", "docs", "Editando README.md", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-planning", "flor-planning", "flor-planning", "worker", "planning", "Planificando", "PCMonitor", false));
-            list.Add(MakeDemoAgent("demo-fl-secret", "flor-secret", "flor-secret", "worker", "secret", "Tarea secreta", "PCMonitor", false));
+            list.Add(MakeDemoAgent("demo-flowers-queen", GetQueenDisplayName(), "coordinator", "queen", "coordinating", "Coordinando enjambre", "Mando", true));
+            list.Add(MakeDemoAgent("demo-fl-design", "flor-design", "flor-design", "worker", "design", "Editando styles.css", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-backend", "flor-backend", "flor-backend", "worker", "backend", "Editando AntigravityMonitor.cs", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-frontend", "flor-frontend", "flor-frontend", "worker", "frontend", "Editando hive.js", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-android", "flor-android", "flor-android", "worker", "android", "Editando MainActivity.java", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-research", "flor-research", "flor-research", "worker", "research", "Leyendo código", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-building", "flor-building", "flor-building", "worker", "building", "Compilando proyecto", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-verifying", "flor-verifying", "flor-verifying", "worker", "verifying", "Verificando endpoints", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-docs", "flor-docs", "flor-docs", "worker", "docs", "Editando README.md", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-planning", "flor-planning", "flor-planning", "worker", "planning", "Planificando", "Mando", false));
+            list.Add(MakeDemoAgent("demo-fl-secret", "flor-secret", "flor-secret", "worker", "secret", "Tarea secreta", "Mando", false));
 
             TokenSummary demoTokens = new TokenSummary();
             demoTokens.Input = 84500;

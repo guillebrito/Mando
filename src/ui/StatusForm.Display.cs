@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== TAB 6: BRILLO PC (AUTO-BRIGHTNESS OVERLAYS) ====================
     partial class StatusForm : Form

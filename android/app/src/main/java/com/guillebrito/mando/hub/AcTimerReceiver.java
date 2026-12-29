@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor;
+package com.guillebrito.mando.hub;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -21,7 +21,7 @@ public class AcTimerReceiver extends BroadcastReceiver {
         if (context == null) return;
         final PendingResult pending = goAsync();
         final Context appCtx = context.getApplicationContext();
-        final String timerId = (intent != null) ? intent.getStringExtra(PCMonitorBridge.EXTRA_TIMER_ID) : null;
+        final String timerId = (intent != null) ? intent.getStringExtra(MandoBridge.EXTRA_TIMER_ID) : null;
 
         new Thread(new Runnable() {
             @Override
@@ -30,13 +30,13 @@ public class AcTimerReceiver extends BroadcastReceiver {
                 try {
                     PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
                     if (pm != null) {
-                        wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pcmonitor:ac_timer_ir");
+                        wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mando:ac_timer_ir");
                         wl.setReferenceCounted(false);
                         wl.acquire(8000L);
                     }
 
                     SharedPreferences prefs = appCtx.getSharedPreferences(
-                            PCMonitorBridge.PREFS_NAME, Context.MODE_PRIVATE);
+                            MandoBridge.PREFS_NAME, Context.MODE_PRIVATE);
 
                     boolean found = false;
                     boolean powerOn = false;
@@ -48,9 +48,9 @@ public class AcTimerReceiver extends BroadcastReceiver {
                     boolean light = true;
                     boolean xfan = false;
 
-                    synchronized (PCMonitorBridge.acTimersLock) {
+                    synchronized (MandoBridge.acTimersLock) {
                         if (timerId != null && !timerId.isEmpty()) {
-                            List<JSONObject> timers = PCMonitorBridge.loadAcTimersRawLocked(prefs);
+                            List<JSONObject> timers = MandoBridge.loadAcTimersRawLocked(prefs);
                             boolean removed = false;
                             for (int i = timers.size() - 1; i >= 0; i--) {
                                 JSONObject obj = timers.get(i);
@@ -71,23 +71,23 @@ public class AcTimerReceiver extends BroadcastReceiver {
                                 }
                             }
                             if (removed) {
-                                PCMonitorBridge.saveAcTimersLocked(prefs, timers);
+                                MandoBridge.saveAcTimersLocked(prefs, timers);
                             }
                         } else {
                             // Legacy single-timer fallback
-                            long triggerAt = prefs.getLong(PCMonitorBridge.KEY_AC_TIMER_TRIGGER, 0L);
+                            long triggerAt = prefs.getLong(MandoBridge.KEY_AC_TIMER_TRIGGER, 0L);
                             if (triggerAt > 0L) {
                                 found = true;
-                                String action = prefs.getString(PCMonitorBridge.KEY_AC_TIMER_ACTION, "off");
+                                String action = prefs.getString(MandoBridge.KEY_AC_TIMER_ACTION, "off");
                                 powerOn = "on".equalsIgnoreCase(action);
-                                mode = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_MODE, 1);
-                                temp = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_TEMP, 24);
-                                fan = prefs.getInt(PCMonitorBridge.KEY_AC_TIMER_FAN, 0);
-                                swing = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_SWING, false);
-                                turbo = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_TURBO, false);
-                                light = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_LIGHT, true);
-                                xfan = prefs.getBoolean(PCMonitorBridge.KEY_AC_TIMER_XFAN, false);
-                                PCMonitorBridge.clearLegacyAcTimerKeysLocked(prefs);
+                                mode = prefs.getInt(MandoBridge.KEY_AC_TIMER_MODE, 1);
+                                temp = prefs.getInt(MandoBridge.KEY_AC_TIMER_TEMP, 24);
+                                fan = prefs.getInt(MandoBridge.KEY_AC_TIMER_FAN, 0);
+                                swing = prefs.getBoolean(MandoBridge.KEY_AC_TIMER_SWING, false);
+                                turbo = prefs.getBoolean(MandoBridge.KEY_AC_TIMER_TURBO, false);
+                                light = prefs.getBoolean(MandoBridge.KEY_AC_TIMER_LIGHT, true);
+                                xfan = prefs.getBoolean(MandoBridge.KEY_AC_TIMER_XFAN, false);
+                                MandoBridge.clearLegacyAcTimerKeysLocked(prefs);
                             }
                         }
                     }
@@ -98,10 +98,10 @@ public class AcTimerReceiver extends BroadcastReceiver {
 
                     ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
                     if (ir != null && ir.hasIrEmitter()) {
-                        int[] pattern = PCMonitorBridge.buildKelvinator128Pattern(
+                        int[] pattern = MandoBridge.buildKelvinator128Pattern(
                                 powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
                         for (int i = 0; i < 3; i++) {
-                            synchronized (PCMonitorBridge.irTransmitLock) {
+                            synchronized (MandoBridge.irTransmitLock) {
                                 ir.transmit(38000, pattern);
                             }
                             if (i < 2) {
@@ -112,7 +112,7 @@ public class AcTimerReceiver extends BroadcastReceiver {
                                 }
                             }
                         }
-                        PCMonitorBridge.saveAcStateStatic(
+                        MandoBridge.saveAcStateStatic(
                                 appCtx, powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
                     }
                 } catch (Exception ignored) {

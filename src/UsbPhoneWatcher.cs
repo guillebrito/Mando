@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace PCMonitor
+namespace Mando
 {
     static class UsbPhoneWatcher
     {
@@ -187,7 +187,7 @@ namespace PCMonitor
         {
             ApplyReverse(serial);
             RunAdbCommand("-s " + serial + " shell input keyevent KEYCODE_WAKEUP", 8000);
-            RunAdbCommand("-s " + serial + " shell am start -n com.guillebrito.pcmonitor/.MainActivity", 8000);
+            RunAdbCommand("-s " + serial + " shell am start -n com.guillebrito.mando.hub/.MainActivity", 8000);
             Program.TouchClient();
         }
 
@@ -211,7 +211,7 @@ namespace PCMonitor
             }
             string ser = ConnectedPhoneSerial;
             if (string.IsNullOrEmpty(ser)) return;
-            RunAdbCommand("-s " + ser + " shell am start -n com.guillebrito.pcmonitor/.MainActivity --es tv_suppress_off 1", 1500);
+            RunAdbCommand("-s " + ser + " shell am start -n com.guillebrito.mando.hub/.MainActivity --es tv_suppress_off 1", 1500);
         }
 
         public static void NotifyPhoneTvPower(string action, bool blockingQuick)
@@ -227,7 +227,7 @@ namespace PCMonitor
             {
                 string ser = ConnectedPhoneSerial;
                 if (string.IsNullOrEmpty(ser)) return;
-                string cmd = "-s " + ser + " shell am start -n com.guillebrito.pcmonitor/.MainActivity --es tv_auto_ir off";
+                string cmd = "-s " + ser + " shell am start -n com.guillebrito.mando.hub/.MainActivity --es tv_auto_ir off";
                 if (blockingQuick)
                 {
                     RunAdbCommand(cmd, 1800);
@@ -267,7 +267,7 @@ namespace PCMonitor
                     }
                     ApplyReverse(ser);
                     RunAdbCommand("-s " + ser + " shell input keyevent KEYCODE_WAKEUP", 5000);
-                    RunAdbCommand("-s " + ser + " shell am start -n com.guillebrito.pcmonitor/.MainActivity --es tv_auto_ir on", 5000);
+                    RunAdbCommand("-s " + ser + " shell am start -n com.guillebrito.mando.hub/.MainActivity --es tv_auto_ir on", 5000);
                     Program.TouchClient();
                 }
                 catch (Exception ex)

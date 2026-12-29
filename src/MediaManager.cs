@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -6,7 +6,7 @@ using Windows.Media.Control;
 using Windows.Storage.Streams;
 
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== WINDOWS SMTC MEDIA MANAGER ====================
     static class MediaManager

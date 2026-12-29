@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor;
+package com.guillebrito.mando.hub;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -18,11 +18,11 @@ import android.os.PowerManager;
  */
 public class PhoneMicService extends Service {
 
-    private static final String CHANNEL_ID = "pcmonitor_mic";
-    private static final String CHANNEL_NAME = "Micrófono PCMonitor";
+    private static final String CHANNEL_ID = "mando_mic";
+    private static final String CHANNEL_NAME = "Micrófono Mando";
     private static final int NOTIF_ID = 4102;
-    private static final String ACTION_START = "com.guillebrito.pcmonitor.MIC_START";
-    private static final String ACTION_STOP = "com.guillebrito.pcmonitor.MIC_STOP";
+    private static final String ACTION_START = "com.guillebrito.mando.hub.MIC_START";
+    private static final String ACTION_STOP = "com.guillebrito.mando.hub.MIC_STOP";
     private static final long WAKELOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L; // 4 hours safety cap
 
     private static volatile Runnable stopCallback = null;
@@ -167,7 +167,7 @@ public class PhoneMicService extends Service {
         }
 
         builder.setSmallIcon(R.drawable.ic_notif_mic)
-                .setContentTitle("Micrófono PCMonitor activo")
+                .setContentTitle("Micrófono Mando activo")
                 .setContentText("Transmitiendo audio a la PC")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -185,7 +185,7 @@ public class PhoneMicService extends Service {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
-                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pcmonitor:PhoneMicWakeLock");
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mando:PhoneMicWakeLock");
                     wakeLock.setReferenceCounted(false);
                 }
             }

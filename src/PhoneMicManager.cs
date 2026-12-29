@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== PHONE-AS-PC-MICROPHONE (WINMM -> VB-CABLE) ====================
     static class PhoneMicManager

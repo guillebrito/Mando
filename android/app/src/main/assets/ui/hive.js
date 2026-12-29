@@ -1377,7 +1377,7 @@
     var tokens = data.tokens || {};
     var quota = data.quota || {};
     var agents = Array.isArray(data.agents) ? data.agents : [];
-    var project = (typeof data.project === 'string' && data.project.trim()) ? data.project.trim() : (hiveProject || 'PCMonitor');
+    var project = (typeof data.project === 'string' && data.project.trim()) ? data.project.trim() : (hiveProject || 'Mando');
     var title = (typeof data.title === 'string' && data.title.trim()) ? data.title.trim() : 'Colmena Antigravity';
     var count = agents.length || hiveCount || 0;
     var modeText;

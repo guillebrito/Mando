@@ -1,6 +1,6 @@
 {
-  "name": "PCMonitor HUD",
-  "short_name": "PCMonitor",
+  "name": "Mando Hub",
+  "short_name": "Mando Hub",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",

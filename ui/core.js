@@ -1,5 +1,25 @@
+    (function migrateLegacyMandoStorage() {
+      function migrate(store) {
+        try {
+          if (!store) return;
+          for (var i = 0; i < store.length; i++) {
+            var k = store.key(i);
+            if (!k) continue;
+            var nk = null;
+            if (k.indexOf('pcmonitor_') === 0) nk = 'mando_' + k.substring('pcmonitor_'.length);
+            else if (k.indexOf('pcmon_') === 0) nk = 'mando_' + k.substring('pcmon_'.length);
+            if (nk && store.getItem(nk) === null) {
+              var v = store.getItem(k);
+              if (v !== null) store.setItem(nk, v);
+            }
+          }
+        } catch (e) {}
+      }
+      migrate(typeof localStorage !== 'undefined' ? localStorage : null);
+      migrate(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+    })();
     // ==================== NATIVE ANDROID APK BRIDGE & HYBRID MODE (USB ONLY) ====================
-    const IS_NATIVE_APK = !!(typeof window !== 'undefined' && window.PCMonitorNative);
+    const IS_NATIVE_APK = !!(typeof window !== 'undefined' && window.MandoNative);
     const USB_SERVER_URL = 'http://127.0.0.1:8080';
 
     function escMd(s) {
@@ -50,9 +70,9 @@
     }
 
     function nativeVibrate(level, fallbackPattern) {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.vibrate === 'function') {
+      if (IS_NATIVE_APK && typeof window.MandoNative.vibrate === 'function') {
         try {
-          window.PCMonitorNative.vibrate(level);
+          window.MandoNative.vibrate(level);
           return;
         } catch (e) {}
       }
@@ -74,7 +94,7 @@
 
     function nativeHttpGet(url) {
       if (!IS_NATIVE_APK) return Promise.reject(new Error('Not native APK'));
-      if (typeof window.PCMonitorNative.httpGetAsync === 'function') {
+      if (typeof window.MandoNative.httpGetAsync === 'function') {
         return new Promise((resolve, reject) => {
           const reqId = 'h_' + (_nativeHttpSeq++) + '_' + Date.now();
           const timer = setTimeout(() => {
@@ -85,7 +105,7 @@
           }, 10000);
           _nativeHttpPending[reqId] = { resolve, reject, timer };
           try {
-            window.PCMonitorNative.httpGetAsync(reqId, url);
+            window.MandoNative.httpGetAsync(reqId, url);
           } catch (e) {
             clearTimeout(timer);
             delete _nativeHttpPending[reqId];
@@ -101,7 +121,7 @@
       return JSON.parse(txt);
     }
 
-    const ICON_CACHE_KEY = 'pcmon_icon_cache_v1';
+    const ICON_CACHE_KEY = 'mando_icon_cache_v1';
     const ICON_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
     const ICON_MAX_BLOB_BYTES = 524288;
     const ICON_MAX_DATA_URL_LEN = 720000;
@@ -413,7 +433,7 @@
 
     let lastCoverVersion = -1;
     let initialUiVersion = null;
-    const PLAYER_COLLAPSED_KEY = 'pcmon_player_collapsed_v1';
+    const PLAYER_COLLAPSED_KEY = 'mando_player_collapsed_v1';
     let playerCollapsed = (function () {
       try { return localStorage.getItem(PLAYER_COLLAPSED_KEY) === '1'; } catch (e) { return false; }
     })();
@@ -669,7 +689,7 @@
       return handle;
     }
 
-    const THEME_STORAGE_KEY = 'pcmon_theme_v1';
+    const THEME_STORAGE_KEY = 'mando_theme_v1';
     const THEME_SVG_PALETTES = {
       slate:   { stroke: '#5A9BF6', grid: '#2A2F3A', bgMode: 'dots',    fillTop: '0.14', fillBot: '0.01', metaBg: '#111317' },
       moss:    { stroke: '#4FBF8E', grid: '#32413B', bgMode: 'grid',    fillTop: '0.16', fillBot: '0.01', metaBg: '#0F1412' },
@@ -733,7 +753,7 @@
       applyTheme(saved);
     })();
 
-    const DECK_SIZE_STORAGE_KEY = 'pcmon_deck_size_v1';
+    const DECK_SIZE_STORAGE_KEY = 'mando_deck_size_v1';
     let appliedDeckSize = '';
 
     function normalizeDeckIconSize(sizeId) {
@@ -932,9 +952,9 @@
 
     // Restore screen after auto-reload (Screen 4 activates automatically if PiP is open)
     try {
-      const savedPage = parseInt(sessionStorage.getItem('pcmon_page') || '0', 10);
+      const savedPage = parseInt(sessionStorage.getItem('mando_page') || '0', 10);
       if (savedPage === 1 || savedPage === 2) {
-        sessionStorage.removeItem('pcmon_page');
+        sessionStorage.removeItem('mando_page');
         currentPageIdx = savedPage;
         document.body.dataset.page = String(savedPage);
         lastPageIdxEntered = savedPage;
@@ -946,7 +966,7 @@
           if (dot) dot.className = (i === savedPage) ? 'dot active' : (i === 3 ? 'dot pip-unavailable' : 'dot');
         }
       } else {
-        sessionStorage.removeItem('pcmon_page');
+        sessionStorage.removeItem('mando_page');
       }
     } catch (e) {}
     syncWeatherAnimState(true);
@@ -998,8 +1018,8 @@
       const res = await runAction(actionId);
       if (IS_NATIVE_APK && res && res.ok !== false &&
           (actionId === 'sleep' || actionId === 'restart' || actionId === 'shutdown')) {
-        if (typeof window.PCMonitorNative.sendTvAutoPower === 'function') {
-          try { window.PCMonitorNative.sendTvAutoPower('off'); } catch (e) {}
+        if (typeof window.MandoNative.sendTvAutoPower === 'function') {
+          try { window.MandoNative.sendTvAutoPower('off'); } catch (e) {}
         }
       }
     }
@@ -1157,7 +1177,7 @@
       battAlertState.prevCharging = chg;
     }
 
-    const BATT_TEMP_CFG_KEY = 'pcmon_batt_temp_alerts_v1';
+    const BATT_TEMP_CFG_KEY = 'mando_batt_temp_alerts_v1';
 
     function sanitizePhoneBattTempAlertCfg(raw) {
       var src = (raw && typeof raw === 'object') ? raw : {};
@@ -1319,9 +1339,9 @@
     }
 
     function readBatteryDetailsNow() {
-      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getBatteryDetailsJson === 'function') {
         try {
-          var raw = window.PCMonitorNative.getBatteryDetailsJson();
+          var raw = window.MandoNative.getBatteryDetailsJson();
           if (raw) {
             var parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
@@ -1573,10 +1593,10 @@
     };
 
     function initBatteryIndicator() {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.getBatteryJson === 'function') {
+      if (IS_NATIVE_APK && typeof window.MandoNative.getBatteryJson === 'function') {
         try {
-          if (typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
-            const rawD = window.PCMonitorNative.getBatteryDetailsJson();
+          if (typeof window.MandoNative.getBatteryDetailsJson === 'function') {
+            const rawD = window.MandoNative.getBatteryDetailsJson();
             if (rawD) {
               const parsedD = JSON.parse(rawD);
               if (parsedD && typeof parsedD === 'object') {
@@ -1586,14 +1606,14 @@
               }
             }
           }
-          if (!battTempWatchTimer && typeof window.PCMonitorNative.getBatteryDetailsJson === 'function') {
+          if (!battTempWatchTimer && typeof window.MandoNative.getBatteryDetailsJson === 'function') {
             battTempWatchTimer = setInterval(function () {
               if (appHidden || document.hidden || standbyBlackoutActive) return;
               var d = readBatteryDetailsNow();
               evaluateBatteryTempAlerts(d);
             }, 30000);
           }
-          const raw = window.PCMonitorNative.getBatteryJson();
+          const raw = window.MandoNative.getBatteryJson();
           if (raw) {
             const b = JSON.parse(raw);
             if (b && typeof b.pct === 'number' && b.pct >= 0) {
@@ -1740,9 +1760,9 @@
 
     function togglePhoneMic() {
       if (phoneMicState === 'streaming' || phoneMicState === 'connecting') {
-        if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.stopPhoneMic === 'function') {
+        if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopPhoneMic === 'function') {
           try {
-            window.PCMonitorNative.stopPhoneMic();
+            window.MandoNative.stopPhoneMic();
           } catch (e) {}
         }
         apiFetch('/api/audio/phonemic/stop', { method: 'POST' }).catch(function () {});
@@ -1750,13 +1770,13 @@
         schedulePhoneMicInputsRefresh();
         return;
       }
-      if (!IS_NATIVE_APK || !window.PCMonitorNative || typeof window.PCMonitorNative.startPhoneMic !== 'function') {
+      if (!IS_NATIVE_APK || !window.MandoNative || typeof window.MandoNative.startPhoneMic !== 'function') {
         showToast('Usá la app Android para el micrófono');
         return;
       }
       updatePhoneMicBtnUI('connecting');
       try {
-        const ok = window.PCMonitorNative.startPhoneMic();
+        const ok = window.MandoNative.startPhoneMic();
         if (ok === false && phoneMicState === 'connecting') {
           updatePhoneMicBtnUI('stopped');
         }
@@ -1770,9 +1790,9 @@
       if (phoneMicPollInFlight) return;
       phoneMicPollInFlight = true;
       let nativeActive = null;
-      if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.isPhoneMicActive === 'function') {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.isPhoneMicActive === 'function') {
         try {
-          nativeActive = !!window.PCMonitorNative.isPhoneMicActive();
+          nativeActive = !!window.MandoNative.isPhoneMicActive();
         } catch (e) {
           nativeActive = null;
         }
@@ -1807,9 +1827,9 @@
       }
     }
 
-    if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.isPhoneMicActive === 'function') {
+    if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.isPhoneMicActive === 'function') {
       try {
-        if (window.PCMonitorNative.isPhoneMicActive()) updatePhoneMicBtnUI('streaming');
+        if (window.MandoNative.isPhoneMicActive()) updatePhoneMicBtnUI('streaming');
       } catch (e) {}
     }
 
@@ -2247,8 +2267,8 @@
 
     function cancelUsbSleepFromUi() {
       window.__onUsbConnection(true, 0);
-      if (window.PCMonitorNative && typeof window.PCMonitorNative.cancelDisconnectSleep === 'function') {
-        try { window.PCMonitorNative.cancelDisconnectSleep(); } catch (e) {}
+      if (window.MandoNative && typeof window.MandoNative.cancelDisconnectSleep === 'function') {
+        try { window.MandoNative.cancelDisconnectSleep(); } catch (e) {}
       }
     }
 
@@ -3340,7 +3360,7 @@
         if (typeof showToast === 'function') showToast('Conectado por USB', 'success');
       }
 
-      // Live theme & customization prefs sync from PCMonitor desktop window
+      // Live theme & customization prefs sync from Mando Desktop
       if (d.theme) applyTheme(d.theme);
       if (d.prefs && typeof applyServerPrefs === 'function') applyServerPrefs(d.prefs);
       if (d.prefs && d.prefs.voice && typeof applyServerVoiceConfig === 'function') {
@@ -3363,7 +3383,7 @@
         if (initialUiVersion === null) {
           initialUiVersion = d.uiVersion;
         } else if (d.uiVersion !== initialUiVersion) {
-          try { sessionStorage.setItem('pcmon_page', String(currentPageIdx)); } catch (e) {}
+          try { sessionStorage.setItem('mando_page', String(currentPageIdx)); } catch (e) {}
           closeSse();
           location.reload();
           return;
@@ -3388,13 +3408,13 @@
       }
 
       if (IS_NATIVE_APK) {
-        if (typeof window.PCMonitorNative.clearTvAutoOffSuppression === 'function') {
-          try { window.PCMonitorNative.clearTvAutoOffSuppression(); } catch (e) {}
+        if (typeof window.MandoNative.clearTvAutoOffSuppression === 'function') {
+          try { window.MandoNative.clearTvAutoOffSuppression(); } catch (e) {}
         }
         if (wasOffline || !pcWasConnectedOnceForTv) {
           pcWasConnectedOnceForTv = true;
-          if (typeof window.PCMonitorNative.consumePendingTvWake === 'function') {
-            try { window.PCMonitorNative.consumePendingTvWake(); } catch (e) {}
+          if (typeof window.MandoNative.consumePendingTvWake === 'function') {
+            try { window.MandoNative.consumePendingTvWake(); } catch (e) {}
           }
         }
         if (wasOffline) {

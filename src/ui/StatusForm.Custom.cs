@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== BOTONERA, CLIMA/FÚTBOL & ALERTAS HW ====================
     partial class StatusForm : Form
@@ -2043,7 +2043,7 @@ namespace PCMonitor
             HwTestAlertBtn = MakeFlatButton(HwCard, "Probar alerta en celular", 390, 92, 220, 34, "secondary");
             HwTestAlertBtn.Click += delegate
             {
-                Program.TriggerRemoteHwTestAlert("\uD83D\uDD14 Alerta de prueba enviada desde PCMonitor");
+                Program.TriggerRemoteHwTestAlert("\uD83D\uDD14 Alerta de prueba enviada desde Mando Desktop");
                 if (HwAlertsFeedbackLbl != null)
                 {
                     HwAlertsFeedbackLbl.Text = "Alerta de prueba enviada al celular (" + DateTime.Now.ToString("HH:mm:ss") + ").";

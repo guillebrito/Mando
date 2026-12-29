@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor.remote;
+package com.guillebrito.mando.remote;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -31,7 +31,7 @@ import java.io.ByteArrayInputStream;
 import java.util.Collections;
 
 /**
- * Portrait edge-to-edge OLED WebView host for PCMonitor Remote.
+ * Portrait edge-to-edge OLED WebView host for Mando Remote.
  */
 public class MainActivity extends Activity {
 
@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
                 .build();
 
         bridge = new RemoteBridge(this, webView);
-        webView.addJavascriptInterface(bridge, "PCMonitorRemote");
+        webView.addJavascriptInterface(bridge, "MandoRemote");
 
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
@@ -292,7 +292,7 @@ public class MainActivity extends Activity {
                 if (parent != null) parent.removeView(webView);
                 webView.stopLoading();
                 webView.setWebViewClient(null);
-                webView.removeJavascriptInterface("PCMonitorRemote");
+                webView.removeJavascriptInterface("MandoRemote");
                 webView.destroy();
             } catch (Exception ignored) {
             }

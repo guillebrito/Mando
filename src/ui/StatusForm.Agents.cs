@@ -7,7 +7,7 @@ using System.Globalization;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== TAB 7: AGENTES IA (ANTIGRAVITY BEES & FLOWERS) ====================
     partial class StatusForm : Form
@@ -1241,7 +1241,7 @@ namespace PCMonitor
             using (SolidBrush brSoft = new SolidBrush(amberSoft))
             using (SolidBrush brOk = new SolidBrush(Color.FromArgb(74, 222, 128)))
             {
-                g.DrawString("PCMONITOR", fonts["proj"], brAmber, 84, 29);
+                g.DrawString("MANDO", fonts["proj"], brAmber, 84, 29);
                 g.DrawString("Colmena Antigravity", fonts["title"], brMain, 84, 43);
                 g.DrawString("Enjambre · 4 IA · Ronda 1m 24s", fonts["meta"], brMuted, 84, 62);
 
@@ -1426,7 +1426,7 @@ namespace PCMonitor
 
                 using (Form dlg = new Form())
             {
-                dlg.Text = "Guía de la Colmena — PCMonitor";
+                dlg.Text = "Guía de la Colmena — Mando";
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.Size = new Size(980, 668);
                 dlg.MinimumSize = new Size(760, 520);
@@ -1791,7 +1791,7 @@ namespace PCMonitor
         {
             using (Form dlg = new Form())
             {
-                dlg.Text = "Catálogo de las 10 flores — PCMonitor";
+                dlg.Text = "Catálogo de las 10 flores — Mando";
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.Size = new Size(860, 620);
                 dlg.MinimumSize = new Size(640, 460);

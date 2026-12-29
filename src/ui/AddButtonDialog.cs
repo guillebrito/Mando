@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== ADD / CONFIGURE BUTTON PRESET DIALOG ====================
     class ButtonPreset
@@ -136,7 +136,7 @@ namespace PCMonitor
             catFlow.BackColor = Color.Transparent;
             catFlow.Margin = new Padding(0, 0, 0, 10);
 
-            string[] cats = new string[] { "Todos", "Celular", "Sistema", "Audio", "PCMonitor", "Apps y Webs" };
+            string[] cats = new string[] { "Todos", "Celular", "Sistema", "Audio", "Mando", "Apps y Webs" };
             for (int i = 0; i < cats.Length; i++)
             {
                 string cat = cats[i];
@@ -735,13 +735,13 @@ namespace PCMonitor
             AllPresets.Add(new ButtonPreset("nexttrack", "Siguiente", "Audio", "Salta a la pista siguiente", "builtin", "", "nexttrack"));
             AllPresets.Add(new ButtonPreset("prevtrack", "Anterior", "Audio", "Vuelve a la pista anterior", "builtin", "", "prevtrack"));
 
-            // PCMonitor
-            AllPresets.Add(new ButtonPreset("free", "Espacio libre", "PCMonitor", "Deja este lugar libre para configurar más adelante", "free", "", "free"));
-            AllPresets.Add(new ButtonPreset("discordmute", "Silenciar Discord", "PCMonitor", "Silencia o activa tu micrófono en Discord", "builtin", "", "discordmute"));
-            AllPresets.Add(new ButtonPreset("discorddeafen", "Ensordecer Discord", "PCMonitor", "Ensordece o activa el audio de Discord", "builtin", "", "discorddeafen"));
-            AllPresets.Add(new ButtonPreset("discordvoice", "Discord Voz", "PCMonitor", "Abre directo el panel de sala de voz de Discord", "builtin", "", "discordvoice"));
-            AllPresets.Add(new ButtonPreset("pip", "Vista Cine PiP", "PCMonitor", "Salta directo a la pantalla PiP en el celular", "builtin", "", "pip"));
-            AllPresets.Add(new ButtonPreset("demo", "Modo Demo", "PCMonitor", "Activa o desactiva el simulador de métricas y partidos", "builtin", "", "demo"));
+            // Mando
+            AllPresets.Add(new ButtonPreset("free", "Espacio libre", "Mando", "Deja este lugar libre para configurar más adelante", "free", "", "free"));
+            AllPresets.Add(new ButtonPreset("discordmute", "Silenciar Discord", "Mando", "Silencia o activa tu micrófono en Discord", "builtin", "", "discordmute"));
+            AllPresets.Add(new ButtonPreset("discorddeafen", "Ensordecer Discord", "Mando", "Ensordece o activa el audio de Discord", "builtin", "", "discorddeafen"));
+            AllPresets.Add(new ButtonPreset("discordvoice", "Discord Voz", "Mando", "Abre directo el panel de sala de voz de Discord", "builtin", "", "discordvoice"));
+            AllPresets.Add(new ButtonPreset("pip", "Vista Cine PiP", "Mando", "Salta directo a la pantalla PiP en el celular", "builtin", "", "pip"));
+            AllPresets.Add(new ButtonPreset("demo", "Modo Demo", "Mando", "Activa o desactiva el simulador de métricas y partidos", "builtin", "", "demo"));
 
             // Apps y Webs
             AllPresets.Add(new ButtonPreset("games", "Juegos", "Apps y Webs", "Abre el Lanzador de Juegos (Steam, Xbox, Epic, EA y Ubisoft)", "builtin", "", "games"));

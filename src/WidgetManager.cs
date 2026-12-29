@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== LIVE WIDGETS MANAGER (WEATHER, FUTBOL) ====================
     static class WidgetManager
@@ -704,7 +704,7 @@ namespace PCMonitor
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "GET";
-                req.UserAgent = "PCMonitor/1.0";
+                req.UserAgent = "Mando/1.0";
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== CHROME PIP CAPTURE & MJPEG STREAMER ====================
     static class PipManager

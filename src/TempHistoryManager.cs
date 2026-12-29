@@ -6,7 +6,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace PCMonitor
+namespace Mando
 {
     static class TempHistoryManager
     {

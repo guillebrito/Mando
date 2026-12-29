@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor;
+package com.guillebrito.mando.hub;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -45,13 +45,13 @@ import java.util.Collections;
 import java.util.Locale;
 
 /**
- * Fullscreen OLED WebView host for PCMonitor.
+ * Fullscreen OLED WebView host for Mando.
  */
 public class MainActivity extends Activity implements SensorEventListener {
 
     private static final String ASSET_ORIGIN = "appassets.androidplatform.net";
     private static final String START_URL = "http://appassets.androidplatform.net/assets/index.html";
-    private static final String PREFS_NAME = "pcmonitor_prefs";
+    private static final String PREFS_NAME = "mando_hub_prefs";
     private static final String KEY_SAVED_SCREEN_TIMEOUT = "saved_screen_off_timeout_ms";
     private static final int REQ_RECORD_AUDIO = 4102;
     private static final long PROX_MIN_WAVE_MS = 40L;
@@ -71,7 +71,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
 
     private WebView webView;
-    private PCMonitorBridge bridge;
+    private MandoBridge bridge;
     private WebViewAssetLoader assetLoader;
     private SensorManager sensorManager;
     private Sensor proximitySensor;
@@ -260,7 +260,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
-        bridge = new PCMonitorBridge(this, webView);
+        bridge = new MandoBridge(this, webView);
         try {
             sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
             if (sensorManager != null) {
@@ -274,7 +274,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if ("off".equalsIgnoreCase(initAutoIr) || "suppress".equalsIgnoreCase(initAutoIr)) {
             suppressNextResumeWake = true;
         }
-        webView.addJavascriptInterface(bridge, "PCMonitorNative");
+        webView.addJavascriptInterface(bridge, "MandoNative");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -475,7 +475,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                             PowerManager.SCREEN_BRIGHT_WAKE_LOCK
                                     | PowerManager.ACQUIRE_CAUSES_WAKEUP
                                     | PowerManager.ON_AFTER_RELEASE,
-                            "pcmonitor:usb_wake");
+                            "mando:usb_wake");
                     wakeLock.setReferenceCounted(false);
                     wakeLock.acquire(8000L);
                 }
@@ -1128,7 +1128,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
         if (webView != null) {
             webView.stopLoading();
-            webView.removeJavascriptInterface("PCMonitorNative");
+            webView.removeJavascriptInterface("MandoNative");
             webView.setWebViewClient(null);
             webView.loadUrl("about:blank");
             ViewGroup parent = (ViewGroup) webView.getParent();

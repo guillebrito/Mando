@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== STATUS FORM SHELL, SIDEBAR & ESTADO VIEW ====================
     partial class StatusForm : Form
@@ -102,7 +102,7 @@ namespace PCMonitor
             InitFonts();
 
             this.Icon = icon;
-            this.Text = "PCMonitor — Panel de Control";
+            this.Text = "Mando Desktop — Panel de Control";
             this.AutoScaleMode = AutoScaleMode.Dpi;
             int initW = Math.Max(920, AppConfig.WindowWidth);
             int initH = Math.Max(620, AppConfig.WindowHeight);
@@ -478,7 +478,7 @@ namespace PCMonitor
 
             // Brand header block
             BrandTitleLbl = new Label();
-            BrandTitleLbl.Text = "PCMonitor";
+            BrandTitleLbl.Text = "Mando Desktop";
             BrandTitleLbl.Font = TitleFont;
             BrandTitleLbl.Location = new Point(16, 18);
             BrandTitleLbl.AutoSize = true;

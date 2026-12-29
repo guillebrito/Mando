@@ -2,7 +2,7 @@
     const MOD_SPEAKER_OFF_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
     const MOD_SEARCH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
     // ==================== SCREEN 4: CHROME PIP CONTROLLER ====================
-    const PIP_QUAL_KEY = 'pcmonitor_pip_quality_v2';
+    const PIP_QUAL_KEY = 'mando_pip_quality_v2';
     let pipQuality = (function () {
       try {
         const q = localStorage.getItem(PIP_QUAL_KEY);
@@ -334,10 +334,10 @@
     })();
 
     // ==================== POWER, BACKLIGHT BRIGHTNESS, ECO & PIXEL SHIFT ====================
-    const OLED_DIM_KEY = 'pcmonitor_oled_dim';
-    const ECO_MODE_KEY = 'pcmonitor_eco_mode';
-    const HW_BRIGHT_KEY = 'pcmonitor_hw_brightness';
-    const HW_AUTO_CURVE_KEY = 'pcmonitor_hw_auto_curve_v1';
+    const OLED_DIM_KEY = 'mando_oled_dim';
+    const ECO_MODE_KEY = 'mando_eco_mode';
+    const HW_BRIGHT_KEY = 'mando_hw_brightness';
+    const HW_AUTO_CURVE_KEY = 'mando_hw_auto_curve_v1';
 
     let oledDimOn = (function () {
       try { return localStorage.getItem(OLED_DIM_KEY) === '1'; } catch (e) { return false; }
@@ -385,14 +385,14 @@
     }
 
     function applyNativeBrightness(val) {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.setScreenBrightness === 'function') {
-        try { window.PCMonitorNative.setScreenBrightness(val); } catch (e) {}
+      if (IS_NATIVE_APK && typeof window.MandoNative.setScreenBrightness === 'function') {
+        try { window.MandoNative.setScreenBrightness(val); } catch (e) {}
       }
     }
 
     function applyNativeAutoCurve(scale) {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.setAutoBrightnessScale === 'function') {
-        try { window.PCMonitorNative.setAutoBrightnessScale(scale); } catch (e) {}
+      if (IS_NATIVE_APK && typeof window.MandoNative.setAutoBrightnessScale === 'function') {
+        try { window.MandoNative.setAutoBrightnessScale(scale); } catch (e) {}
       }
     }
 
@@ -412,9 +412,9 @@
       let txt = (!oledDimOn && userBrightnessPref < 0)
         ? ('AUTO ' + pct + '%')
         : ('FIJO (mové para volver a Auto) · ' + pct + '%');
-      if (!oledDimOn && userBrightnessPref < 0 && IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getAutoBrightnessStatus === 'function') {
+      if (!oledDimOn && userBrightnessPref < 0 && IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getAutoBrightnessStatus === 'function') {
         try {
-          const st = JSON.parse(window.PCMonitorNative.getAutoBrightnessStatus() || '{}');
+          const st = JSON.parse(window.MandoNative.getAutoBrightnessStatus() || '{}');
           if (st && typeof st.lux === 'number' && st.lux >= 0 && typeof st.brightness === 'number' && st.brightness >= 0) {
             txt = 'AUTO ' + pct + '% · ' + Math.round(st.lux) + ' lx → ' + Math.round(st.brightness * 100) + '%';
           }
@@ -488,9 +488,9 @@
       syncBrightDeckLabel();
       if (userBrightnessPref < 0) {
         let autoMsg = 'Brillo: Automático';
-        if (IS_NATIVE_APK && window.PCMonitorNative && typeof window.PCMonitorNative.getAutoBrightnessStatus === 'function') {
+        if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getAutoBrightnessStatus === 'function') {
           try {
-            const st = JSON.parse(window.PCMonitorNative.getAutoBrightnessStatus() || '{}');
+            const st = JSON.parse(window.MandoNative.getAutoBrightnessStatus() || '{}');
             if (st && st.hasLightSensor) autoMsg = 'Brillo: Automático (sensor de luz)';
           } catch (e) {}
         }
@@ -976,7 +976,7 @@
       ['--bc', '--bc-border', '--bc-text', '--bc-bg', '--bc-glow'].forEach(p => el.style.removeProperty(p));
     }
 
-    const AC_STATE_KEY = 'pcmon_ac_state_v1';
+    const AC_STATE_KEY = 'mando_ac_state_v1';
     const AC_MODE_NAMES = { 0: 'Auto', 1: 'Frío', 2: 'Seco', 3: 'Vent', 4: 'Calor' };
     const AC_FAN_NAMES = { 0: 'Auto', 1: 'Bajo', 2: 'Medio', 3: 'Alto' };
 
@@ -1065,11 +1065,11 @@
 
     function readNativeAcTimerState() {
       var empty = { active: false, count: 0, timers: [], triggerAt: 0, remainingSec: 0, action: 'off' };
-      if (!IS_NATIVE_APK || typeof window.PCMonitorNative.getAcTimerState !== 'function') {
+      if (!IS_NATIVE_APK || typeof window.MandoNative.getAcTimerState !== 'function') {
         return empty;
       }
       try {
-        const raw = window.PCMonitorNative.getAcTimerState();
+        const raw = window.MandoNative.getAcTimerState();
         const st = JSON.parse(raw || '{}');
         if (!st || typeof st !== 'object') return empty;
         const now = Date.now();
@@ -1305,7 +1305,7 @@
     }
 
     function confirmAcTimer() {
-      if (!IS_NATIVE_APK || typeof window.PCMonitorNative.setAcTimer !== 'function') {
+      if (!IS_NATIVE_APK || typeof window.MandoNative.setAcTimer !== 'function') {
         showToast('Disponible solo en la App Android (IR)');
         return;
       }
@@ -1315,7 +1315,7 @@
         return;
       }
       try {
-        const raw = window.PCMonitorNative.setAcTimer(
+        const raw = window.MandoNative.setAcTimer(
           acTimerAction, acTimerMinutes,
           acState.mode, acState.temp, acState.fan,
           !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
@@ -1336,13 +1336,13 @@
 
     function cancelAcTimerByIdUi(timerId) {
       const id = String(timerId || '').trim();
-      if (!id || !IS_NATIVE_APK || !window.PCMonitorNative) return;
-      if (typeof window.PCMonitorNative.cancelAcTimerById !== 'function') {
+      if (!id || !IS_NATIVE_APK || !window.MandoNative) return;
+      if (typeof window.MandoNative.cancelAcTimerById !== 'function') {
         showToast('Actualizá la app para cancelar individualmente');
         return;
       }
       try {
-        const raw = window.PCMonitorNative.cancelAcTimerById(id);
+        const raw = window.MandoNative.cancelAcTimerById(id);
         let res = null;
         try { res = JSON.parse(raw || '{}'); } catch (err) {}
         if (!res || res.ok !== false) {
@@ -1358,9 +1358,9 @@
     }
 
     function cancelAllAcTimersUi() {
-      if (!IS_NATIVE_APK || typeof window.PCMonitorNative.cancelAcTimer !== 'function') return;
+      if (!IS_NATIVE_APK || typeof window.MandoNative.cancelAcTimer !== 'function') return;
       try {
-        window.PCMonitorNative.cancelAcTimer();
+        window.MandoNative.cancelAcTimer();
         nativeVibrate('default', [25]);
         showToast('Todos los timers cancelados');
         renderAcTimerModal();
@@ -1394,9 +1394,9 @@
     }
 
     function sendIrTvCmd(cmd, btnEl) {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.sendTvIr === 'function') {
+      if (IS_NATIVE_APK && typeof window.MandoNative.sendTvIr === 'function') {
         try {
-          const ok = !!window.PCMonitorNative.sendTvIr(cmd);
+          const ok = !!window.MandoNative.sendTvIr(cmd);
           if (ok) {
             nativeVibrate('default', [25]);
             pulseIrBtn(btnEl);
@@ -1413,9 +1413,9 @@
     }
 
     function transmitAcState(powerOn, btnEl, toastText) {
-      if (IS_NATIVE_APK && typeof window.PCMonitorNative.sendAcGreeFull === 'function') {
+      if (IS_NATIVE_APK && typeof window.MandoNative.sendAcGreeFull === 'function') {
         try {
-          const ok = !!window.PCMonitorNative.sendAcGreeFull(
+          const ok = !!window.MandoNative.sendAcGreeFull(
             !!powerOn, acState.mode, acState.temp, acState.fan,
             !!acState.swing, !!acState.turbo, !!acState.sleep, !!acState.light, !!acState.xfan
           );
@@ -1483,9 +1483,9 @@
         return;
       }
       if (key === 'phone_flashlight') {
-        if (IS_NATIVE_APK && typeof window.PCMonitorNative.toggleFlashlight === 'function') {
+        if (IS_NATIVE_APK && typeof window.MandoNative.toggleFlashlight === 'function') {
           try {
-            const on = !!window.PCMonitorNative.toggleFlashlight();
+            const on = !!window.MandoNative.toggleFlashlight();
             if (btnEl) btnEl.classList.toggle('is-open', on);
             showToast(on ? 'Linterna encendida' : 'Linterna apagada');
           } catch (e) { showToast('No se pudo controlar la linterna'); }
@@ -1541,8 +1541,8 @@
       }
       if (key === 'phone_screenoff') {
         if (IS_NATIVE_APK && pcOfflineMode) {
-          if (typeof window.PCMonitorNative.enterStandbySleep === 'function') {
-            try { window.PCMonitorNative.enterStandbySleep(); } catch (e) {}
+          if (typeof window.MandoNative.enterStandbySleep === 'function') {
+            try { window.MandoNative.enterStandbySleep(); } catch (e) {}
           }
           window.__onStandbyBlackout(true);
           return;
@@ -1554,7 +1554,7 @@
     }
 
     const BUILTIN_NATIVE_ICON_IDS = new Set(['stremio', 'ytmusic', 'discord', 'taskmgr', 'explorer', 'calc', 'notepad', 'whatsapp', 'preset_whatsapp']);
-    const DECK_BUTTONS_CACHE_KEY = 'pcmon_deck_buttons_v1';
+    const DECK_BUTTONS_CACHE_KEY = 'mando_deck_buttons_v1';
     let lastCustomIconsSig = '';
 
     function ensureBuiltinNativeIcon(el, key) {
@@ -1733,8 +1733,8 @@
             }
             if (key === 'phone_dim') btnEl.classList.toggle('is-open', oledDimOn);
             else if (key === 'phone_eco') btnEl.classList.toggle('is-open', ecoModeOn);
-            else if (key === 'phone_flashlight' && IS_NATIVE_APK && typeof window.PCMonitorNative.isFlashlightOn === 'function') {
-              try { btnEl.classList.toggle('is-open', !!window.PCMonitorNative.isFlashlightOn()); } catch (e) {}
+            else if (key === 'phone_flashlight' && IS_NATIVE_APK && typeof window.MandoNative.isFlashlightOn === 'function') {
+              try { btnEl.classList.toggle('is-open', !!window.MandoNative.isFlashlightOn()); } catch (e) {}
             }
           } else {
             btnEl.onclick = function () { flashBtn(this); runAction(key); };
@@ -2257,9 +2257,9 @@
     }
 
     // ==================== FEATURE #8: STEAM + NON-STEAM GAME LAUNCHER ====================
-    const GAMES_SORT_KEY = 'pcmonitor_games_sort_v1';
-    const GAMES_FAV_KEY = 'pcmonitor_games_favs_v1';
-    const GAMES_CACHE_KEY = 'pcmonitor_games_cache_v1';
+    const GAMES_SORT_KEY = 'mando_games_sort_v1';
+    const GAMES_FAV_KEY = 'mando_games_favs_v1';
+    const GAMES_CACHE_KEY = 'mando_games_cache_v1';
     let gamesLibraryData = (function () {
       try {
         const raw = localStorage.getItem(GAMES_CACHE_KEY);
@@ -2401,7 +2401,7 @@
           }
         } catch (e) {
           if (!silent && scroll) {
-            scroll.innerHTML = '<div class="empty-state"><div class="empty-state-title">Sin conexión con la PC</div><div class="empty-state-sub">Verificá que PCMonitor esté abierto en tu equipo.</div></div>';
+            scroll.innerHTML = '<div class="empty-state"><div class="empty-state-title">Sin conexión con la PC</div><div class="empty-state-sub">Verificá que Mando Desktop esté abierto en tu equipo.</div></div>';
           }
         } finally {
           gamesLibraryPromise = null;
@@ -3494,7 +3494,7 @@
           lastRemoteHwTestSeq = seq;
         } else if (seq > lastRemoteHwTestSeq) {
           lastRemoteHwTestSeq = seq;
-          showHwAlert(d.remoteHwTestAlert.msg || '🔔 Alerta de prueba desde PCMonitor');
+          showHwAlert(d.remoteHwTestAlert.msg || '🔔 Alerta de prueba desde Mando');
         }
       }
       const cfg = hwAlertCfg;
@@ -3569,11 +3569,11 @@
       GAMES_FAV_KEY,
       AC_STATE_KEY,
       HW_AUTO_CURVE_KEY,
-      'pcmon_player_collapsed_v1',
-      'pcmon_voice_proximity_v1',
-      'pcmon_voice_doubletap_v1'
+      'mando_player_collapsed_v1',
+      'mando_voice_proximity_v1',
+      'mando_voice_doubletap_v1'
     ];
-    const PREFS_UPDATED_AT_KEY = 'pcmon_prefs_updated_at';
+    const PREFS_UPDATED_AT_KEY = 'mando_prefs_updated_at';
     let prefsBackupLoadedOnce = false;
     let prefsBackupInFlight = false;
     let prefsBackupUploadTimer = null;

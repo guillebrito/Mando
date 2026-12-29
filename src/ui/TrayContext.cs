@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace PCMonitor
+namespace Mando
 {
     // ==================== SYSTEM TRAY APPLICATION CONTEXT ====================
     class MonitorAppContext : ApplicationContext
@@ -29,7 +29,7 @@ namespace PCMonitor
 
         private static string FormatStatusHeaderText()
         {
-            return "PCMonitor \u00B7 Solo USB :" + Program.Port + (DemoSimulator.Enabled ? " (Demo)" : "");
+            return "Mando Desktop \u00B7 Solo USB :" + Program.Port + (DemoSimulator.Enabled ? " (Demo)" : "");
         }
 
         public MonitorAppContext(bool startMinimized)
@@ -61,7 +61,7 @@ namespace PCMonitor
             TrayMenu.Items.Add(StatusHeaderItem);
             TrayMenu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir PCMonitor");
+            ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir Mando Desktop");
             openItemFont = new Font(openItem.Font, FontStyle.Bold);
             openItem.Font = openItemFont;
             openItem.Click += delegate { ShowMainWindow(); };
@@ -113,13 +113,13 @@ namespace PCMonitor
 
             TrayMenu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Cerrar PCMonitor");
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Cerrar Mando Desktop");
             exitItem.Click += delegate { ExitApp(); };
             TrayMenu.Items.Add(exitItem);
 
             TrayIcon = new NotifyIcon();
             TrayIcon.Icon = AppIcon;
-            TrayIcon.Text = "PCMonitor - Solo USB (127.0.0.1:" + Program.Port + ")";
+            TrayIcon.Text = "Mando Desktop - Solo USB (127.0.0.1:" + Program.Port + ")";
             TrayIcon.ContextMenuStrip = TrayMenu;
             TrayIcon.Visible = true;
             TrayIcon.DoubleClick += delegate { ShowMainWindow(); };

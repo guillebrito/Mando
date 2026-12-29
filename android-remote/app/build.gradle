@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.guillebrito.pcmonitor.remote'
+    namespace 'com.guillebrito.mando.remote'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.guillebrito.pcmonitor.remote"
+        applicationId "com.guillebrito.mando.remote"
         minSdk 26
         targetSdk 34
         versionCode 1

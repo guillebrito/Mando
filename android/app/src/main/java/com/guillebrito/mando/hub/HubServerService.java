@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor;
+package com.guillebrito.mando.hub;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -44,24 +44,24 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Lightweight embedded Wi-Fi HTTP Hub running on the Mi A1 (:8765) with mDNS (_pcmonitor-hub._tcp.).
+ * Lightweight embedded Wi-Fi HTTP Hub running on the Mi A1 (:8765) with mDNS (_mando-hub._tcp.).
  * Handles IR (TV Philips + AC + timers) and Mi A1 battery locally (even when PC is off),
  * and proxies PC media/audio/status/power requests over the USB ADB loopback tunnel (127.0.0.1:8080).
  */
 public class HubServerService extends Service {
 
     public static final int HUB_PORT = 8765;
-    public static final String MDNS_SERVICE_TYPE = "_pcmonitor-hub._tcp.";
-    public static final String MDNS_SERVICE_NAME = "PCMonitor-Hub";
+    public static final String MDNS_SERVICE_TYPE = "_mando-hub._tcp.";
+    public static final String MDNS_SERVICE_NAME = "Mando-Hub";
 
-    private static final String CHANNEL_ID = "pcmonitor_hub";
-    private static final String CHANNEL_NAME = "PCMonitor Hub Wi-Fi";
+    private static final String CHANNEL_ID = "mando_hub";
+    private static final String CHANNEL_NAME = "Mando Hub Wi-Fi";
     private static final int NOTIF_ID = 4103;
-    private static final String ACTION_START = "com.guillebrito.pcmonitor.HUB_START";
-    private static final String ACTION_STOP = "com.guillebrito.pcmonitor.HUB_STOP";
+    private static final String ACTION_START = "com.guillebrito.mando.hub.HUB_START";
+    private static final String ACTION_STOP = "com.guillebrito.mando.hub.HUB_STOP";
 
     private static final String PC_BASE_URL = "http://127.0.0.1:8080";
-    private static final String HUB_USER_AGENT = "PCMonitor-Hub/1.0";
+    private static final String HUB_USER_AGENT = "Mando-Hub/1.0";
 
     private static final int WORKER_THREADS = 6;
     private static final int WORKER_QUEUE_CAPACITY = 32;
@@ -180,7 +180,7 @@ public class HubServerService extends Service {
             NotificationChannel existing = nm.getNotificationChannel(CHANNEL_ID);
             if (existing != null) return;
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Servidor local Wi-Fi del Mi A1 para PCMonitor Remote (IR y proxy PC).");
+            ch.setDescription("Servidor local Wi-Fi del Mi A1 para Mando Remote (IR y proxy PC).");
             ch.setSound(null, null);
             ch.enableVibration(false);
             ch.setShowBadge(false);
@@ -212,7 +212,7 @@ public class HubServerService extends Service {
                 : "Esperando red Wi-Fi";
 
         builder.setSmallIcon(R.drawable.ic_notif_hub)
-                .setContentTitle("PCMonitor Hub activo (Wi-Fi :" + HUB_PORT + ")")
+                .setContentTitle("Mando Hub activo (Wi-Fi :" + HUB_PORT + ")")
                 .setContentText(subText)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -609,8 +609,8 @@ public class HubServerService extends Service {
     private void handlePing(OutputStream out) throws IOException {
         Context appCtx = getApplicationContext();
         boolean pcOnline = probePcOnline();
-        boolean hasIr = PCMonitorBridge.hasIrEmitterStatic(appCtx);
-        JSONObject bat = PCMonitorBridge.getHubBatteryJsonObject(appCtx);
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        JSONObject bat = MandoBridge.getHubBatteryJsonObject(appCtx);
         JSONObject resp = new JSONObject();
         try {
             resp.put("ok", true);
@@ -627,8 +627,8 @@ public class HubServerService extends Service {
 
     private void handlePcStatus(OutputStream out) throws IOException {
         Context appCtx = getApplicationContext();
-        boolean hasIr = PCMonitorBridge.hasIrEmitterStatic(appCtx);
-        JSONObject bat = PCMonitorBridge.getHubBatteryJsonObject(appCtx);
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        JSONObject bat = MandoBridge.getHubBatteryJsonObject(appCtx);
         ProxyResult pr = proxyToPc("GET", "/api/stats", PROXY_CONNECT_TIMEOUT_MS, PROXY_READ_TIMEOUT_MS);
 
         boolean pcOnline = false;
@@ -804,11 +804,11 @@ public class HubServerService extends Service {
 
     private void handleIrState(OutputStream out) throws IOException {
         Context appCtx = getApplicationContext();
-        boolean hasIr = PCMonitorBridge.hasIrEmitterStatic(appCtx);
-        JSONObject ac = PCMonitorBridge.getAcStateStatic(appCtx);
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        JSONObject ac = MandoBridge.getAcStateStatic(appCtx);
         JSONObject timersObj;
         try {
-            timersObj = new JSONObject(PCMonitorBridge.getAcTimerStateStatic(appCtx));
+            timersObj = new JSONObject(MandoBridge.getAcTimerStateStatic(appCtx));
         } catch (Exception e) {
             timersObj = new JSONObject();
             try {
@@ -831,8 +831,8 @@ public class HubServerService extends Service {
 
     private void handleIrAc(HttpRequest req, OutputStream out) throws IOException {
         Context appCtx = getApplicationContext();
-        boolean hasIr = PCMonitorBridge.hasIrEmitterStatic(appCtx);
-        JSONObject cur = PCMonitorBridge.getAcStateStatic(appCtx);
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        JSONObject cur = MandoBridge.getAcStateStatic(appCtx);
 
         boolean power = getParamBoolean(req, "power", "powerOn", cur.optBoolean("power", false));
         int mode = Math.max(0, Math.min(4, getParamInt(req, "mode", null, cur.optInt("mode", 1))));
@@ -844,9 +844,9 @@ public class HubServerService extends Service {
         boolean light = getParamBoolean(req, "light", null, cur.optBoolean("light", true));
         boolean xfan = getParamBoolean(req, "xfan", null, cur.optBoolean("xfan", false));
 
-        boolean ok = PCMonitorBridge.sendAcGreeFullStatic(
+        boolean ok = MandoBridge.sendAcGreeFullStatic(
                 appCtx, power, mode, temp, fan, swing, turbo, sleep, light, xfan);
-        JSONObject saved = PCMonitorBridge.getAcStateStatic(appCtx);
+        JSONObject saved = MandoBridge.getAcStateStatic(appCtx);
 
         JSONObject resp = new JSONObject();
         try {
@@ -863,7 +863,7 @@ public class HubServerService extends Service {
 
     private void handleIrAcTimerAdd(HttpRequest req, OutputStream out) throws IOException {
         Context appCtx = getApplicationContext();
-        JSONObject cur = PCMonitorBridge.getAcStateStatic(appCtx);
+        JSONObject cur = MandoBridge.getAcStateStatic(appCtx);
 
         String action = getParamString(req, "action", null);
         if (action == null || action.isEmpty()) action = "off";
@@ -876,7 +876,7 @@ public class HubServerService extends Service {
         boolean light = getParamBoolean(req, "light", null, cur.optBoolean("light", true));
         boolean xfan = getParamBoolean(req, "xfan", null, cur.optBoolean("xfan", false));
 
-        String json = PCMonitorBridge.setAcTimerStatic(
+        String json = MandoBridge.setAcTimerStatic(
                 appCtx, action, minutes, mode, temp, fan, swing, turbo, light, xfan);
         writeJsonResponse(out, 200, "OK", json);
     }
@@ -886,9 +886,9 @@ public class HubServerService extends Service {
         String id = getParamString(req, "id", null);
         String json;
         if (id == null || id.isEmpty() || "all".equalsIgnoreCase(id)) {
-            json = PCMonitorBridge.cancelAcTimerStatic(appCtx);
+            json = MandoBridge.cancelAcTimerStatic(appCtx);
         } else {
-            json = PCMonitorBridge.cancelAcTimerByIdStatic(appCtx, id);
+            json = MandoBridge.cancelAcTimerByIdStatic(appCtx, id);
         }
         writeJsonResponse(out, 200, "OK", json);
     }
@@ -901,8 +901,8 @@ public class HubServerService extends Service {
         }
         String resolved = normalizeTvCommand(rawCmd);
         Context appCtx = getApplicationContext();
-        boolean hasIr = PCMonitorBridge.hasIrEmitterStatic(appCtx);
-        boolean ok = PCMonitorBridge.sendTvIrStatic(appCtx, resolved);
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        boolean ok = MandoBridge.sendTvIrStatic(appCtx, resolved);
         JSONObject resp = new JSONObject();
         try {
             resp.put("ok", ok);

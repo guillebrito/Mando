@@ -12,7 +12,7 @@ using System.Threading;
 using System.Xml;
 using Microsoft.Win32;
 
-namespace PCMonitor
+namespace Mando
 {
     static class GameLauncherManager
     {
@@ -64,7 +64,7 @@ namespace PCMonitor
             "EADesktop", "EABackgroundService", "EALaunchHelper", "EALocalHostSvc",
             "EACefSubProcess", "EpicGamesLauncher", "XboxPcApp", "XboxPcAppFT",
             "XboxPcTray", "XboxService", "upc", "UbisoftConnect", "UplayWebCore",
-            "PCMonitor", "RTSS", "RTSSHooksLoader64", "EncoderServer", "MSIAfterburner",
+            "Mando", "RTSS", "RTSSHooksLoader64", "EncoderServer", "MSIAfterburner",
             "NVIDIA Overlay", "nvcontainer", "NVDisplay.Container", "EarTrumpet",
             "Antigravity", "flux", "Taskmgr", "SystemSettings", "PowerToys.QuickAccess",
             "powershell", "pwsh", "cmd", "adb", "nvidia-smi"

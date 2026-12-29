@@ -19,10 +19,10 @@ $UiAsset = Join-Path $Root 'android\app\src\main\assets\ui'
 $ChromeExtJs = Join-Path $Root 'chrome-extension-gemini\content.js'
 $RemoteAppJs = Join-Path $Root 'android-remote\app\src\main\assets\app.js'
 $SrcDir = Join-Path $Root 'src'
-$ExeOut = Join-Path $Root 'PCMonitor.exe'
+$ExeOut = Join-Path $Root 'Mando.exe'
 $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
-Write-Host '[1/4] Validando JavaScript en ui\*.js e index.html...' -ForegroundColor Cyan
+Write-Host '[1/4] Validando JavaScript en ui\*.js, extensión, Remote e index.html...' -ForegroundColor Cyan
 if (Test-Path $UiSrc) {
     $JsFiles = Get-ChildItem -Path $UiSrc -Filter '*.js' | Sort-Object Name
     foreach ($jf in $JsFiles) {
@@ -38,7 +38,7 @@ if (Test-Path $RemoteAppJs) {
     node --check $RemoteAppJs
     if ($LASTEXITCODE -ne 0) { throw 'Error de sintaxis JS en android-remote\app\src\main\assets\app.js' }
 }
-$TmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("pcmonitor_check_js_{0}.js" -f $PID)
+$TmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("mando_check_js_{0}.js" -f $PID)
 try {
     node -e "const fs=require('fs'),h=fs.readFileSync(process.argv[1],'utf8'),m=[...h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].filter(x=>x[1].trim().length>0);fs.writeFileSync(process.argv[2],m.map(x=>x[1]).join('\n;\n'));" $IndexSrc $TmpJs
     if ($LASTEXITCODE -ne 0) { throw 'Error extrayendo script de index.html' }
@@ -125,8 +125,8 @@ if (Test-Path -LiteralPath $UiSrc) {
 }
 Write-Host ("  Assets -> copiados: {0}, sin cambios: {1}, eliminados: {2}" -f $AssetCopied, $AssetUnchanged, $AssetRemoved) -ForegroundColor DarkGray
 
-Write-Host '[3/4] Compilando PCMonitor.exe desde src\*.cs...' -ForegroundColor Cyan
-$RunningProcs = Get-Process PCMonitor -ErrorAction SilentlyContinue
+Write-Host '[3/4] Compilando Mando.exe desde src\*.cs...' -ForegroundColor Cyan
+$RunningProcs = Get-Process Mando, PCMonitor -ErrorAction SilentlyContinue
 if ($RunningProcs) {
     $RunningProcs | Stop-Process -Force
     $RunningProcs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
@@ -159,11 +159,11 @@ if (-not $CsFiles -or $CsFiles.Count -eq 0) { throw "No se encontraron archivos 
     '/r:C:\Windows\System32\WinMetadata\Windows.Storage.winmd' `
     '/r:C:\Windows\System32\WinMetadata\Windows.Devices.winmd' `
     $CsFiles
-if ($LASTEXITCODE -ne 0) { throw "Error compilando PCMonitor.exe (exit $LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) { throw "Error compilando Mando.exe (exit $LASTEXITCODE)" }
 Write-Host "OK -> $ExeOut" -ForegroundColor Green
 
 if ($Apk -or $Install) {
-    Write-Host '[4/4] Compilando APK Android...' -ForegroundColor Cyan
+    Write-Host '[4/4] Compilando APK Android Mando Hub...' -ForegroundColor Cyan
     if ([string]::IsNullOrEmpty($env:JAVA_HOME) -or -not (Test-Path $env:JAVA_HOME)) {
         $env:JAVA_HOME = 'C:\Android\jdk17'
     }
@@ -192,17 +192,17 @@ if ($Apk -or $Install) {
         if ($Device) { $AdbArgs += '-s', $Device }
         & $Adb @AdbArgs install -r $ApkPath
         if ($LASTEXITCODE -ne 0) { throw 'Error instalando APK via ADB' }
-        try { & $Adb @AdbArgs shell appops set com.guillebrito.pcmonitor WRITE_SETTINGS allow 2>$null } catch { }
-        try { & $Adb @AdbArgs shell appops set com.guillebrito.pcmonitor SCHEDULE_EXACT_ALARM allow 2>$null } catch { }
-        try { & $Adb @AdbArgs shell pm grant com.guillebrito.pcmonitor android.permission.RECORD_AUDIO 2>$null } catch { }
-        & $Adb @AdbArgs shell am force-stop com.guillebrito.pcmonitor
-        & $Adb @AdbArgs shell am start -n com.guillebrito.pcmonitor/.MainActivity
-        Write-Host 'OK -> APK instalado y abierto' -ForegroundColor Green
+        try { & $Adb @AdbArgs shell appops set com.guillebrito.mando.hub WRITE_SETTINGS allow 2>$null } catch { }
+        try { & $Adb @AdbArgs shell appops set com.guillebrito.mando.hub SCHEDULE_EXACT_ALARM allow 2>$null } catch { }
+        try { & $Adb @AdbArgs shell pm grant com.guillebrito.mando.hub android.permission.RECORD_AUDIO 2>$null } catch { }
+        & $Adb @AdbArgs shell am force-stop com.guillebrito.mando.hub
+        & $Adb @AdbArgs shell am start -n com.guillebrito.mando.hub/.MainActivity
+        Write-Host 'OK -> APK Mando Hub instalado y abierto' -ForegroundColor Green
     }
 }
 
 if ($RemoteApk -or $InstallRemote) {
-    Write-Host '[Remote] Compilando APK Android PCMonitor Remote...' -ForegroundColor Cyan
+    Write-Host '[Remote] Compilando APK Android Mando Remote...' -ForegroundColor Cyan
     if ([string]::IsNullOrEmpty($env:JAVA_HOME) -or -not (Test-Path $env:JAVA_HOME)) {
         $env:JAVA_HOME = 'C:\Android\jdk17'
     }
@@ -232,15 +232,15 @@ if ($RemoteApk -or $InstallRemote) {
         if ($RemoteDevice) { $RemoteAdbArgs += '-s', $RemoteDevice }
         & $Adb @RemoteAdbArgs install -r $RemoteApkPath
         if ($LASTEXITCODE -ne 0) { throw 'Error instalando APK Remote via ADB' }
-        & $Adb @RemoteAdbArgs shell am force-stop com.guillebrito.pcmonitor.remote
-        & $Adb @RemoteAdbArgs shell am start -n com.guillebrito.pcmonitor.remote/.MainActivity
-        Write-Host 'OK -> APK Remote instalado y abierto' -ForegroundColor Green
+        & $Adb @RemoteAdbArgs shell am force-stop com.guillebrito.mando.remote
+        & $Adb @RemoteAdbArgs shell am start -n com.guillebrito.mando.remote/.MainActivity
+        Write-Host 'OK -> APK Mando Remote instalado y abierto' -ForegroundColor Green
     }
 }
 
 if ($Run) {
-    Write-Host 'Iniciando PCMonitor.exe en segundo plano...' -ForegroundColor Cyan
+    Write-Host 'Iniciando Mando.exe en segundo plano...' -ForegroundColor Cyan
     Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '"' + $ExeOut + '"'; CurrentDirectory = $Root } | Out-Null
     Start-Sleep -Seconds 1
-    Write-Host 'OK -> PCMonitor.exe ejecutándose' -ForegroundColor Green
+    Write-Host 'OK -> Mando.exe ejecutándose' -ForegroundColor Green
 }

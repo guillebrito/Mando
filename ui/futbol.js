@@ -600,9 +600,9 @@
       };
     }
 
-    const HIDDEN_MATCHES_KEY = 'pcmonitor_hidden_matches_v2';
-    const FUTBOL_TAB_KEY = 'pcmonitor_futbol_tab';
-    const FUTBOL_AUTO_KEY = 'pcmonitor_futbol_auto';
+    const HIDDEN_MATCHES_KEY = 'mando_hidden_matches_v2';
+    const FUTBOL_TAB_KEY = 'mando_futbol_tab';
+    const FUTBOL_AUTO_KEY = 'mando_futbol_auto';
     const FUTBOL_TAB_ORDER = ['arg', 'boca', 'selecciones', 'europa', 'otros'];
     const ALL_FUTBOL_TABS = ['arg', 'boca', 'selecciones', 'europa', 'otros', 'torneos'];
     let lastWidgetsData = null;
@@ -852,7 +852,7 @@
       if (m) openMatchDeleteModal(m.id, m.label);
     }
 
-    const MD_SUBS_KEY = 'pcmonitor_md_show_subs';
+    const MD_SUBS_KEY = 'mando_md_show_subs';
     let mdShowSubs = (function () {
       try {
         const v = localStorage.getItem(MD_SUBS_KEY);
@@ -1691,8 +1691,8 @@
     const knownLiveScores = new Map();
     let scoresBootstrapped = false;
 
-    const WATCHED_MATCHES_KEY = 'pcmonitor_watched_matches_v1';
-    const UNWATCHED_AUTO_KEY = 'pcmonitor_unwatched_auto_v1';
+    const WATCHED_MATCHES_KEY = 'mando_watched_matches_v1';
+    const UNWATCHED_AUTO_KEY = 'mando_unwatched_auto_v1';
     const watchedMatchIds = new Set((function () {
       try {
         const arr = JSON.parse(localStorage.getItem(WATCHED_MATCHES_KEY) || '[]');
@@ -1726,8 +1726,8 @@
       } catch (e) {}
     }
 
-    // ---- Configurable rules for "Los más grandes" (prefs.favFootballRules -> localStorage pcmon_fav_rules_v1) ----
-    const FAV_RULES_KEY = 'pcmon_fav_rules_v1';
+    // ---- Configurable rules for "Los más grandes" (prefs.favFootballRules -> localStorage mando_fav_rules_v1) ----
+    const FAV_RULES_KEY = 'mando_fav_rules_v1';
     const DEFAULT_FAV_RULES = {
       autoAlerts: true,
       goals: true,
@@ -2265,7 +2265,7 @@
       if (banner) banner.classList.remove('show');
     }
 
-    const CHAMP_CELEBRATED_KEY = 'pcmonitor_champ_celebrated_v1';
+    const CHAMP_CELEBRATED_KEY = 'mando_champ_celebrated_v1';
     const knownMatchStates = new Map();
     const celebratedChampIds = new Set((function () {
       try {
@@ -2750,7 +2750,7 @@
       return '';
     }
 
-    const FAV_TEAMS_KEY = 'pcmon_fav_teams';
+    const FAV_TEAMS_KEY = 'mando_fav_teams';
     const DEFAULT_FAV_TEAMS = ['Boca Juniors', 'San Martín de Tucumán', 'Argentina'];
     let lastPrefsSleepSec = -1;
 
@@ -2776,8 +2776,8 @@
       if (!prefs || typeof prefs !== 'object') return;
       if (typeof prefs.disconnectSleepSeconds === 'number' && prefs.disconnectSleepSeconds !== lastPrefsSleepSec) {
         lastPrefsSleepSec = prefs.disconnectSleepSeconds;
-        if (window.PCMonitorNative && typeof window.PCMonitorNative.setDisconnectSleepSeconds === 'function') {
-          try { window.PCMonitorNative.setDisconnectSleepSeconds(prefs.disconnectSleepSeconds); } catch (e) {}
+        if (window.MandoNative && typeof window.MandoNative.setDisconnectSleepSeconds === 'function') {
+          try { window.MandoNative.setDisconnectSleepSeconds(prefs.disconnectSleepSeconds); } catch (e) {}
         }
       }
       if (Array.isArray(prefs.favoriteTeams)) {
@@ -4179,7 +4179,7 @@
     }
 
     // ==================== STANDALONE ANDROID MODE (OPEN-METEO + ESPN VIA NATIVE HTTP) ====================
-    const GEO_CACHE_KEY = 'pcmonitor_geo_v1';
+    const GEO_CACHE_KEY = 'mando_geo_v1';
     const standaloneState = {
       inFlight: false,
       weatherTs: 0,

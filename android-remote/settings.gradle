@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PCMonitorRemote"
+rootProject.name = "MandoRemote"
 include ':app'

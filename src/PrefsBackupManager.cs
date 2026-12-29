@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 
-namespace PCMonitor
+namespace Mando
 {
     static class PrefsBackupManager
     {

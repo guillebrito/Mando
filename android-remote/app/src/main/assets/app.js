@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const nativeBridge = window.PCMonitorRemote || null;
+  const nativeBridge = window.MandoRemote || null;
 
   const AC_MODE_META = {
     0: { label: 'Auto', cls: 'mode-auto' },
@@ -31,7 +31,7 @@
 
   const state = {
     hubUrl: '',
-    hubName: 'Mi A1 Hub',
+    hubName: 'Mando Hub',
     hubReachable: false,
     hubScanning: false,
     pcOnline: false,
@@ -248,11 +248,11 @@
       if (!state.hubReachable) {
         dom.irHubWarnBanner.classList.remove('is-hidden');
         dom.irHubWarnText.textContent = state.hubScanning
-          ? 'Buscando Mi A1 Hub en la red Wi-Fi...'
-          : 'Sin conexión al Mi A1 Hub. Tocá el estado arriba para conectar.';
+          ? 'Buscando Mando Hub en la red Wi-Fi...'
+          : 'Sin conexión al Mando Hub. Tocá el estado arriba para conectar.';
       } else if (!state.hasIr) {
         dom.irHubWarnBanner.classList.remove('is-hidden');
-        dom.irHubWarnText.textContent = 'El Mi A1 Hub reportó que no tiene emisor IR disponible.';
+        dom.irHubWarnText.textContent = 'El Mando Hub reportó que no tiene emisor IR disponible.';
       } else {
         dom.irHubWarnBanner.classList.add('is-hidden');
       }
@@ -429,7 +429,7 @@
 
     if (showOffline) {
       if (!state.hubReachable) {
-        dom.mediaOfflineTitle.textContent = state.hubScanning ? 'Buscando Mi A1...' : 'Mi A1 Hub desconectado';
+        dom.mediaOfflineTitle.textContent = state.hubScanning ? 'Buscando Mi A1...' : 'Mando Hub desconectado';
         dom.mediaOfflineDesc.textContent = 'Verificá que el Mi A1 y tu celular estén en el mismo Wi-Fi o configurá su IP.';
       } else {
         dom.mediaOfflineTitle.textContent = 'PC apagada';
@@ -502,7 +502,7 @@
     const active = Boolean(media && media.active);
     const playing = Boolean(active && media.playing);
     const title = active ? (media.title || 'Sin título') : 'Nada reproduciéndose';
-    const artist = active ? (media.artist || 'PCMonitor') : 'Iniciá música o un video en tu PC';
+    const artist = active ? (media.artist || 'Mando') : 'Iniciá música o un video en tu PC';
     const source = active ? (media.source || 'REPRODUCTOR') : 'EN ESPERA';
     const duration = active ? Math.max(0, Number(media.duration) || 0) : 0;
     const serverPos = active ? Math.max(0, Math.min(duration || 999999, Number(media.position) || 0)) : 0;
@@ -543,7 +543,7 @@
       paintMediaBar(displayPos, duration);
     }
 
-    // Cover image via Mi A1 Hub proxy
+    // Cover image via Mando Hub proxy
     const coverKey = (m.hasCover && state.hubUrl) ? `${state.hubUrl}|${m.coverVersion}|${trackKey}` : '';
     if (coverKey !== m.renderedCoverKey) {
       m.renderedCoverKey = coverKey;
@@ -593,7 +593,7 @@
         scheduleStatusPoll(260);
       }
     } catch (_) {
-      showToast('Sin respuesta del Mi A1 Hub');
+      showToast('Sin respuesta del Mando Hub');
     }
   }
 
@@ -730,7 +730,7 @@
         showToast('No se pudo cambiar la salida');
       }
     } catch (_) {
-      showToast('Error comunicando con Mi A1 Hub');
+      showToast('Error comunicando con Mando Hub');
     }
   }
 
@@ -786,7 +786,7 @@
 
   async function sendAcUpdate(patch, hapticStyle) {
     if (!state.hubReachable) {
-      showToast('Sin conexión al Mi A1 Hub');
+      showToast('Sin conexión al Mando Hub');
       return;
     }
     const prev = Object.assign({}, state.ac);
@@ -824,7 +824,7 @@
     } catch (_) {
       Object.assign(state.ac, prev);
       renderAcState();
-      showToast('Sin respuesta del Mi A1 Hub');
+      showToast('Sin respuesta del Mando Hub');
     }
   }
 
@@ -883,7 +883,7 @@
 
   async function addAcTimer(action, minutes) {
     if (!state.hubReachable) {
-      showToast('Sin conexión al Mi A1 Hub');
+      showToast('Sin conexión al Mando Hub');
       return;
     }
     const mins = Math.max(1, Math.min(720, Math.round(Number(minutes) || 60)));
@@ -918,7 +918,7 @@
         showToast('No se pudo programar el timer');
       }
     } catch (_) {
-      showToast('Sin respuesta del Mi A1 Hub');
+      showToast('Sin respuesta del Mando Hub');
     }
   }
 
@@ -949,7 +949,7 @@
   async function sendTvCommand(cmd) {
     if (!cmd) return;
     if (!state.hubReachable) {
-      showToast('Sin conexión al Mi A1 Hub');
+      showToast('Sin conexión al Mando Hub');
       return;
     }
     vibrate(cmd === 'toggle' || cmd === 'tv_ok' ? 'medium' : 'light');
@@ -963,7 +963,7 @@
         showToast('El Mi A1 no pudo transmitir IR TV');
       }
     } catch (_) {
-      showToast('Sin respuesta del Mi A1 Hub');
+      showToast('Sin respuesta del Mando Hub');
     }
   }
 
@@ -975,10 +975,10 @@
     dom.powerGrid.classList.toggle('is-disabled', !online);
     if (!online) {
       dom.pcActiveBanner.classList.add('is-hidden');
-      dom.pcOfflineTitle.textContent = state.hubReachable ? 'PC apagada o desconectada' : 'Mi A1 Hub desconectado';
+      dom.pcOfflineTitle.textContent = state.hubReachable ? 'PC apagada o desconectada' : 'Mando Hub desconectado';
       dom.pcOfflineSub.textContent = state.hubReachable
         ? 'El Mi A1 sigue activo. Al encender la PC verás CPU, GPU, RAM, discos y acciones de energía.'
-        : 'Conectate al Mi A1 Hub en la misma red Wi-Fi para controlar tu PC.';
+        : 'Conectate al Mando Hub en la misma red Wi-Fi para controlar tu PC.';
     }
   }
 
@@ -1118,7 +1118,7 @@
         showToast((res.data && res.data.message) || 'No se pudo ejecutar la acción');
       }
     } catch (_) {
-      showToast('Sin respuesta del Mi A1 Hub');
+      showToast('Sin respuesta del Mando Hub');
     }
   }
 
@@ -1161,7 +1161,7 @@
     renderHubHealth();
 
     if (info.event === 'found' && incomingUrl) {
-      showToast(`Mi A1 Hub encontrado (${extractHostDisplay(incomingUrl)})`);
+      showToast(`Mando Hub encontrado (${extractHostDisplay(incomingUrl)})`);
       state.consecutiveHubErrors = 0;
       scheduleStatusPoll(50);
       fetchIrState();

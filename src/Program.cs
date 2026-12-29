@@ -17,7 +17,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace PCMonitor
+namespace Mando
 {
     static partial class Program
     {
@@ -125,7 +125,7 @@ namespace PCMonitor
         private static string RemoteHwTestMsg = "";
 
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunValueName = "PCMonitor";
+        private const string RunValueName = "Mando";
 
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const byte VK_LWIN = 0x5B;
@@ -470,7 +470,7 @@ namespace PCMonitor
             lock (RemoteNavLock)
             {
                 RemoteHwTestSeq++;
-                RemoteHwTestMsg = string.IsNullOrEmpty(msg) ? "Alerta de prueba enviada desde PCMonitor" : msg;
+                RemoteHwTestMsg = string.IsNullOrEmpty(msg) ? "Alerta de prueba enviada desde Mando Desktop" : msg;
             }
             InvalidateStatsCache();
             TouchClient();
@@ -520,7 +520,7 @@ namespace PCMonitor
             if (!skipMutex)
             {
                 bool createdNew;
-                singleInstanceMutex = new Mutex(true, "Local\\PCMonitor_HUD_SingleInstance", out createdNew);
+                singleInstanceMutex = new Mutex(true, "Local\\Mando_Desktop_SingleInstance", out createdNew);
                 if (!createdNew)
                 {
                     return;
@@ -550,8 +550,8 @@ namespace PCMonitor
                 {
                     AppLogger.LogError("Listener.Start", ex);
                     MessageBox.Show(
-                        "No se pudo iniciar PCMonitor en el puerto " + Port + ":\n" + ex.Message,
-                        "PCMonitor",
+                        "No se pudo iniciar Mando Desktop en el puerto " + Port + ":\n" + ex.Message,
+                        "Mando",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -700,11 +700,11 @@ namespace PCMonitor
                     if (enabled)
                     {
                         string exePath = Application.ExecutablePath;
-                        key.SetValue(RunValueName, "\"" + exePath + "\" --minimized");
+                        key.DeleteValue("Mando Desktop", false); key.SetValue(RunValueName, "\"" + exePath + "\" --minimized");
                     }
                     else
                     {
-                        key.DeleteValue(RunValueName, false);
+                        key.DeleteValue(RunValueName, false); key.DeleteValue("Mando Desktop", false);
                     }
                 }
             }
@@ -2539,7 +2539,7 @@ namespace PCMonitor
             string label;
             if (eng == "gemini")
             {
-                url = "https://gemini.google.com/app#pcmon_q=" + Uri.EscapeDataString(q);
+                url = "https://gemini.google.com/app#mando_q=" + Uri.EscapeDataString(q);
                 label = "Gemini";
             }
             else if (eng == "youtube")

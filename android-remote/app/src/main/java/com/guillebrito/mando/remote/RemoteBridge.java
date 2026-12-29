@@ -1,4 +1,4 @@
-package com.guillebrito.pcmonitor.remote;
+package com.guillebrito.mando.remote;
 
 import android.app.Activity;
 import android.content.Context;
@@ -26,16 +26,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * JavascriptInterface exposed to WebView as window.PCMonitorRemote.
- * Handles mDNS discovery of the Mi A1 Hub (_pcmonitor-hub._tcp.), URL persistence,
+ * JavascriptInterface exposed to WebView as window.MandoRemote.
+ * Handles mDNS discovery of the Mi A1 Hub (_mando-hub._tcp.), URL persistence,
  * safe-area insets and native haptic feedback.
  */
 public class RemoteBridge {
 
-    private static final String PREFS_NAME = "pcmonitor_remote_prefs";
+    private static final String PREFS_NAME = "mando_remote_prefs";
     private static final String KEY_HUB_URL = "hub_url";
     private static final String KEY_HUB_NAME = "hub_name";
-    private static final String SERVICE_TYPE = "_pcmonitor-hub._tcp.";
+    private static final String SERVICE_TYPE = "_mando-hub._tcp.";
     private static final int DEFAULT_HUB_PORT = 8765;
     private static final long SCAN_TIMEOUT_MS = 12000L;
 
@@ -275,7 +275,7 @@ public class RemoteBridge {
                 public void onServiceFound(NsdServiceInfo service) {
                     if (destroyed || service == null) return;
                     String type = service.getServiceType();
-                    if (type == null || !type.toLowerCase(Locale.US).contains("_pcmonitor-hub._tcp")) {
+                    if (type == null || !type.toLowerCase(Locale.US).contains("_mando-hub._tcp")) {
                         return;
                     }
                     resolveFoundService(service);
@@ -432,7 +432,7 @@ public class RemoteBridge {
             if (multicastLock == null) {
                 WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
-                    multicastLock = wm.createMulticastLock("pcmonitor_remote_mdns");
+                    multicastLock = wm.createMulticastLock("mando_remote_mdns");
                     multicastLock.setReferenceCounted(false);
                 }
             }

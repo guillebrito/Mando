@@ -2,6 +2,7 @@
 discord.json
 config.json
 pcmonitor.log
+mando.log
 
 # Backups locales y estado temporal
 _backup/
@@ -16,6 +17,7 @@ discord_channels.json
 
 # Binario compilado localmente (se compila desde src/*.cs)
 PCMonitor.exe
+Mando.exe
 
 # Android Gradle / builds / APKs locales
 android/.gradle/
