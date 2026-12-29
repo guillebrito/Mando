@@ -84,6 +84,7 @@
   var hiveActive = false;
   var hiveKeepOpen = false;
   var hiveMinimized = false;
+  var hiveBeesPresent = false;
   var hivePhase = 'idle'; // 'idle' | 'spawning-hive' | 'queen-emerging' | 'active' | 'draining' | 'queen-returning' | 'resting-hive' | 'closing-hive'
   var hiveIdleGraceTimer = null;
   var hiveCloseAfterRestTimer = null;
@@ -216,6 +217,28 @@
 
   function isPcOffline() {
     return (typeof pcOfflineMode !== 'undefined' && pcOfflineMode === true);
+  }
+
+  function triggerHiveHaptic() {
+    if (isAppHiddenOrPaused()) return;
+    if (typeof window !== 'undefined' && window.MandoNative && typeof window.MandoNative.vibrate === 'function') {
+      try {
+        window.MandoNative.vibrate('voice_soft');
+        return;
+      } catch (_) {}
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate([18]);
+      } catch (_) {}
+    }
+  }
+
+  function setHiveBeesPresent(present) {
+    var next = !!present;
+    if (hiveBeesPresent === next) return;
+    hiveBeesPresent = next;
+    triggerHiveHaptic();
   }
 
   function hashAntigravity(s) {
@@ -1782,6 +1805,7 @@
     }
 
     hivePhase = 'resting-hive';
+    setHiveBeesPresent(false);
     syncActiveNests({}, false);
     syncHiveVisibility();
     stopHiveLoop();
@@ -2528,6 +2552,10 @@
       updateBeeEntry(hiveBeesMap[queenAgent.id], queenAgent, bounds);
     }
 
+    if (hiveBeesMap[queenAgent.id]) {
+      setHiveBeesPresent(true);
+    }
+
     syncHiveVisibility();
     syncHiveLoopState();
 
@@ -2935,6 +2963,8 @@
     hiveTokensLabel = '';
     hivePendingAgents = [];
     hiveLastPayload = null;
+
+    setHiveBeesPresent(false);
 
     if (typeof window.closeHiveInfoModal === 'function') {
       window.closeHiveInfoModal();

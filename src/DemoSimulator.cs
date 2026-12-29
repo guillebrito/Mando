@@ -771,6 +771,7 @@ namespace Mando
             sb.Append("\"source\":\"YOUTUBE MUSIC\",");
             sb.Append("\"position\":").Append(mediaPos).Append(",");
             sb.Append("\"duration\":245,");
+            sb.Append("\"playbackRate\":1,");
             sb.Append("\"hasCover\":false,");
             sb.Append("\"coverVersion\":1");
             sb.Append("}");

@@ -3435,7 +3435,7 @@ namespace Mando
             }
 
             if (string.IsNullOrEmpty(seg)) return "";
-            // Ignore obvious spaces/prose tails like "PCMonitor and then..."
+            // Ignore obvious spaces/prose tails like "Mando and then..."
             int spaceIdx = seg.IndexOf(" --", StringComparison.Ordinal);
             if (spaceIdx > 0) seg = seg.Substring(0, spaceIdx).Trim();
             string segLower = seg.ToLowerInvariant();

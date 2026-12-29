@@ -20,6 +20,7 @@ $ChromeExtJs = Join-Path $Root 'chrome-extension-gemini\content.js'
 $RemoteAppJs = Join-Path $Root 'android-remote\app\src\main\assets\app.js'
 $SrcDir = Join-Path $Root 'src'
 $ExeOut = Join-Path $Root 'Mando.exe'
+$IconPath = Join-Path $Root 'mando.ico'
 $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 Write-Host '[1/4] Validando JavaScript en ui\*.js, extensión, Remote e index.html...' -ForegroundColor Cyan
@@ -126,7 +127,7 @@ if (Test-Path -LiteralPath $UiSrc) {
 Write-Host ("  Assets -> copiados: {0}, sin cambios: {1}, eliminados: {2}" -f $AssetCopied, $AssetUnchanged, $AssetRemoved) -ForegroundColor DarkGray
 
 Write-Host '[3/4] Compilando Mando.exe desde src\*.cs...' -ForegroundColor Cyan
-$RunningProcs = Get-Process Mando, PCMonitor -ErrorAction SilentlyContinue
+$RunningProcs = Get-Process Mando -ErrorAction SilentlyContinue
 if ($RunningProcs) {
     $RunningProcs | Stop-Process -Force
     $RunningProcs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
@@ -145,7 +146,10 @@ if ($NvOrphans) {
 $CsFiles = Get-ChildItem -Path $SrcDir -Filter '*.cs' -Recurse | Sort-Object FullName | ForEach-Object { $_.FullName }
 if (-not $CsFiles -or $CsFiles.Count -eq 0) { throw "No se encontraron archivos .cs en $SrcDir" }
 
-& $Csc /nologo /target:winexe /optimize+ "/out:$ExeOut" `
+$CscIconArgs = @()
+if (Test-Path -LiteralPath $IconPath) { $CscIconArgs += "/win32icon:$IconPath" }
+
+& $Csc /nologo /target:winexe /optimize+ "/out:$ExeOut" @CscIconArgs `
     /r:System.dll `
     /r:System.Core.dll `
     /r:System.Drawing.dll `

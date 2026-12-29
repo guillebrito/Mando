@@ -61,5 +61,5 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Apk -Install -Run
 
 ## 7. Reglas de Git
 - **NUNCA** ejecutar `git commit` ni `git push` automáticamente (solo si el usuario lo pide explícitamente).
-- Nunca versionar configs locales, secretos ni builds: `discord.json`, `config.json`, `theme.txt`, `temp_history.json`, `game_sessions.json`, `discord_channels.json`, `recent_games.json`, `phone_prefs_backup.json`, `_backup/`, `*.bak`, `floorplan/`, `Mando.exe`, `mando.log`, `PCMonitor.exe`, `pcmonitor.log`, `android/.gradle/`, `android/app/build/`, `android-remote/.gradle/`, `android-remote/app/build/`, `*.apk`.
+- Nunca versionar configs locales, secretos ni builds: `discord.json`, `config.json`, `theme.txt`, `temp_history.json`, `game_sessions.json`, `discord_channels.json`, `recent_games.json`, `phone_prefs_backup.json`, `_backup/`, `*.bak`, `Mando.exe`, `mando.log`, `android/.gradle/`, `android/app/build/`, `android-remote/.gradle/`, `android-remote/app/build/`, `*.apk`.
 - Mantener `README.md` actualizado cuando se agreguen o cambien funcionalidades visibles.

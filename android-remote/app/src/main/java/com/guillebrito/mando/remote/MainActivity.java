@@ -31,12 +31,13 @@ import java.io.ByteArrayInputStream;
 import java.util.Collections;
 
 /**
- * Portrait edge-to-edge OLED WebView host for Mando Remote.
+ * Portrait edge-to-edge Matte Slate WebView host for Mando Remote.
  */
 public class MainActivity extends Activity {
 
+    private static final int DEFAULT_BG_COLOR = 0xFF111317;
     private static final String ASSET_ORIGIN = "appassets.androidplatform.net";
-    private static final String START_URL = "https://appassets.androidplatform.net/assets/index.html";
+    private static final String START_URL = "http://appassets.androidplatform.net/assets/index.html";
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
 
     private WebView webView;
@@ -53,13 +54,13 @@ public class MainActivity extends Activity {
         configureEdgeToEdgeWindow();
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(DEFAULT_BG_COLOR);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.BLACK);
+        webView.setBackgroundColor(DEFAULT_BG_COLOR);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setHorizontalScrollBarEnabled(false);
         webView.setVerticalScrollBarEnabled(false);

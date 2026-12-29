@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#000000" />
+  <meta id="themeColorMeta" name="theme-color" content="#111317" />
   <title>Mando Remote</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body data-theme="slate">
   <div class="app-shell">
     <!-- Top Header -->
     <header class="app-header">
@@ -239,7 +239,7 @@
               <div class="pill-grid pill-grid-5" id="acModeGroup">
                 <button class="chip-pill" type="button" data-ac-mode="1">Frío</button>
                 <button class="chip-pill" type="button" data-ac-mode="4">Calor</button>
-                <button class="chip-pill" type="button" data-ac-mode="3">Ventilar</button>
+                <button class="chip-pill" type="button" data-ac-mode="3">Vent.</button>
                 <button class="chip-pill" type="button" data-ac-mode="0">Auto</button>
                 <button class="chip-pill" type="button" data-ac-mode="2">Seco</button>
               </div>
@@ -268,11 +268,8 @@
 
           <!-- AC Timers Card -->
           <div class="card ac-timers-card">
-            <div class="card-head-row">
-              <div>
-                <span class="card-kicker">Temporizadores (Mi A1)</span>
-                <h3 class="card-title">Timers del Aire</h3>
-              </div>
+            <div class="card-head-row ultra-compact">
+              <span class="card-kicker">Timers Aire · IR</span>
               <div class="mini-seg" id="acTimerActionSeg">
                 <button class="mini-seg-btn is-active" type="button" data-timer-action="off">Apagar</button>
                 <button class="mini-seg-btn" type="button" data-timer-action="on">Encender</button>
@@ -398,8 +395,8 @@
 
             <!-- Discrete On / Off row -->
             <div class="tv-discrete-row">
-              <button class="chip-pill" type="button" data-tv-cmd="on">Encender discreto</button>
-              <button class="chip-pill chip-danger-soft" type="button" data-tv-cmd="off">Apagar discreto</button>
+              <button class="chip-pill" type="button" data-tv-cmd="on">Encender TV</button>
+              <button class="chip-pill chip-danger-soft" type="button" data-tv-cmd="off">Apagar TV</button>
             </div>
           </div>
         </div>
@@ -451,19 +448,15 @@
             </div>
           </div>
 
-          <div class="card ram-card">
-            <div class="metric-head">
-              <span class="metric-tag">MEMORIA RAM</span>
+          <div class="card mem-storage-card">
+            <div class="ram-inline-row">
+              <span class="metric-tag">RAM</span>
+              <span id="ramPct" class="ram-big">--%</span>
+              <div class="bar-track ram-track"><div id="ramBar" class="bar-fill fill-accent"></div></div>
               <span id="ramDetail" class="metric-temp">-- / -- GB</span>
             </div>
-            <div class="ram-row">
-              <span id="ramPct" class="ram-big">--%</span>
-              <div class="bar-track ram-track"><div id="ramBar" class="bar-fill fill-purple"></div></div>
-            </div>
-          </div>
-
-          <div class="card disks-card">
-            <div class="card-head-row compact">
+            <div class="card-divider"></div>
+            <div class="card-head-row ultra-compact">
               <span class="card-kicker">Almacenamiento</span>
               <span id="disksCountPill" class="val-pill-sm">0 discos</span>
             </div>
@@ -509,11 +502,8 @@
 
         <!-- PC Power Actions -->
         <div class="card power-card">
-          <div class="card-head-row compact">
-            <div>
-              <span class="card-kicker">Control remoto</span>
-              <h3 class="card-title">Energía PC</h3>
-            </div>
+          <div class="card-head-row ultra-compact">
+            <span class="card-kicker">Energía PC</span>
           </div>
           <div id="powerGrid" class="power-grid">
             <button class="power-btn" type="button" data-power-action="lock">
@@ -534,7 +524,7 @@
                   <line x1="4" y1="4" x2="20" y2="16" />
                 </svg>
               </span>
-              <span>Apagar Monitor</span>
+              <span>Monitor Off</span>
             </button>
 
             <button class="power-btn" type="button" data-power-action="sleep" data-confirm="true">

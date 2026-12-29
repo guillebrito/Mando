@@ -1,23 +1,3 @@
-    (function migrateLegacyMandoStorage() {
-      function migrate(store) {
-        try {
-          if (!store) return;
-          for (var i = 0; i < store.length; i++) {
-            var k = store.key(i);
-            if (!k) continue;
-            var nk = null;
-            if (k.indexOf('pcmonitor_') === 0) nk = 'mando_' + k.substring('pcmonitor_'.length);
-            else if (k.indexOf('pcmon_') === 0) nk = 'mando_' + k.substring('pcmon_'.length);
-            if (nk && store.getItem(nk) === null) {
-              var v = store.getItem(k);
-              if (v !== null) store.setItem(nk, v);
-            }
-          }
-        } catch (e) {}
-      }
-      migrate(typeof localStorage !== 'undefined' ? localStorage : null);
-      migrate(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
-    })();
     // ==================== NATIVE ANDROID APK BRIDGE & HYBRID MODE (USB ONLY) ====================
     const IS_NATIVE_APK = !!(typeof window !== 'undefined' && window.MandoNative);
     const USB_SERVER_URL = 'http://127.0.0.1:8080';
@@ -470,6 +450,7 @@
     let lastMediaActive = false;
     let lastMediaPlaying = false;
     let lastMediaDurationSec = 0;
+    let lastMediaPlaybackRate = 1;
     let lastMediaTrackKey = '';
     let mediaClockAnchorPos = 0;
     let mediaClockAnchorPerfMs = 0;
@@ -1065,18 +1046,37 @@
       timer: null
     };
 
+    const BT_PILL_ICONS = {
+      audio: '<svg class="bt-pill-cat" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
+      gamepad: '<svg class="bt-pill-cat" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6C4.5 6 3.2 7.5 2.7 9.7L1.7 15.2C1.3 17.3 2.5 19 4.4 19C5.6 19 6.5 18.1 7.2 16.9L8.4 14.9C9.4 14.6 10.6 14.5 12 14.5C13.4 14.5 14.6 14.6 15.6 14.9L16.8 16.9C17.5 18.1 18.4 19 19.6 19C21.5 19 22.7 17.3 22.3 15.2L21.3 9.7C20.8 7.5 19.5 6 17.6 6C16.1 6 15.2 6.6 14.6 6.8H9.4C8.8 6.6 7.9 6 6.4 6Z"/><rect x="9.6" y="7.2" width="4.8" height="2.2" rx="0.5" stroke-width="1.35"/><line x1="4.8" y1="10.2" x2="7.4" y2="10.2" stroke-width="1.65"/><line x1="6.1" y1="8.9" x2="6.1" y2="11.5" stroke-width="1.65"/><circle cx="17.9" cy="8.9" r="0.7" fill="currentColor" stroke="none"/><circle cx="17.9" cy="11.5" r="0.7" fill="currentColor" stroke="none"/><circle cx="16.6" cy="10.2" r="0.7" fill="currentColor" stroke="none"/><circle cx="19.2" cy="10.2" r="0.7" fill="currentColor" stroke="none"/><circle cx="9.2" cy="12.6" r="1.35" stroke-width="1.5"/><circle cx="14.8" cy="12.6" r="1.35" stroke-width="1.5"/></svg>',
+      phone: '<svg class="bt-pill-cat" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
+      input: '<svg class="bt-pill-cat" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>',
+      device: '<svg class="bt-pill-cat" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>'
+    };
+    let lastBtBattGroupSig = '';
+
+    function getBatteryPillStateClass(pct, charging) {
+      const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (charging) return ' charging';
+      if (p <= 10) return ' crit';
+      if (p <= 20) return ' low';
+      if (p <= 50) return ' warn';
+      return '';
+    }
+
+    function buildBatteryPillInnerHtml(pct, charging, prefixSvg) {
+      const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      const chg = !!charging;
+      const bolt = chg ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>' : '';
+      const icon = '<svg width="14" height="10" viewBox="0 0 26 14" fill="none" aria-hidden="true"><rect x="1" y="1" width="21" height="12" rx="2.5" stroke="currentColor" stroke-width="1.8"/><rect x="23" y="4.5" width="2" height="5" rx="0.8" fill="currentColor"/><rect x="3.2" y="3.2" width="' + Math.max(1, (16.6 * p / 100)).toFixed(1) + '" height="7.6" rx="1" fill="currentColor"/></svg>';
+      return (prefixSvg || '') + bolt + icon + '<span>' + p + '%</span>';
+    }
+
     function renderBatteryPills(pct, charging) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       const chg = !!charging;
-      let stateCls = '';
-      if (chg) stateCls = ' charging';
-      else if (p <= 10) stateCls = ' crit';
-      else if (p <= 20) stateCls = ' low';
-      else if (p <= 50) stateCls = ' warn';
-      const cls = 'batt-pill' + stateCls;
-      const bolt = chg ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>' : '';
-      const icon = '<svg width="14" height="10" viewBox="0 0 26 14" fill="none"><rect x="1" y="1" width="21" height="12" rx="2.5" stroke="currentColor" stroke-width="1.8"/><rect x="23" y="4.5" width="2" height="5" rx="0.8" fill="currentColor"/><rect x="3.2" y="3.2" width="' + Math.max(1, (16.6 * p / 100)).toFixed(1) + '" height="7.6" rx="1" fill="currentColor"/></svg>';
-      const html = bolt + icon + '<span>' + p + '%</span>';
+      const cls = 'batt-pill' + getBatteryPillStateClass(p, chg);
+      const html = buildBatteryPillInnerHtml(p, chg, '');
       ['batt1', 'batt2', 'batt3', 'batt4'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -1085,6 +1085,52 @@
           el.style.display = 'inline-flex';
         }
       });
+    }
+
+    function renderBluetoothBatteryPills(list) {
+      const group = document.getElementById('btBattGroup');
+      if (!group) return;
+      const items = (!pcOfflineMode && Array.isArray(list))
+        ? list.filter(dev => dev && typeof dev.battery === 'number' && isFinite(dev.battery) && dev.battery >= 0 && dev.battery <= 100)
+        : [];
+      if (!items.length) {
+        if (lastBtBattGroupSig !== '') {
+          lastBtBattGroupSig = '';
+          group.innerHTML = '';
+        }
+        group.style.display = 'none';
+        return;
+      }
+      const sig = items.map(dev => {
+        const key = String(dev.mac || dev.name || '');
+        const p = Math.max(0, Math.min(100, Math.round(Number(dev.battery))));
+        const cat = String(dev.category || 'device').toLowerCase();
+        return key + ':' + p + ':' + (dev.charging ? '1' : '0') + ':' + cat;
+      }).join('|');
+      if (sig === lastBtBattGroupSig && group.style.display === 'inline-flex') return;
+      lastBtBattGroupSig = sig;
+      group.innerHTML = '';
+      for (let i = 0; i < items.length; i++) {
+        const dev = items[i];
+        const p = Math.max(0, Math.min(100, Math.round(Number(dev.battery))));
+        const chg = !!dev.charging;
+        const cat = String(dev.category || 'device').toLowerCase();
+        const catSvg = BT_PILL_ICONS[cat] || BT_PILL_ICONS.device;
+        const devName = String(dev.name || 'Bluetooth');
+        const pill = document.createElement('span');
+        pill.className = 'batt-pill bt-batt-pill' + getBatteryPillStateClass(p, chg);
+        pill.setAttribute('role', 'button');
+        pill.setAttribute('tabindex', '0');
+        pill.title = devName + ' · ' + p + '%';
+        pill.setAttribute('aria-label', devName + ' ' + p + '%');
+        pill.innerHTML = buildBatteryPillInnerHtml(p, chg, catSvg);
+        pill.onclick = function (ev) {
+          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          if (typeof openBluetoothModal === 'function') openBluetoothModal();
+        };
+        group.appendChild(pill);
+      }
+      group.style.display = 'inline-flex';
     }
 
     function showBatteryAlert(tier, msg, autoDismissMs) {
@@ -2837,6 +2883,7 @@
 
     function renderPage1Stats(d) {
       if (!d) return;
+      renderBluetoothBatteryPills(d.btBatteries);
       if (d.apps) {
         const gamesBtn = document.getElementById('btn-games');
         if (gamesBtn) {
@@ -2970,12 +3017,18 @@
       }
     }
 
+    function normalizeMediaPlaybackRate(raw) {
+      const r = Number(raw);
+      if (!isFinite(r) || r <= 0) return 1;
+      return Math.max(0.25, Math.min(4.0, r));
+    }
+
     function getMediaLocalPositionSec() {
       if (!lastMediaActive) return 0;
       let pos = mediaClockAnchorPos;
       if (lastMediaPlaying && mediaClockAnchorPerfMs > 0) {
         const dt = (performance.now() - mediaClockAnchorPerfMs) / 1000;
-        if (dt > 0) pos += dt;
+        if (dt > 0) pos += dt * lastMediaPlaybackRate;
       }
       if (!isFinite(pos) || pos < 0) pos = 0;
       if (lastMediaDurationSec > 0 && pos > lastMediaDurationSec) {
@@ -3069,17 +3122,20 @@
       const dur = (active && isFinite(rawDur) && rawDur > 0) ? rawDur : 0;
       const rawPos = Number(m.position);
       const serverPos = (active && isFinite(rawPos) && rawPos > 0) ? rawPos : 0;
+      const rate = active ? normalizeMediaPlaybackRate(m.playbackRate) : 1;
       const trackKey = active ? ((m.title || '') + '|' + (m.artist || '')) : '';
 
       const prevActive = lastMediaActive;
       const prevPlaying = lastMediaPlaying;
       const prevTrackKey = lastMediaTrackKey;
       const prevDur = lastMediaDurationSec;
+      const prevRate = lastMediaPlaybackRate;
       const localPosBefore = getMediaLocalPositionSec();
 
       lastMediaActive = active;
       lastMediaPlaying = playing;
       lastMediaDurationSec = dur;
+      lastMediaPlaybackRate = rate;
       lastMediaTrackKey = trackKey;
 
       if (!active) {
@@ -3099,16 +3155,20 @@
       }
 
       const inSeekCommitWindow = (mediaScrubbing || Date.now() < mediaScrubCommitUntil);
+      const rateChanged = Math.abs(rate - prevRate) > 0.05;
       if (!inSeekCommitWindow) {
         const playStateChanged = (playing !== prevPlaying);
         const drift = Math.abs(serverPos - localPosBefore);
-        if (trackChanged || playStateChanged || !playing || drift > 1.25) {
+        const driftTolerance = Math.max(1.25, 1.25 * rate);
+        if (trackChanged || playStateChanged || rateChanged || !playing || drift > driftTolerance) {
           anchorMediaClock(serverPos, nowPerf);
           mediaClockLastIntSec = -1;
           mediaClockLastBarPct = -1;
           pipClockLastIntSec = -1;
           pipClockLastBarPct = -1;
         }
+      } else if (rateChanged && !mediaScrubbing) {
+        anchorMediaClock(localPosBefore, nowPerf);
       }
 
       syncMediaClockLoop();
@@ -3346,6 +3406,54 @@
     window.addEventListener('beforeunload', closeSse);
     window.addEventListener('pagehide', closeSse);
 
+    function setConnStatusUI(connected, afterburner) {
+      const dot1 = document.getElementById('connDot');
+      const dot2 = document.getElementById('connDot2');
+      const txt1 = document.getElementById('connText');
+      const txt2 = document.getElementById('connText2');
+      const badge1 = document.getElementById('connBadge1');
+      const badge2 = document.getElementById('connBadge2');
+      if (connected) {
+        if (dot1) dot1.className = 'status-dot';
+        if (dot2) dot2.className = 'status-dot';
+        if (txt1) {
+          txt1.textContent = afterburner ? 'AB + LIVE' : 'LIVE';
+          txt1.style.display = '';
+        }
+        if (txt2) {
+          txt2.textContent = '';
+          txt2.style.display = 'none';
+        }
+        if (badge1) {
+          badge1.classList.remove('is-disconnected');
+          badge1.title = afterburner ? 'Conectado (Afterburner + USB)' : 'Conectado por USB';
+        }
+        if (badge2) {
+          badge2.classList.remove('is-disconnected');
+          badge2.title = 'Conectado por USB';
+        }
+      } else {
+        if (dot1) dot1.className = 'status-dot err';
+        if (dot2) dot2.className = 'status-dot err';
+        if (txt1) {
+          txt1.textContent = '';
+          txt1.style.display = 'none';
+        }
+        if (txt2) {
+          txt2.textContent = '';
+          txt2.style.display = 'none';
+        }
+        if (badge1) {
+          badge1.classList.add('is-disconnected');
+          badge1.title = 'Desconectado · Tocá para reconectar';
+        }
+        if (badge2) {
+          badge2.classList.add('is-disconnected');
+          badge2.title = 'Desconectado · Tocá para reconectar';
+        }
+      }
+    }
+
     function applyStatsPayload(d) {
       if (!d || typeof d !== 'object') return;
       const wasOffline = pcOfflineMode;
@@ -3390,11 +3498,7 @@
         }
       }
 
-      document.getElementById('connDot').className = 'status-dot';
-      document.getElementById('connDot2').className = 'status-dot';
-      document.getElementById('connText').textContent = d.afterburner ? 'AB + LIVE' : 'LIVE';
-      const connText2 = document.getElementById('connText2');
-      if (connText2) connText2.textContent = 'USB LIVE';
+      setConnStatusUI(true, !!d.afterburner);
 
       if (wasOffline) {
         syncSwgohIconSrc(true);
@@ -3540,15 +3644,13 @@
             const enteringOffline = !pcOfflineMode;
             pcOfflineMode = true;
             lastMediaPlaying = false;
+            lastMediaPlaybackRate = 1;
             stopMediaClockLoop();
             closeSse();
+            renderBluetoothBatteryPills([]);
             if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
             if (typeof syncPipAvailability === 'function') syncPipAvailability(false);
-            document.getElementById('connDot').className = 'status-dot offline';
-            document.getElementById('connDot2').className = 'status-dot offline';
-            document.getElementById('connText').textContent = 'PC APAGADA';
-            const connText2 = document.getElementById('connText2');
-            if (connText2) connText2.textContent = 'PC APAGADA';
+            setConnStatusUI(false, false);
             if (!pcSuccessOnce && !pcOfflineInitialJumpDone && (currentPageIdx === 0 || currentPageIdx === 1 || currentPageIdx === 3)) {
               pcOfflineInitialJumpDone = true;
               goPage(2);
@@ -3557,18 +3659,10 @@
               pollWidgets();
             }
           } else {
-            document.getElementById('connDot').className = 'status-dot err';
-            document.getElementById('connDot2').className = 'status-dot err';
-            document.getElementById('connText').textContent = 'RECONECTANDO';
-            const connText2 = document.getElementById('connText2');
-            if (connText2) connText2.textContent = 'RECONECTANDO';
+            setConnStatusUI(false, false);
           }
         } else {
-          document.getElementById('connDot').className = 'status-dot err';
-          document.getElementById('connDot2').className = 'status-dot err';
-          document.getElementById('connText').textContent = 'RECONECTANDO';
-          const connText2 = document.getElementById('connText2');
-          if (connText2) connText2.textContent = 'RECONECTANDO';
+          setConnStatusUI(false, false);
         }
       } finally {
         if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }

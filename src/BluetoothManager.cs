@@ -641,6 +641,24 @@ namespace Mando
                 CachedRadioOn = on;
                 CachedRadioUtc = DateTime.UtcNow;
             }
+            if (!on)
+            {
+                bool changed = false;
+                lock (BatteryCacheLock)
+                {
+                    if (!string.Equals(CachedBatteriesJson, "[]", StringComparison.Ordinal))
+                    {
+                        changed = true;
+                    }
+                    CachedBatteriesJson = "[]";
+                    CachedBatteriesUtc = DateTime.UtcNow;
+                    CachedBatteriesRadioOn = false;
+                }
+                if (changed)
+                {
+                    Program.InvalidateStatsCache();
+                }
+            }
         }
 
         public static bool GetCachedRadioOn(bool forceRefresh)
@@ -1264,7 +1282,8 @@ namespace Mando
         private static DateTime CachedBatteriesUtc = DateTime.MinValue;
         private static bool CachedBatteriesRadioOn = false;
         private static int BatteryRefreshInProgress = 0;
-        private const int BATTERY_CACHE_TTL_MS = 30000;
+        private const int BATTERY_CACHE_TTL_MS = 15000;
+        private const int RADIO_BG_STALE_MS = 10000;
 
         private static void InvalidateBatteryCache()
         {
@@ -1273,6 +1292,70 @@ namespace Mando
                 CachedBatteriesJson = "[]";
                 CachedBatteriesUtc = DateTime.MinValue;
                 CachedBatteriesRadioOn = false;
+            }
+            Program.InvalidateStatsCache();
+        }
+
+        private static string BuildConnectedBatteriesJsonFromMap(Dictionary<string, BtDeviceEntry> map)
+        {
+            if (map == null || map.Count == 0) return "[]";
+            List<BtDeviceEntry> list = new List<BtDeviceEntry>();
+            foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
+            {
+                BtDeviceEntry d = kv.Value;
+                if (d == null || !d.Connected || !d.Battery.HasValue) continue;
+                int pct = d.Battery.Value;
+                if (pct < 0 || pct > 100) continue;
+                list.Add(d);
+            }
+            if (list.Count == 0) return "[]";
+
+            list.Sort(delegate(BtDeviceEntry a, BtDeviceEntry b)
+            {
+                int cmp = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.Address, b.Address, StringComparison.OrdinalIgnoreCase);
+            });
+
+            StringBuilder sb = new StringBuilder(256);
+            sb.Append("[");
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                BtDeviceEntry d = list[i];
+                sb.Append("{\"mac\":\"");
+                sb.Append(Program.Esc(d.Address));
+                sb.Append("\",\"name\":\"");
+                sb.Append(Program.Esc(d.Name));
+                sb.Append("\",\"battery\":");
+                sb.Append(d.Battery.Value);
+                sb.Append(",\"charging\":");
+                sb.Append(d.Charging ? "true" : "false");
+                sb.Append(",\"category\":\"");
+                sb.Append(Program.Esc(d.Category ?? "device"));
+                sb.Append("\"}");
+            }
+            sb.Append("]");
+            return sb.ToString();
+        }
+
+        private static void StoreBatteryCacheSnapshot(string json, bool radioOn)
+        {
+            string nextJson = string.IsNullOrEmpty(json) ? "[]" : json;
+            bool changed = false;
+            lock (BatteryCacheLock)
+            {
+                if (!string.Equals(CachedBatteriesJson, nextJson, StringComparison.Ordinal))
+                {
+                    changed = true;
+                }
+                CachedBatteriesJson = nextJson;
+                CachedBatteriesUtc = DateTime.UtcNow;
+                CachedBatteriesRadioOn = radioOn;
+            }
+            if (changed)
+            {
+                Program.InvalidateStatsCache();
             }
         }
 
@@ -1286,6 +1369,18 @@ namespace Mando
             {
                 try
                 {
+                    bool radioOn = IsRadioOn();
+                    lock (RadioCacheLock)
+                    {
+                        CachedRadioOn = radioOn;
+                        CachedRadioUtc = DateTime.UtcNow;
+                    }
+                    if (!radioOn)
+                    {
+                        StoreBatteryCacheSnapshot("[]", false);
+                        return;
+                    }
+
                     string json = "[]";
                     try
                     {
@@ -1302,31 +1397,7 @@ namespace Mando
                         if (connected.Count > 0)
                         {
                             PopulateBatteries(connected);
-                            StringBuilder sb = new StringBuilder(256);
-                            sb.Append("[");
-                            bool first = true;
-                            foreach (KeyValuePair<string, BtDeviceEntry> kv in connected)
-                            {
-                                BtDeviceEntry d = kv.Value;
-                                if (d == null || !d.Battery.HasValue) continue;
-                                int pct = d.Battery.Value;
-                                if (pct < 0 || pct > 100) continue;
-                                if (!first) sb.Append(",");
-                                first = false;
-                                sb.Append("{\"mac\":\"");
-                                sb.Append(Program.Esc(d.Address));
-                                sb.Append("\",\"name\":\"");
-                                sb.Append(Program.Esc(d.Name));
-                                sb.Append("\",\"battery\":");
-                                sb.Append(pct);
-                                sb.Append(",\"charging\":");
-                                sb.Append(d.Charging ? "true" : "false");
-                                sb.Append(",\"category\":\"");
-                                sb.Append(Program.Esc(d.Category ?? "device"));
-                                sb.Append("\"}");
-                            }
-                            sb.Append("]");
-                            json = sb.ToString();
+                            json = BuildConnectedBatteriesJsonFromMap(connected);
                         }
                     }
                     catch (Exception ex)
@@ -1335,12 +1406,7 @@ namespace Mando
                         json = "[]";
                     }
 
-                    lock (BatteryCacheLock)
-                    {
-                        CachedBatteriesJson = json;
-                        CachedBatteriesUtc = DateTime.UtcNow;
-                        CachedBatteriesRadioOn = true;
-                    }
+                    StoreBatteryCacheSnapshot(json, true);
                 }
                 finally
                 {
@@ -1351,23 +1417,44 @@ namespace Mando
 
         public static string GetConnectedBatteriesJson()
         {
-            bool radioOn = GetCachedRadioOn(false);
+            // Non-blocking snapshot for /api/stats (never blocks HTTP thread on WinRT/SetupAPI)
+            DateTime now = DateTime.UtcNow;
+            bool radioOn;
+            DateTime radioUtc;
+            lock (RadioCacheLock)
+            {
+                radioOn = CachedRadioOn;
+                radioUtc = CachedRadioUtc;
+            }
+
+            if (radioUtc == DateTime.MinValue)
+            {
+                RefreshConnectedBatteriesAsync();
+                return "[]";
+            }
+
             bool needRefresh = false;
             string currentJson;
             lock (BatteryCacheLock)
             {
-                DateTime now = DateTime.UtcNow;
                 if (!radioOn)
                 {
                     CachedBatteriesJson = "[]";
                     CachedBatteriesUtc = now;
                     CachedBatteriesRadioOn = false;
-                    return "[]";
+                    currentJson = "[]";
+                    if ((now - radioUtc).TotalMilliseconds >= RADIO_BG_STALE_MS)
+                    {
+                        needRefresh = true;
+                    }
                 }
-                currentJson = CachedBatteriesJson;
-                if (!CachedBatteriesRadioOn || (now - CachedBatteriesUtc).TotalMilliseconds >= BATTERY_CACHE_TTL_MS)
+                else
                 {
-                    needRefresh = true;
+                    currentJson = CachedBatteriesJson;
+                    if (!CachedBatteriesRadioOn || (now - CachedBatteriesUtc).TotalMilliseconds >= BATTERY_CACHE_TTL_MS)
+                    {
+                        needRefresh = true;
+                    }
                 }
             }
             if (needRefresh)
@@ -1386,6 +1473,7 @@ namespace Mando
                 Program.SetBluetoothState(radioOn);
                 Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
                 PopulateBatteries(map);
+                StoreBatteryCacheSnapshot(radioOn ? BuildConnectedBatteriesJsonFromMap(map) : "[]", radioOn);
 
                 List<BtDeviceEntry> list = new List<BtDeviceEntry>(map.Values);
                 list.Sort(delegate(BtDeviceEntry a, BtDeviceEntry b)

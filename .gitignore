@@ -1,13 +1,11 @@
 # Credenciales, configuración y logs locales (nunca subir)
 discord.json
 config.json
-pcmonitor.log
 mando.log
 
 # Backups locales y estado temporal
 _backup/
 *.bak
-floorplan/
 theme.txt
 phone_prefs_backup.json
 recent_games.json
@@ -16,7 +14,6 @@ temp_history.json
 discord_channels.json
 
 # Binario compilado localmente (se compila desde src/*.cs)
-PCMonitor.exe
 Mando.exe
 
 # Android Gradle / builds / APKs locales

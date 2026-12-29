@@ -3,6 +3,13 @@
 
   const nativeBridge = window.MandoRemote || null;
 
+  const THEME_STORAGE_KEY = 'mando_remote_theme_v1';
+  const THEME_META_BG = {
+    slate: '#111317',
+    moss: '#0F1412',
+    stealth: '#090A0D'
+  };
+
   const AC_MODE_META = {
     0: { label: 'Auto', cls: 'mode-auto' },
     1: { label: 'Frío', cls: 'mode-cool' },
@@ -55,6 +62,7 @@
       duration: 0,
       anchorPos: 0,
       anchorTs: 0,
+      playbackRate: 1,
       trackKey: '',
       hasCover: false,
       coverVersion: -1,
@@ -155,6 +163,36 @@
   function extractHostDisplay(url) {
     if (!url) return 'Sin dirección';
     return url.replace(/^https?:\/\//i, '');
+  }
+
+  function normalizeThemeName(raw) {
+    const t = String(raw || '').trim().toLowerCase();
+    if (t === 'moss' || t === 'stealth' || t === 'slate') return t;
+    return 'slate';
+  }
+
+  function applyTheme(themeName) {
+    const t = normalizeThemeName(themeName);
+    if (document.body) {
+      document.body.setAttribute('data-theme', t);
+    }
+    const meta = document.getElementById('themeColorMeta');
+    if (meta && THEME_META_BG[t]) {
+      meta.setAttribute('content', THEME_META_BG[t]);
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, t);
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  function loadSavedTheme() {
+    try {
+      return normalizeThemeName(localStorage.getItem(THEME_STORAGE_KEY));
+    } catch (_) {
+      return 'slate';
+    }
   }
 
   function applySafeInsets(topDp, bottomDp) {
@@ -444,7 +482,8 @@
     if (m.scrubbing) return m.scrubPos;
     let pos = m.anchorPos;
     if (m.playing) {
-      pos += (nowPerf - m.anchorTs) / 1000;
+      const rate = (Number.isFinite(m.playbackRate) && m.playbackRate > 0) ? m.playbackRate : 1;
+      pos += ((nowPerf - m.anchorTs) / 1000) * rate;
     }
     if (pos < 0) pos = 0;
     if (pos > m.duration) pos = m.duration;
@@ -506,9 +545,15 @@
     const source = active ? (media.source || 'REPRODUCTOR') : 'EN ESPERA';
     const duration = active ? Math.max(0, Number(media.duration) || 0) : 0;
     const serverPos = active ? Math.max(0, Math.min(duration || 999999, Number(media.position) || 0)) : 0;
+    const rawRate = active ? Number(media.playbackRate) : 1;
+    const playbackRate = (Number.isFinite(rawRate) && rawRate > 0)
+      ? Math.max(0.25, Math.min(4.0, rawRate))
+      : 1;
     const trackKey = active ? `${title}|${artist}|${Math.round(duration)}` : '';
     const trackChanged = trackKey !== m.trackKey;
     const playChanged = playing !== m.playing;
+    const rateChanged = Math.abs(playbackRate - m.playbackRate) > 0.01;
+    const prevLocalPos = getEstimatedMediaPos(nowPerf);
 
     m.active = active;
     m.playing = playing;
@@ -516,15 +561,21 @@
     m.artist = artist;
     m.source = source;
     m.duration = duration;
+    m.playbackRate = playbackRate;
     m.trackKey = trackKey;
     m.hasCover = Boolean(active && media.hasCover);
     m.coverVersion = Number(media.coverVersion) || 0;
 
-    if (!m.scrubbing && nowMs >= m.seekHoldUntil) {
-      const localPos = getEstimatedMediaPos(nowPerf);
-      const drift = Math.abs(serverPos - localPos);
-      if (trackChanged || playChanged || !playing || drift > 1.25 || m.anchorTs === 0) {
-        m.anchorPos = serverPos;
+    if (!m.scrubbing) {
+      if (nowMs >= m.seekHoldUntil) {
+        const drift = Math.abs(serverPos - prevLocalPos);
+        const driftThreshold = Math.max(1.25, 1.25 * m.playbackRate);
+        if (trackChanged || playChanged || rateChanged || !playing || drift > driftThreshold || m.anchorTs === 0) {
+          m.anchorPos = serverPos;
+          m.anchorTs = nowPerf;
+        }
+      } else if (rateChanged) {
+        m.anchorPos = prevLocalPos;
         m.anchorTs = nowPerf;
       }
     }
@@ -1005,6 +1056,7 @@
 
   function applyPcStats(pc) {
     if (!pc) return;
+    if (pc.theme) applyTheme(pc.theme);
     if (pc.media) applyMediaData(pc.media);
     if (pc.audio) applyAudioData(pc.audio);
 
@@ -1084,15 +1136,15 @@
 
         const sp = document.createElement('span');
         sp.className = 'disk-space';
-        sp.textContent = `${Math.round(Number(d.freeGB) || 0)} GB libres · ${pct}%`;
+        sp.textContent = `${Math.round(Number(d.freeGB) || 0)}GB · ${pct}%`;
 
         top.appendChild(drv);
         top.appendChild(sp);
 
         const track = document.createElement('div');
-        track.className = 'bar-track';
+        track.className = 'bar-track disk-bar-track';
         const fill = document.createElement('div');
-        fill.className = `bar-fill ${tone}`;
+        fill.className = `bar-fill disk-bar-fill ${tone}`;
         fill.style.width = `${pct}%`;
         track.appendChild(fill);
 
@@ -1264,9 +1316,10 @@
 
     // Media transport
     dom.btnMediaPlayPause.addEventListener('click', () => {
+      const nowPerf = performance.now();
+      state.media.anchorPos = getEstimatedMediaPos(nowPerf);
+      state.media.anchorTs = nowPerf;
       state.media.playing = !state.media.playing;
-      state.media.anchorPos = getEstimatedMediaPos(performance.now());
-      state.media.anchorTs = performance.now();
       dom.iconPlay.classList.toggle('is-hidden', state.media.playing);
       dom.iconPause.classList.toggle('is-hidden', !state.media.playing);
       syncMediaRaf();
@@ -1469,6 +1522,7 @@
   // ==================== INIT ====================
   function init() {
     cacheDom();
+    applyTheme(loadSavedTheme());
     bindEvents();
     renderAcState();
     renderMediaAvailability();

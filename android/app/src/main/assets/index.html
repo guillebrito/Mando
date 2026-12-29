@@ -798,7 +798,7 @@
   </div>
 
   <div class="pager" id="pager">
-    <!-- ==================== SCREEN 1: PC MONITOR HUD ==================== -->
+    <!-- ==================== SCREEN 1: MANDO HUB (MONITOREO PC) ==================== -->
     <div class="page">
       <main class="hud">
         <!-- COL 1: RENDIMIENTO / FPS -->
@@ -927,7 +927,6 @@
               <span class="tag">CPU</span>
               <div class="hdr-right-group">
                 <span class="sub-name" id="cpuName" style="max-width:none;">Procesador</span>
-                <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn1" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
                 <span class="batt-pill" id="batt1" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               </div>
             </div>
@@ -1095,12 +1094,11 @@
           <div class="card-header">
             <span class="tag">Accesos Rápidos</span>
             <div class="hdr-right-group">
-              <div id="connBadge2" onclick="onConnBadgeClick()" style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--muted);">
-                <span class="status-dot" id="connDot2"></span>
-                <span id="connText2">USB LIVE</span>
-              </div>
-              <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn2" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
+              <div class="bt-batt-group" id="btBattGroup" aria-label="Baterías Bluetooth"></div>
               <span class="batt-pill" id="batt2" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
+              <div id="connBadge2" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
+                <span class="status-dot" id="connDot2"></span>
+              </div>
             </div>
           </div>
 
@@ -1212,7 +1210,6 @@
             </div>
             <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
               <div class="hdr-right-group" style="gap:5px;">
-                <button type="button" class="hdr-voice-btn" id="hdrVoiceBtn3" onclick="onHeaderVoiceBtnClick(event)" aria-label="Comando de voz" title="Comando de voz"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
                 <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
               </div>
               <div class="clock-date" id="clockDate">---</div>

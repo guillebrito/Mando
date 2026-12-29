@@ -1,8 +1,8 @@
-# PCMonitor — Sistema de Diseño Unificado (`DESIGN.md`)
+# Mando — Sistema de Diseño Unificado (`DESIGN.md`)
 
 > Especificación de producto e ingeniería visual para **Móvil / WebView (`index.html`, `ui/*`)** y **Escritorio WinForms (`src/ui/*.cs`)**.  
 > **Estado:** Aprobado (5 decisiones de diseño cerradas en Sección 8).  
-> **Invariantes preservados:** ver [DEV_NOTES.md](file:///E:/PCMonitor/DEV_NOTES.md) (C# 5.0 estricto en `.NET 4.x`, escalera de `z-index`, 4 pantallas móviles, reproductor contraíble `pcmon_player_collapsed_v1`, control IR/temporizador de aire y `temp_history.json` con `5m / Día / Sem / Mes`).
+> **Invariantes preservados:** ver [DEV_NOTES.md](DEV_NOTES.md) (C# 5.0 estricto en `.NET 4.x`, escalera de `z-index`, 4 pantallas móviles, reproductor contraíble `mando_player_collapsed_v1`, control IR/temporizador de aire y `temp_history.json` con `5m / Día / Sem / Mes`).
 
 ---
 
@@ -207,13 +207,13 @@ Anteriormente `ThemeAndControls.cs` y `ui/styles.css` (`32` overrides `body[data
 - **Componentes GDI+ `DoubleBuffered` compatibles con C# 5.0 estricto:**
   - `OptimizedDoubleBuffer | AllPaintingInWmPaint | UserPaint | ResizeRedraw` en `FlatPanel`, `FlatButton`, `FlatToggle`, `FlatInputHost`, `SmoothListBox` (con `MouseMove`/`MouseLeave` para hover de fila) y `NavItemButton`.
   - Uso estricto de `string.Format`, `delegate(...) { }`, null checks explícitos, `using` para `Pen`/`Brush`/`GraphicsPath`/`Font`, **sin** `$""`, `?.`, `=>`, `nameof()` ni `out var`.
-- **TrayContext:** mantener 5 ítems limpios + cabecera read-only de estado (`PCMonitor · Activo` / `Pausado`), sin `MenuItemBorder` neón (usar `--bg-hover` y `--border-subtle`), y confirmación al copiar URL.
+- **TrayContext:** mantener 5 ítems limpios + cabecera read-only de estado (`Mando Desktop · Activo` / `Pausado`), sin `MenuItemBorder` neón (usar `--bg-hover` y `--border-subtle`), y confirmación al copiar URL.
 
 #### Wireframe — Escritorio WinForms (`960×640`, mínimo `840×580`) — Botonera Visual Mirror
 
 ```text
 +------------------------------------------------------------------------------+
-| PCMonitor                                            [● Online :8099]  _ [] X|
+| Mando Desktop                                          [● Online :8099]  _ [] X|
 +--------------------+---------------------------------------------------------+
 | NAVEGACIÓN         | Botonera                   [• Cambios sin guardar]      |
 | [|] Estado         | [ Expandida (4×3) | Contraída (6×3) ]  [+ Nuevo botón]  |
@@ -246,14 +246,14 @@ Anteriormente `ThemeAndControls.cs` y `ui/styles.css` (`32` overrides `body[data
   - Los antiguos dots `7×7px` se reemplazan por un **indicador inferior plano minimalista de dots/pill** (`#2A2F3A` inactivo, pill `#5A9BF6` activo, **cero glow**), con área táctil limpia sin consumir `48px` de la pantalla.
 - **Todos los targets táctiles >= `44×44px` (donde la grilla horizontal lo permite):**
   - Controles de volumen, siguiente/anterior/play, colapsar/expandir reproductor, cerrar modal, tabs de Fútbol (`flex-wrap: nowrap` con `overflow-x: auto` y scroll snap en vez de recortar), pills de `TempHistory` (`5m / Día / Sem / Mes`), botones IR y controles PiP.
-  - En el **rail contraído** de Pantalla 2 (`pcmon_player_collapsed_v1`), se ajusta el ancho de `54px` a **`64px`** (`8px` padding + botón **`48×44px`** + `8px` padding) para garantizar ergonomía táctil real manteniendo la grilla `6×3` y el campo `collapsedOnly`.
+  - En el **rail contraído** de Pantalla 2 (`mando_player_collapsed_v1`), se ajusta el ancho de `54px` a **`64px`** (`8px` padding + botón **`48×44px`** + `8px` padding) para garantizar ergonomía táctil real manteniendo la grilla `6×3` y el campo `collapsedOnly`.
 - **Cero overflow horizontal:**
   - `.bk-grid.cols-3` y `.bk-grid.cols-4` eliminan `min-width: 640px` / `770px` y usan scroll horizontal contenido o layout apilado compacto.
   - `.games-toolbar`, `.games-launchers` y `.futbol-tabs` permiten `overflow-x: auto` suave con `scrollbar-width: none` o wrap limpio en 2 filas dentro de `max-width: 100%`.
 - **Orientación horizontal (landscape) únicamente:**
   - Se **mantiene** `.rotate-overlay` (no se implementa layout portrait responsive).
   - Rediseñada de forma limpia en **Matte Slate**: fondo `#111317` (`--bg-base`), ícono **SVG monocromo nítido** en `--text-secondary` (reemplaza el emoji `📱↻`), título `#E6E8ED` (`16px 600`) y subtítulo `#A6AEBD` (`12px 400`).
-- **Escalera de `z-index` (invariante de [DEV_NOTES.md](file:///E:/PCMonitor/DEV_NOTES.md#L35-L45)):** se mantiene sin cambios (`90` modales · `91` `#acTimerModal` · `92` Modo Estadio/Postgame · `95` banners · `96` campeón/final · `110` toast · `120` alertas batería/HW · `130` `.rotate-overlay` · `99995` dim OLED · `99999` `#standbyCurtain`).
+- **Escalera de `z-index` (invariante de [DEV_NOTES.md](DEV_NOTES.md#L35-L45)):** se mantiene sin cambios (`90` modales · `91` `#acTimerModal` · `92` Modo Estadio/Postgame · `95` banners · `96` campeón/final · `110` toast · `120` alertas batería/HW · `130` `.rotate-overlay` · `99995` dim OLED · `99999` `#standbyCurtain`).
 
 #### Wireframe — Móvil Pantalla 1: Telemetría (`640×360` landscape)
 
@@ -365,7 +365,7 @@ Orden diseñado para minimizar riesgo y mantener compilación/APK estables en ca
 | --- | --- | --- | --- |
 | **Fase 0 · Tokens y base** | Definir tokens 60/30/10 (**Matte Slate** + **Steel Cobalt `#5A9BF6`**), 4 tamaños, 2 pesos, grilla 8px, radios 8/12/9999, `prefers-reduced-motion`, eliminar por completo los temas legados `amber`/`crimson` (arquitectura basada en tokens), arreglar `showToast(msg, type)` y eliminar `user-scalable=no`. | `ui/styles.css`, `ui/core.js`, `index.html`, `src/ui/ThemeAndControls.cs` | Cero `#000`/`#fff`, cero blur, cero forks `amber`/`crimson`, todos los ratios >= 4.5:1 verificados, `showToast` soporta `info/success/warn/error`. |
 | **Fase 1 · Shell móvil + Pantalla 1** | **Swipe únicamente** con dots/pill planos abajo (`#2A2F3A` inactivo, `#5A9BF6` activo, sin glow y **sin** barra fija de `48px`), `.rotate-overlay` rediseñada en Matte Slate con SVG monocromo (`#111317` / `#E6E8ED` / `#A6AEBD`) para uso **horizontal únicamente**, limpieza de Pantalla 1 (sin arcoíris FPS/GPU/CPU, sin sub-cajas con borde). | `index.html`, `ui/styles.css`, `ui/core.js` | Navegación limpia por swipe, 0 overflow en `640×360` landscape, sparklines planos con `--accent`, `.rotate-overlay` sin emoji `📱↻`. |
-| **Fase 2 · Pantalla 2 + Deck contraíble** | Reproductor sin `blur(22px)`, controles y slider táctil limpios, Stream Deck tonal neutro (**Matte Slate** sin 9 neones; barra inferior `3px` solo si tiene color custom), rail contraído `64px` (`8 + 48 + 8px`) manteniendo `pcmon_player_collapsed_v1` y `collapsedOnly`. | `index.html`, `ui/styles.css`, `ui/core.js` | Expandido `4×3` y contraído `6×3` intactos, `rail` `64px` (`48×44px` por botón), íconos nativos funcionando y cero halos/glows. |
+| **Fase 2 · Pantalla 2 + Deck contraíble** | Reproductor sin `blur(22px)`, controles y slider táctil limpios, Stream Deck tonal neutro (**Matte Slate** sin 9 neones; barra inferior `3px` solo si tiene color custom), rail contraído `64px` (`8 + 48 + 8px`) manteniendo `mando_player_collapsed_v1` y `collapsedOnly`. | `index.html`, `ui/styles.css`, `ui/core.js` | Expandido `4×3` y contraído `6×3` intactos, `rail` `64px` (`48×44px` por botón), íconos nativos funcionando y cero halos/glows. |
 | **Fase 3 · Pantallas 3 y 4** | Reloj/Clima sin loops infinitos, tabs Fútbol con `overflow-x: auto` y `>= 44px`, `.comp-tag` unificados, fix `min-width` en `.bk-grid.cols-3/4`; PiP Cinema con controles `>= 44px` y empty state limpio. | `index.html`, `ui/styles.css`, `ui/futbol.js`, `ui/core.js` | Sin recortes ni scroll horizontal forzado, `5m / Día / Sem / Mes` y Modo Estadio preservados. |
 | **Fase 4 · Modales y overlays** | Bottom sheets/modales planos sin emojis ni anidamiento, skeletons en lugar de `"Cargando..."`, banners de error + retry, estilos inline de `#pcIpModal` pasados a CSS, `#irRemoteModal` y `#acTimerModal` `>= 44px`. | `index.html`, `ui/styles.css`, `ui/modals.js` | Cero `style=""` estructurales, botones `Cerrar`/`IR`/`AC` `>= 44px`, escalera `z-index` intacta. |
 | **Fase 5 · Escritorio WinForms (Lote C)** | `StatusForm` redimensionable (`min 840×580`), sidebar `200px` (5 vistas), `DwmSetWindowAttribute` oscuro, `FlatButton`/`FlatToggle`/`FlatInputHost`/`SmoothListBox` C# 5.0, atajos `Ctrl+1..5`/`Ctrl+S`/`Esc`, barra dirty unificada, **Botonera como Visual Mobile-Mirror Canvas interactivo** (toggle `[ Expandida (4×3) | Contraída (6×3) ]`, bloques reales Reproductor / Rail `64px`, íconos `.exe`/`.ico`/`.png` + fallback SVG, Drag-and-Drop directo con drop-line `#5A9BF6`, tira inferior de ocultos/deshabilitados, Inspector derecho y reglas con único toggle sin `"🎨"` ni `"Quitar regla"` duplicado), `AddButtonDialog` con empty state, `TrayContext` limpio. | `src/ui/ThemeAndControls.cs`, `src/ui/StatusForm.Main.cs`, `src/ui/StatusForm.Custom.cs`, `src/ui/StatusForm.Demo.cs`, `src/ui/AddButtonDialog.cs`, `src/ui/TrayContext.cs` | Compila limpio con `csc.exe` `.NET 4.0` (C# 5.0 estricto), espejo `4×3`/`6×3` con Drag-and-Drop funcional y sincronizado con `customButtons`, DPI scaling sin colisiones, cero `catch {}` silenciosos. |

@@ -21,6 +21,14 @@ namespace Mando
         private static bool HasSession = false;
         private static double PositionSec = 0;
         private static double DurationSec = 0;
+        private static double EffectivePlaybackRate = 1.0;
+        private static double? LastReportedSmtcRate = null;
+        private static DateTime RateChangeMinSmtcUtc = DateTime.MinValue;
+        private static double RateAnchorPos = -1;
+        private static DateTime RateAnchorSmtcUtc = DateTime.MinValue;
+        private static DateTime RateAnchorWallUtc = DateTime.MinValue;
+        private static double EmpiricalLastObservedRate = 0;
+        private static int EmpiricalDisagreeStreak = 0;
         private static DateTime LastTimelineUtc = DateTime.UtcNow;
         private static double LastRawSmtcPos = -1;
         private static DateTime LastSmtcUpdatedUtc = DateTime.MinValue;
@@ -31,6 +39,41 @@ namespace Mando
         private static int CoverVersion = 0;
         private static byte[] CoverBytes = null;
         private static string CoverMime = "image/jpeg";
+
+        private const double MIN_PLAYBACK_RATE = 0.25;
+        private const double MAX_PLAYBACK_RATE = 4.0;
+        private static readonly double[] StandardPlaybackRates = new double[]
+        {
+            0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5, 4.0
+        };
+
+        private static double ClampPlaybackRate(double rate)
+        {
+            if (double.IsNaN(rate) || double.IsInfinity(rate) || rate <= 0) return 1.0;
+            if (rate < MIN_PLAYBACK_RATE) return MIN_PLAYBACK_RATE;
+            if (rate > MAX_PLAYBACK_RATE) return MAX_PLAYBACK_RATE;
+            return rate;
+        }
+
+        private static double SnapPlaybackRate(double rate)
+        {
+            rate = ClampPlaybackRate(rate);
+            for (int i = 0; i < StandardPlaybackRates.Length; i++)
+            {
+                double std = StandardPlaybackRates[i];
+                if (Math.Abs(rate - std) <= 0.08) return std;
+            }
+            return Math.Round(rate, 2);
+        }
+
+        private static void ResetRateEstimatorLocked()
+        {
+            RateAnchorPos = -1;
+            RateAnchorSmtcUtc = DateTime.MinValue;
+            RateAnchorWallUtc = DateTime.MinValue;
+            EmpiricalLastObservedRate = 0;
+            EmpiricalDisagreeStreak = 0;
+        }
 
         private static bool TryGetValidUpdatedUtc(GlobalSystemMediaTransportControlsSessionTimelineProperties tl, DateTime nowUtc, out DateTime updatedUtc)
         {
@@ -237,6 +280,10 @@ namespace Mando
                     {
                         HasSession = false;
                         Playing = false;
+                        EffectivePlaybackRate = 1.0;
+                        LastReportedSmtcRate = null;
+                        RateChangeMinSmtcUtc = DateTime.MinValue;
+                        ResetRateEstimatorLocked();
                         LastRawSmtcPos = -1;
                         LastSmtcUpdatedUtc = DateTime.MinValue;
                         SeekHoldUntilUtc = DateTime.MinValue;
@@ -248,6 +295,23 @@ namespace Mando
 
                 var pb = session.GetPlaybackInfo();
                 bool isPlaying = (pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+                double? rawSmtcRate = null;
+                if (pb != null)
+                {
+                    try
+                    {
+                        double? pbRate = pb.PlaybackRate;
+                        if (pbRate.HasValue)
+                        {
+                            double rv = pbRate.Value;
+                            if (!double.IsNaN(rv) && !double.IsInfinity(rv) && rv > 0)
+                            {
+                                rawSmtcRate = ClampPlaybackRate(rv);
+                            }
+                        }
+                    }
+                    catch { }
+                }
                 string src = FriendlySource(session.SourceAppUserModelId);
 
                 var props = AwaitOp(session.TryGetMediaPropertiesAsync());
@@ -302,17 +366,20 @@ namespace Mando
                     catch { }
                 }
 
+                bool invalidateStats = false;
                 lock (LockObj)
                 {
                     DateTime nowUtc = DateTime.UtcNow;
                     bool wasPlaying = Playing;
                     bool playStateChanged = (wasPlaying != isPlaying);
+                    double prevRate = EffectivePlaybackRate;
+                    bool rateChanged = false;
 
                     double curEst = PositionSec;
                     if (wasPlaying && DurationSec > 0)
                     {
                         double estDt = (nowUtc - LastTimelineUtc).TotalSeconds;
-                        if (estDt > 0) curEst += estDt;
+                        if (estDt > 0) curEst += estDt * prevRate;
                     }
                     curEst = ClampPosition(curEst, durSec > 0 ? durSec : DurationSec);
 
@@ -334,6 +401,19 @@ namespace Mando
                         SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
                         LastRawSmtcPos = -1;
                         LastSmtcUpdatedUtc = DateTime.MinValue;
+                        RateChangeMinSmtcUtc = DateTime.MinValue;
+                        ResetRateEstimatorLocked();
+                        LastReportedSmtcRate = rawSmtcRate;
+                        double initRate = rawSmtcRate.HasValue ? SnapPlaybackRate(rawSmtcRate.Value) : 1.0;
+                        if (Math.Abs(initRate - EffectivePlaybackRate) > 0.01)
+                        {
+                            EffectivePlaybackRate = initRate;
+                            rateChanged = true;
+                        }
+                        else
+                        {
+                            EffectivePlaybackRate = initRate;
+                        }
                     }
 
                     if (tl != null)
@@ -356,6 +436,7 @@ namespace Mando
 
                         if (smtcStaleAfterSeek)
                         {
+                            ResetRateEstimatorLocked();
                             if (playStateChanged)
                             {
                                 PositionSec = curEst;
@@ -368,17 +449,150 @@ namespace Mando
                         }
                         else
                         {
-                            if (inSeekHold || SeekHoldUntilUtc != DateTime.MinValue)
+                            bool clearedSeekHold = (inSeekHold || SeekHoldUntilUtc != DateTime.MinValue);
+                            if (clearedSeekHold)
                             {
                                 SeekHoldUntilUtc = DateTime.MinValue;
                                 SeekHoldRawPos = -1;
                                 SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
+                                ResetRateEstimatorLocked();
+                            }
+
+                            bool smtcTsAdvanced = hasValidUpdatedAt && (LastSmtcUpdatedUtc == DateTime.MinValue || updatedUtc > LastSmtcUpdatedUtc);
+                            bool rawChanged = (LastRawSmtcPos < 0 || Math.Abs(rawPos - LastRawSmtcPos) > 0.25);
+
+                            if (!trackChanged)
+                            {
+                                bool smtcRateChanged = false;
+                                if (rawSmtcRate.HasValue)
+                                {
+                                    if (!LastReportedSmtcRate.HasValue || Math.Abs(rawSmtcRate.Value - LastReportedSmtcRate.Value) > 0.02)
+                                    {
+                                        smtcRateChanged = true;
+                                    }
+                                    LastReportedSmtcRate = rawSmtcRate;
+                                }
+
+                                if (smtcRateChanged && rawSmtcRate.HasValue)
+                                {
+                                    double snappedSmtc = SnapPlaybackRate(rawSmtcRate.Value);
+                                    if (Math.Abs(snappedSmtc - EffectivePlaybackRate) > 0.01)
+                                    {
+                                        EffectivePlaybackRate = snappedSmtc;
+                                        rateChanged = true;
+                                        if (hasValidUpdatedAt && !smtcTsAdvanced && !rawChanged)
+                                        {
+                                            RateChangeMinSmtcUtc = updatedUtc;
+                                        }
+                                        else
+                                        {
+                                            RateChangeMinSmtcUtc = DateTime.MinValue;
+                                        }
+                                    }
+                                    ResetRateEstimatorLocked();
+                                }
+                                else if (!isPlaying || playStateChanged)
+                                {
+                                    ResetRateEstimatorLocked();
+                                }
+                                else if (!clearedSeekHold)
+                                {
+                                    bool nearEnd = (durSec > 0 && rawPos >= durSec - 1.0);
+                                    if (nearEnd)
+                                    {
+                                        ResetRateEstimatorLocked();
+                                    }
+                                    else if (RateAnchorPos < 0 || RateAnchorWallUtc == DateTime.MinValue)
+                                    {
+                                        RateAnchorPos = rawPos;
+                                        RateAnchorSmtcUtc = hasValidUpdatedAt ? updatedUtc : DateTime.MinValue;
+                                        RateAnchorWallUtc = sampleUtc;
+                                    }
+                                    else
+                                    {
+                                        bool canUseSmtcDelta = (hasValidUpdatedAt && RateAnchorSmtcUtc != DateTime.MinValue && updatedUtc > RateAnchorSmtcUtc);
+                                        bool posMoved = (Math.Abs(rawPos - RateAnchorPos) > 0.25);
+                                        if (canUseSmtcDelta || posMoved)
+                                        {
+                                            double dReal = canUseSmtcDelta
+                                                ? (updatedUtc - RateAnchorSmtcUtc).TotalSeconds
+                                                : (sampleUtc - RateAnchorWallUtc).TotalSeconds;
+                                            double dPos = rawPos - RateAnchorPos;
+
+                                            if (dPos < -0.5)
+                                            {
+                                                // Backward seek detected in player
+                                                RateAnchorPos = rawPos;
+                                                RateAnchorSmtcUtc = hasValidUpdatedAt ? updatedUtc : DateTime.MinValue;
+                                                RateAnchorWallUtc = sampleUtc;
+                                                EmpiricalDisagreeStreak = 0;
+                                            }
+                                            else if (dReal >= 0.8)
+                                            {
+                                                RateAnchorPos = rawPos;
+                                                RateAnchorSmtcUtc = hasValidUpdatedAt ? updatedUtc : DateTime.MinValue;
+                                                RateAnchorWallUtc = sampleUtc;
+
+                                                if (dReal > 20.0 || dPos <= 0.05)
+                                                {
+                                                    EmpiricalDisagreeStreak = 0;
+                                                }
+                                                else
+                                                {
+                                                    double obsRate = dPos / dReal;
+                                                    if (obsRate < 0.20 || obsRate > 4.5)
+                                                    {
+                                                        // Likely a manual seek or buffering stall
+                                                        EmpiricalDisagreeStreak = 0;
+                                                    }
+                                                    else
+                                                    {
+                                                        double agreeTol = Math.Max(0.14, EffectivePlaybackRate * 0.12);
+                                                        if (Math.Abs(obsRate - EffectivePlaybackRate) <= agreeTol)
+                                                        {
+                                                            EmpiricalDisagreeStreak = 0;
+                                                            EmpiricalLastObservedRate = obsRate;
+                                                        }
+                                                        else
+                                                        {
+                                                            double pairTol = Math.Max(0.22, obsRate * 0.16);
+                                                            if (EmpiricalDisagreeStreak > 0 && Math.Abs(obsRate - EmpiricalLastObservedRate) <= pairTol)
+                                                            {
+                                                                EmpiricalDisagreeStreak++;
+                                                                EmpiricalLastObservedRate = 0.5 * EmpiricalLastObservedRate + 0.5 * obsRate;
+                                                            }
+                                                            else
+                                                            {
+                                                                EmpiricalDisagreeStreak = 1;
+                                                                EmpiricalLastObservedRate = obsRate;
+                                                            }
+
+                                                            if (EmpiricalDisagreeStreak >= 2)
+                                                            {
+                                                                double snappedEmp = SnapPlaybackRate(EmpiricalLastObservedRate);
+                                                                if (Math.Abs(snappedEmp - EffectivePlaybackRate) > 0.01)
+                                                                {
+                                                                    EffectivePlaybackRate = snappedEmp;
+                                                                    rateChanged = true;
+                                                                    RateChangeMinSmtcUtc = DateTime.MinValue;
+                                                                }
+                                                                EmpiricalDisagreeStreak = 0;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             if (hasValidUpdatedAt)
                             {
-                                bool smtcTsAdvanced = (LastSmtcUpdatedUtc == DateTime.MinValue || updatedUtc > LastSmtcUpdatedUtc);
-                                bool rawChanged = (LastRawSmtcPos < 0 || Math.Abs(rawPos - LastRawSmtcPos) > 0.25);
+                                if (RateChangeMinSmtcUtc != DateTime.MinValue && updatedUtc > RateChangeMinSmtcUtc)
+                                {
+                                    RateChangeMinSmtcUtc = DateTime.MinValue;
+                                }
 
                                 if (isPlaying)
                                 {
@@ -388,17 +602,24 @@ namespace Mando
                                         PositionSec = (curEst > 0 ? curEst : ClampPosition(rawPos, durSec));
                                         LastTimelineUtc = nowUtc;
                                     }
+                                    else if (!trackChanged && RateChangeMinSmtcUtc != DateTime.MinValue && updatedUtc <= RateChangeMinSmtcUtc && !rawChanged)
+                                    {
+                                        // PlaybackRate changed before browser flushed a fresh LastUpdatedTime; advance smoothly from curEst at new rate
+                                        PositionSec = curEst;
+                                        LastTimelineUtc = nowUtc;
+                                    }
                                     else
                                     {
                                         double livePos = rawPos;
                                         if (durSec > 0)
                                         {
                                             double elapsed = (nowUtc - updatedUtc).TotalSeconds;
-                                            if (elapsed > 0) livePos += elapsed;
+                                            if (elapsed > 0) livePos += elapsed * EffectivePlaybackRate;
                                         }
                                         livePos = ClampPosition(livePos, durSec);
 
-                                        if (!trackChanged && !playStateChanged && LastRawSmtcPos >= 0 && livePos < curEst && (curEst - livePos) < 1.0)
+                                        double jitterTol = Math.Max(1.0, 1.0 * EffectivePlaybackRate);
+                                        if (!trackChanged && !playStateChanged && !rateChanged && LastRawSmtcPos >= 0 && livePos < curEst && (curEst - livePos) < jitterTol)
                                         {
                                             // Avoid minor spurious backward jitter while actively playing
                                             PositionSec = curEst;
@@ -432,7 +653,6 @@ namespace Mando
                             else
                             {
                                 // Browser did not supply a valid LastUpdatedTime: only re-anchor when rawPos actually moves
-                                bool rawChanged = (LastRawSmtcPos < 0 || Math.Abs(rawPos - LastRawSmtcPos) > 0.25);
                                 if (trackChanged)
                                 {
                                     PositionSec = ClampPosition(rawPos, durSec);
@@ -453,7 +673,7 @@ namespace Mando
                                 }
                                 else
                                 {
-                                    if (playStateChanged)
+                                    if (playStateChanged || (rateChanged && !rawChanged))
                                     {
                                         PositionSec = rawChanged ? ClampPosition(rawPos, durSec) : curEst;
                                         LastTimelineUtc = nowUtc;
@@ -461,7 +681,8 @@ namespace Mando
                                     else if (rawChanged)
                                     {
                                         double clampedRaw = ClampPosition(rawPos, durSec);
-                                        if (clampedRaw < curEst && (curEst - clampedRaw) < 0.8)
+                                        double jitterTol = Math.Max(0.8, 0.8 * EffectivePlaybackRate);
+                                        if (!rateChanged && clampedRaw < curEst && (curEst - clampedRaw) < jitterTol)
                                         {
                                             PositionSec = curEst;
                                         }
@@ -484,6 +705,15 @@ namespace Mando
                         PositionSec = 0;
                         LastTimelineUtc = nowUtc;
                     }
+
+                    if (trackChanged || playStateChanged || rateChanged)
+                    {
+                        invalidateStats = true;
+                    }
+                }
+                if (invalidateStats)
+                {
+                    Program.InvalidateStatsCache();
                 }
             }
             catch { }
@@ -533,7 +763,7 @@ namespace Mando
                         if (Playing)
                         {
                             double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
-                            if (dt > 0) est += dt;
+                            if (dt > 0) est += dt * EffectivePlaybackRate;
                         }
                         if (est >= 0) cur = est;
                         if (end <= 0) end = DurationSec;
@@ -554,7 +784,9 @@ namespace Mando
                         SeekHoldUntilUtc = nowUtc.AddSeconds(1.8);
                         SeekHoldRawPos = preRawPos;
                         SeekHoldSmtcUpdatedUtc = preUpdatedUtc;
+                        ResetRateEstimatorLocked();
                     }
+                    Program.InvalidateStatsCache();
                 }
                 return ok;
             }
@@ -593,7 +825,9 @@ namespace Mando
                         SeekHoldUntilUtc = nowUtc.AddSeconds(1.8);
                         SeekHoldRawPos = preRawPos;
                         SeekHoldSmtcUpdatedUtc = preUpdatedUtc;
+                        ResetRateEstimatorLocked();
                     }
+                    Program.InvalidateStatsCache();
                 }
                 return ok;
             }
@@ -616,11 +850,12 @@ namespace Mando
             {
                 double dur = DurationSec;
                 if (double.IsNaN(dur) || double.IsInfinity(dur) || dur < 0) dur = 0;
+                double rate = ClampPlaybackRate(EffectivePlaybackRate);
                 double pos = PositionSec;
                 if (Playing && dur > 0)
                 {
                     double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
-                    if (dt > 0) pos += dt;
+                    if (dt > 0) pos += dt * rate;
                 }
                 pos = ClampPosition(pos, dur);
                 double durRounded = Math.Round(dur, 1);
@@ -634,6 +869,7 @@ namespace Mando
                 sb.Append("\"source\":\"").Append(Program.Esc(SourceName)).Append("\",");
                 sb.Append("\"position\":").Append(pos.ToString("F2", CultureInfo.InvariantCulture)).Append(",");
                 sb.Append("\"duration\":").Append(durRounded.ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
+                sb.Append("\"playbackRate\":").Append(rate.ToString("0.##", CultureInfo.InvariantCulture)).Append(",");
                 sb.Append("\"hasCover\":").Append((CoverBytes != null && CoverBytes.Length > 0) ? "true" : "false").Append(",");
                 sb.Append("\"coverVersion\":").Append(CoverVersion);
                 sb.Append("}");

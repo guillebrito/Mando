@@ -4,35 +4,7 @@
     const VOICE_DTAP_MAX_MS = 380;
     const VOICE_DTAP_MOVE_PX = 32;
     const VOICE_DTAP_DEDUP_MS = 800;
-    const VOICE_IGNORE_SELECTOR = 'button, a, input, select, #connBadge1, #connBadge2, .f-tab, .batt-pill, .hdr-voice-btn, .hdr-action-btn, .sess-open-btn, .restore-matches-btn, .auto-rot-btn';
-
-    function isNativeVoiceSupported() {
-      return !!(IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.startVoiceCommand === 'function');
-    }
-
-    function syncHeaderVoiceButtonsVisibility() {
-      if (typeof document !== 'undefined' && document.body) {
-        document.body.classList.toggle('has-native-voice', isNativeVoiceSupported());
-      }
-    }
-
-    function syncHeaderVoiceButtonsUI() {
-      const active = !!voiceIsListening;
-      document.querySelectorAll('.hdr-voice-btn').forEach(function (btn) {
-        btn.classList.toggle('is-listening', active);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      });
-    }
-
-    function onHeaderVoiceBtnClick(ev) {
-      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      if (!isNativeVoiceSupported()) return;
-      if (voiceIsListening) {
-        cancelVoiceOverlay();
-      } else {
-        triggerVoiceCommand('header_btn');
-      }
-    }
+    const VOICE_IGNORE_SELECTOR = 'button, a, input, select, #connBadge1, #connBadge2, .f-tab, .batt-pill, .hdr-action-btn, .sess-open-btn, .restore-matches-btn, .auto-rot-btn';
 
     function loadVoiceBoolPref(key, fallback) {
       try {
@@ -95,7 +67,6 @@
 
     // Push saved trigger settings immediately on boot (works offline too)
     pushVoiceTriggersToNative();
-    syncHeaderVoiceButtonsVisibility();
 
     // ==================== VOICE OVERLAY UI & DANGER COUNTDOWN ====================
     function clearVoiceTimers() {
@@ -216,7 +187,6 @@
       }
       voicePendingGamesSeq++;
       voiceIsListening = false;
-      syncHeaderVoiceButtonsUI();
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopVoiceCommand === 'function') {
         try { window.MandoNative.stopVoiceCommand(); } catch (e) {}
       }
@@ -2058,7 +2028,6 @@
         voicePendingGamesSeq++;
         clearVoiceDangerCountdown();
         voiceIsListening = true;
-        syncHeaderVoiceButtonsUI();
         const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
           : (voiceLastSource === 'doubletap' ? 'Escuchando · Doble toque'
           : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC' : 'Escuchando...'));
@@ -2068,7 +2037,6 @@
 
       if (st === 'partial') {
         voiceIsListening = true;
-        syncHeaderVoiceButtonsUI();
         setVoiceOverlayState('listening', 'Escuchando...', txt, 'Cancelar', 0);
         return;
       }
@@ -2076,7 +2044,6 @@
       if (st === 'result') {
         const mySeq = ++voicePendingGamesSeq;
         voiceIsListening = false;
-        syncHeaderVoiceButtonsUI();
         const list = [];
         if (txt) list.push(txt);
         if (Array.isArray(candidates)) {
@@ -2151,7 +2118,6 @@
       if (st === 'error') {
         voicePendingGamesSeq++;
         voiceIsListening = false;
-        syncHeaderVoiceButtonsUI();
         setVoiceOverlayState('error', 'Voz', txt || 'No se entendió el comando', 'Cerrar', 2600);
         return;
       }
@@ -2159,7 +2125,6 @@
       // 'idle'
       voicePendingGamesSeq++;
       voiceIsListening = false;
-      syncHeaderVoiceButtonsUI();
       if (!voiceDangerTimer) {
         setVoiceOverlayState('idle', '', '', '', 0);
       }

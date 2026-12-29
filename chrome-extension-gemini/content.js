@@ -2,7 +2,7 @@
   'use strict';
 
   var HASH_PREFIX = '#mando_q=';
-  var STORAGE_KEY = 'pcmon_pending_gemini_q';
+  var STORAGE_KEY = 'mando_pending_gemini_q';
   var PENDING_TTL_MS = 45000;
   var lastSubmittedQuery = '';
   var lastSubmittedAt = 0;
@@ -34,9 +34,9 @@
     if (search.indexOf('mando_q=') !== -1) {
       try {
         var params = new URLSearchParams(search);
-        var fromSearch = String(params.get('pcmon_q') || '').trim();
+        var fromSearch = String(params.get('mando_q') || '').trim();
         if (fromSearch) {
-          params.delete('pcmon_q');
+          params.delete('mando_q');
           var rest = params.toString();
           history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + (window.location.hash || ''));
           return fromSearch;
