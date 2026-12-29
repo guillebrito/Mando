@@ -36,6 +36,9 @@ Seguí en tiempo real la actividad de tus agentes de Antigravity en una vista su
 
 ![Monitor de agentes de IA en vivo](docs/screenshots/phone-agents.png)
 
+### PCMonitor Remote (app compañera en tu celular personal)
+Controlá todo a distancia desde tu teléfono de uso diario en una interfaz vertical OLED pensada para una mano. Se descubre automáticamente por Wi-Fi a través del celular hub de escritorio —sin exponer tu PC a la red— y te permite manejar música, volumen y salidas de audio, **TV y Aire Acondicionado con temporizadores (incluso con la PC apagada)**, estado rápido del equipo y acciones de energía.
+
 ### Panel de control para Windows
 Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz o el modo Demo desde un solo lugar.
 
@@ -72,6 +75,9 @@ Administrá la conexión por USB, personalizá la botonera mediante arrastrar y 
    ```powershell
    # PC + APK Android instalado y abierto automáticamente
    powershell -ExecutionPolicy Bypass -File .\build.ps1 -Apk -Install -Run
+
+   # Opcional: compilar también la app compañera PCMonitor Remote
+   powershell -ExecutionPolicy Bypass -File .\build.ps1 -RemoteApk
    ```
 
 ---

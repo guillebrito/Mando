@@ -22,10 +22,44 @@ namespace PCMonitor
         private static double PositionSec = 0;
         private static double DurationSec = 0;
         private static DateTime LastTimelineUtc = DateTime.UtcNow;
+        private static double LastRawSmtcPos = -1;
+        private static DateTime LastSmtcUpdatedUtc = DateTime.MinValue;
+        private static DateTime SeekHoldUntilUtc = DateTime.MinValue;
+        private static double SeekHoldRawPos = -1;
+        private static DateTime SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
         private static string LastTrackKey = "";
         private static int CoverVersion = 0;
         private static byte[] CoverBytes = null;
         private static string CoverMime = "image/jpeg";
+
+        private static bool TryGetValidUpdatedUtc(GlobalSystemMediaTransportControlsSessionTimelineProperties tl, DateTime nowUtc, out DateTime updatedUtc)
+        {
+            updatedUtc = DateTime.MinValue;
+            if (tl == null) return false;
+            try
+            {
+                DateTimeOffset dto = tl.LastUpdatedTime;
+                if (dto.Year > 2000)
+                {
+                    DateTime utc = dto.UtcDateTime;
+                    double ageSec = (nowUtc - utc).TotalSeconds;
+                    if (ageSec >= -5.0 && ageSec <= 86400.0)
+                    {
+                        updatedUtc = utc;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static double ClampPosition(double pos, double dur)
+        {
+            if (double.IsNaN(pos) || double.IsInfinity(pos) || pos < 0) pos = 0;
+            if (dur > 0 && pos > dur) pos = dur;
+            return pos;
+        }
 
         private static T AwaitOp<T>(Windows.Foundation.IAsyncOperation<T> op)
         {
@@ -203,6 +237,11 @@ namespace PCMonitor
                     {
                         HasSession = false;
                         Playing = false;
+                        LastRawSmtcPos = -1;
+                        LastSmtcUpdatedUtc = DateTime.MinValue;
+                        SeekHoldUntilUtc = DateTime.MinValue;
+                        SeekHoldRawPos = -1;
+                        SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
                     }
                     return;
                 }
@@ -217,13 +256,17 @@ namespace PCMonitor
                 string artist = props.Artist != null ? props.Artist.Trim() : "";
 
                 var tl = session.GetTimelineProperties();
-                double posSec = 0, durSec = 0;
+                DateTime sampleUtc = DateTime.UtcNow;
+                double rawPos = 0, durSec = 0;
+                DateTime updatedUtc = DateTime.MinValue;
+                bool hasValidUpdatedAt = false;
                 if (tl != null)
                 {
-                    posSec = tl.Position.TotalSeconds;
+                    rawPos = tl.Position.TotalSeconds;
                     durSec = tl.EndTime.TotalSeconds;
-                    if (durSec < 0) durSec = 0;
-                    if (posSec < 0) posSec = 0;
+                    if (double.IsNaN(durSec) || double.IsInfinity(durSec) || durSec < 0) durSec = 0;
+                    if (double.IsNaN(rawPos) || double.IsInfinity(rawPos) || rawPos < 0) rawPos = 0;
+                    hasValidUpdatedAt = TryGetValidUpdatedUtc(tl, sampleUtc, out updatedUtc);
                 }
 
                 string trackKey = title + "|" + artist;
@@ -261,14 +304,24 @@ namespace PCMonitor
 
                 lock (LockObj)
                 {
+                    DateTime nowUtc = DateTime.UtcNow;
+                    bool wasPlaying = Playing;
+                    bool playStateChanged = (wasPlaying != isPlaying);
+
+                    double curEst = PositionSec;
+                    if (wasPlaying && DurationSec > 0)
+                    {
+                        double estDt = (nowUtc - LastTimelineUtc).TotalSeconds;
+                        if (estDt > 0) curEst += estDt;
+                    }
+                    curEst = ClampPosition(curEst, durSec > 0 ? durSec : DurationSec);
+
                     HasSession = !string.IsNullOrEmpty(title);
                     Title = title;
                     Artist = artist;
                     SourceName = src;
                     Playing = isPlaying;
-                    PositionSec = posSec;
                     DurationSec = durSec;
-                    LastTimelineUtc = DateTime.UtcNow;
 
                     if (trackChanged)
                     {
@@ -276,6 +329,160 @@ namespace PCMonitor
                         CoverBytes = newCover;
                         CoverMime = newMime;
                         CoverVersion++;
+                        SeekHoldUntilUtc = DateTime.MinValue;
+                        SeekHoldRawPos = -1;
+                        SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
+                        LastRawSmtcPos = -1;
+                        LastSmtcUpdatedUtc = DateTime.MinValue;
+                    }
+
+                    if (tl != null)
+                    {
+                        bool inSeekHold = (!trackChanged && nowUtc < SeekHoldUntilUtc);
+                        bool smtcStaleAfterSeek = false;
+                        if (inSeekHold)
+                        {
+                            bool rawUnchanged = (SeekHoldRawPos >= 0 && Math.Abs(rawPos - SeekHoldRawPos) <= 0.35);
+                            bool tsUnchanged = (!hasValidUpdatedAt || SeekHoldSmtcUpdatedUtc == DateTime.MinValue || updatedUtc <= SeekHoldSmtcUpdatedUtc);
+                            if (rawUnchanged && tsUnchanged)
+                            {
+                                smtcStaleAfterSeek = true;
+                            }
+                            else if (SeekHoldRawPos < 0 && tsUnchanged && Math.Abs(rawPos - curEst) > 1.5)
+                            {
+                                smtcStaleAfterSeek = true;
+                            }
+                        }
+
+                        if (smtcStaleAfterSeek)
+                        {
+                            if (playStateChanged)
+                            {
+                                PositionSec = curEst;
+                                LastTimelineUtc = nowUtc;
+                            }
+                            else if (durSec > 0 && PositionSec > durSec)
+                            {
+                                PositionSec = durSec;
+                            }
+                        }
+                        else
+                        {
+                            if (inSeekHold || SeekHoldUntilUtc != DateTime.MinValue)
+                            {
+                                SeekHoldUntilUtc = DateTime.MinValue;
+                                SeekHoldRawPos = -1;
+                                SeekHoldSmtcUpdatedUtc = DateTime.MinValue;
+                            }
+
+                            if (hasValidUpdatedAt)
+                            {
+                                bool smtcTsAdvanced = (LastSmtcUpdatedUtc == DateTime.MinValue || updatedUtc > LastSmtcUpdatedUtc);
+                                bool rawChanged = (LastRawSmtcPos < 0 || Math.Abs(rawPos - LastRawSmtcPos) > 0.25);
+
+                                if (isPlaying)
+                                {
+                                    if (!trackChanged && playStateChanged && !smtcTsAdvanced && !rawChanged)
+                                    {
+                                        // Resumed from pause before browser bumped LastUpdatedTime; avoid jumping forward by pause duration
+                                        PositionSec = (curEst > 0 ? curEst : ClampPosition(rawPos, durSec));
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                    else
+                                    {
+                                        double livePos = rawPos;
+                                        if (durSec > 0)
+                                        {
+                                            double elapsed = (nowUtc - updatedUtc).TotalSeconds;
+                                            if (elapsed > 0) livePos += elapsed;
+                                        }
+                                        livePos = ClampPosition(livePos, durSec);
+
+                                        if (!trackChanged && !playStateChanged && LastRawSmtcPos >= 0 && livePos < curEst && (curEst - livePos) < 1.0)
+                                        {
+                                            // Avoid minor spurious backward jitter while actively playing
+                                            PositionSec = curEst;
+                                            LastTimelineUtc = nowUtc;
+                                        }
+                                        else
+                                        {
+                                            PositionSec = livePos;
+                                            LastTimelineUtc = nowUtc;
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    if (!trackChanged && playStateChanged && !smtcTsAdvanced && !rawChanged)
+                                    {
+                                        // Just paused before browser flushed final SMTC position
+                                        PositionSec = curEst;
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                    else if (trackChanged || smtcTsAdvanced || rawChanged || PositionSec <= 0)
+                                    {
+                                        PositionSec = ClampPosition(rawPos, durSec);
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                }
+
+                                LastRawSmtcPos = rawPos;
+                                LastSmtcUpdatedUtc = updatedUtc;
+                            }
+                            else
+                            {
+                                // Browser did not supply a valid LastUpdatedTime: only re-anchor when rawPos actually moves
+                                bool rawChanged = (LastRawSmtcPos < 0 || Math.Abs(rawPos - LastRawSmtcPos) > 0.25);
+                                if (trackChanged)
+                                {
+                                    PositionSec = ClampPosition(rawPos, durSec);
+                                    LastTimelineUtc = nowUtc;
+                                }
+                                else if (!isPlaying)
+                                {
+                                    if (playStateChanged && !rawChanged)
+                                    {
+                                        PositionSec = curEst;
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                    else if (rawChanged)
+                                    {
+                                        PositionSec = ClampPosition(rawPos, durSec);
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                }
+                                else
+                                {
+                                    if (playStateChanged)
+                                    {
+                                        PositionSec = rawChanged ? ClampPosition(rawPos, durSec) : curEst;
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                    else if (rawChanged)
+                                    {
+                                        double clampedRaw = ClampPosition(rawPos, durSec);
+                                        if (clampedRaw < curEst && (curEst - clampedRaw) < 0.8)
+                                        {
+                                            PositionSec = curEst;
+                                        }
+                                        else
+                                        {
+                                            PositionSec = clampedRaw;
+                                        }
+                                        LastTimelineUtc = nowUtc;
+                                    }
+                                    // Else: rawPos is unchanged stale SMTC value -> keep local UTC stopwatch running smoothly
+                                }
+
+                                LastRawSmtcPos = rawPos;
+                                LastSmtcUpdatedUtc = DateTime.MinValue;
+                            }
+                        }
+                    }
+                    else if (trackChanged)
+                    {
+                        PositionSec = 0;
+                        LastTimelineUtc = nowUtc;
                     }
                 }
             }
@@ -312,14 +519,22 @@ namespace PCMonitor
                 GlobalSystemMediaTransportControlsSession session = PickSession();
                 if (session == null) return false;
                 GlobalSystemMediaTransportControlsSessionTimelineProperties tl = session.GetTimelineProperties();
-                double cur = tl != null ? tl.Position.TotalSeconds : 0;
+                DateTime nowBefore = DateTime.UtcNow;
+                double preRawPos = tl != null ? tl.Position.TotalSeconds : -1;
+                DateTime preUpdatedUtc = DateTime.MinValue;
+                TryGetValidUpdatedUtc(tl, nowBefore, out preUpdatedUtc);
+                double cur = preRawPos >= 0 ? preRawPos : 0;
                 double end = tl != null ? tl.EndTime.TotalSeconds : 0;
                 lock (LockObj)
                 {
                     if (HasSession && DurationSec > 0)
                     {
                         double est = PositionSec;
-                        if (Playing) est += (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
+                        if (Playing)
+                        {
+                            double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
+                            if (dt > 0) est += dt;
+                        }
                         if (est >= 0) cur = est;
                         if (end <= 0) end = DurationSec;
                     }
@@ -333,8 +548,12 @@ namespace PCMonitor
                 {
                     lock (LockObj)
                     {
+                        DateTime nowUtc = DateTime.UtcNow;
                         PositionSec = target;
-                        LastTimelineUtc = DateTime.UtcNow;
+                        LastTimelineUtc = nowUtc;
+                        SeekHoldUntilUtc = nowUtc.AddSeconds(1.8);
+                        SeekHoldRawPos = preRawPos;
+                        SeekHoldSmtcUpdatedUtc = preUpdatedUtc;
                     }
                 }
                 return ok;
@@ -350,6 +569,10 @@ namespace PCMonitor
                 GlobalSystemMediaTransportControlsSession session = PickSession();
                 if (session == null) return false;
                 GlobalSystemMediaTransportControlsSessionTimelineProperties tl = session.GetTimelineProperties();
+                DateTime nowBefore = DateTime.UtcNow;
+                double preRawPos = tl != null ? tl.Position.TotalSeconds : -1;
+                DateTime preUpdatedUtc = DateTime.MinValue;
+                TryGetValidUpdatedUtc(tl, nowBefore, out preUpdatedUtc);
                 double end = tl != null ? tl.EndTime.TotalSeconds : 0;
                 lock (LockObj)
                 {
@@ -364,8 +587,12 @@ namespace PCMonitor
                 {
                     lock (LockObj)
                     {
+                        DateTime nowUtc = DateTime.UtcNow;
                         PositionSec = target;
-                        LastTimelineUtc = DateTime.UtcNow;
+                        LastTimelineUtc = nowUtc;
+                        SeekHoldUntilUtc = nowUtc.AddSeconds(1.8);
+                        SeekHoldRawPos = preRawPos;
+                        SeekHoldSmtcUpdatedUtc = preUpdatedUtc;
                     }
                 }
                 return ok;
@@ -387,12 +614,17 @@ namespace PCMonitor
         {
             lock (LockObj)
             {
+                double dur = DurationSec;
+                if (double.IsNaN(dur) || double.IsInfinity(dur) || dur < 0) dur = 0;
                 double pos = PositionSec;
-                if (Playing && DurationSec > 0)
+                if (Playing && dur > 0)
                 {
-                    pos += (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
-                    if (pos > DurationSec) pos = DurationSec;
+                    double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
+                    if (dt > 0) pos += dt;
                 }
+                pos = ClampPosition(pos, dur);
+                double durRounded = Math.Round(dur, 1);
+
                 StringBuilder sb = new StringBuilder();
                 sb.Append("{");
                 sb.Append("\"active\":").Append(HasSession ? "true" : "false").Append(",");
@@ -400,8 +632,8 @@ namespace PCMonitor
                 sb.Append("\"title\":\"").Append(Program.Esc(Title)).Append("\",");
                 sb.Append("\"artist\":\"").Append(Program.Esc(Artist)).Append("\",");
                 sb.Append("\"source\":\"").Append(Program.Esc(SourceName)).Append("\",");
-                sb.Append("\"position\":").Append(((int)pos).ToString(CultureInfo.InvariantCulture)).Append(",");
-                sb.Append("\"duration\":").Append(((int)DurationSec).ToString(CultureInfo.InvariantCulture)).Append(",");
+                sb.Append("\"position\":").Append(pos.ToString("F2", CultureInfo.InvariantCulture)).Append(",");
+                sb.Append("\"duration\":").Append(durRounded.ToString("0.#", CultureInfo.InvariantCulture)).Append(",");
                 sb.Append("\"hasCover\":").Append((CoverBytes != null && CoverBytes.Length > 0) ? "true" : "false").Append(",");
                 sb.Append("\"coverVersion\":").Append(CoverVersion);
                 sb.Append("}");

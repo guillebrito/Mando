@@ -25,6 +25,13 @@ android/.idea/
 android/.cxx/
 android/captures/
 android/local.properties
+android-remote/.gradle/
+android-remote/app/build/
+android-remote/build/
+android-remote/.idea/
+android-remote/.cxx/
+android-remote/captures/
+android-remote/local.properties
 *.iml
 *.apk
 *.aab

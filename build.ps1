@@ -2,7 +2,10 @@
     [switch]$Apk,
     [switch]$Install,
     [switch]$Run,
-    [string]$Device = ''
+    [string]$Device = '',
+    [switch]$RemoteApk,
+    [switch]$InstallRemote,
+    [string]$RemoteDevice = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +17,7 @@ $IndexAsset = Join-Path $Root 'android\app\src\main\assets\index.html'
 $UiSrc = Join-Path $Root 'ui'
 $UiAsset = Join-Path $Root 'android\app\src\main\assets\ui'
 $ChromeExtJs = Join-Path $Root 'chrome-extension-gemini\content.js'
+$RemoteAppJs = Join-Path $Root 'android-remote\app\src\main\assets\app.js'
 $SrcDir = Join-Path $Root 'src'
 $ExeOut = Join-Path $Root 'PCMonitor.exe'
 $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -29,6 +33,10 @@ if (Test-Path $UiSrc) {
 if (Test-Path $ChromeExtJs) {
     node --check $ChromeExtJs
     if ($LASTEXITCODE -ne 0) { throw 'Error de sintaxis JS en chrome-extension-gemini\content.js' }
+}
+if (Test-Path $RemoteAppJs) {
+    node --check $RemoteAppJs
+    if ($LASTEXITCODE -ne 0) { throw 'Error de sintaxis JS en android-remote\app\src\main\assets\app.js' }
 }
 $TmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("pcmonitor_check_js_{0}.js" -f $PID)
 try {
@@ -190,6 +198,43 @@ if ($Apk -or $Install) {
         & $Adb @AdbArgs shell am force-stop com.guillebrito.pcmonitor
         & $Adb @AdbArgs shell am start -n com.guillebrito.pcmonitor/.MainActivity
         Write-Host 'OK -> APK instalado y abierto' -ForegroundColor Green
+    }
+}
+
+if ($RemoteApk -or $InstallRemote) {
+    Write-Host '[Remote] Compilando APK Android PCMonitor Remote...' -ForegroundColor Cyan
+    if ([string]::IsNullOrEmpty($env:JAVA_HOME) -or -not (Test-Path $env:JAVA_HOME)) {
+        $env:JAVA_HOME = 'C:\Android\jdk17'
+    }
+    if ([string]::IsNullOrEmpty($env:ANDROID_HOME) -or -not (Test-Path $env:ANDROID_HOME)) {
+        $env:ANDROID_HOME = 'C:\Android\Sdk'
+    }
+    Push-Location (Join-Path $Root 'android-remote')
+    try {
+        $GradleBat = 'C:\Android\gradle\bin\gradle.bat'
+        if (-not (Test-Path $GradleBat)) {
+            $GradleCmd = Get-Command gradle -ErrorAction SilentlyContinue
+            if ($GradleCmd) { $GradleBat = $GradleCmd.Source }
+            else { throw 'No se encontro Gradle (ni C:\Android\gradle\bin\gradle.bat ni gradle en PATH)' }
+        }
+        & $GradleBat assembleDebug --no-daemon
+        if ($LASTEXITCODE -ne 0) { throw "Error compilando APK Remote (exit $LASTEXITCODE)" }
+    }
+    finally { Pop-Location }
+    $RemoteApkPath = Join-Path $Root 'android-remote\app\build\outputs\apk\debug\app-debug.apk'
+    Write-Host "OK -> $RemoteApkPath" -ForegroundColor Green
+
+    if ($InstallRemote) {
+        $AdbCmd = Get-Command adb -ErrorAction SilentlyContinue
+        $Adb = if ($AdbCmd) { $AdbCmd.Source } else { Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe' }
+        if (-not (Test-Path $Adb)) { $Adb = 'C:\Android\Sdk\platform-tools\adb.exe' }
+        $RemoteAdbArgs = @()
+        if ($RemoteDevice) { $RemoteAdbArgs += '-s', $RemoteDevice }
+        & $Adb @RemoteAdbArgs install -r $RemoteApkPath
+        if ($LASTEXITCODE -ne 0) { throw 'Error instalando APK Remote via ADB' }
+        & $Adb @RemoteAdbArgs shell am force-stop com.guillebrito.pcmonitor.remote
+        & $Adb @RemoteAdbArgs shell am start -n com.guillebrito.pcmonitor.remote/.MainActivity
+        Write-Host 'OK -> APK Remote instalado y abierto' -ForegroundColor Green
     }
 }
 

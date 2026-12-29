@@ -2113,7 +2113,6 @@
       width: 0%;
       background: var(--accent);
       border-radius: var(--radius-pill);
-      transition: width 300ms linear;
     }
 
     .media-bar-fill::after {
@@ -6175,7 +6174,6 @@
       width: 0%;
       border-radius: var(--radius-pill);
       background: var(--accent);
-      transition: width 180ms linear;
     }
 
     .pip-scrub-dot {

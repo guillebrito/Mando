@@ -112,6 +112,8 @@ public class AcTimerReceiver extends BroadcastReceiver {
                                 }
                             }
                         }
+                        PCMonitorBridge.saveAcStateStatic(
+                                appCtx, powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
                     }
                 } catch (Exception ignored) {
                 } finally {

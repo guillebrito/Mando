@@ -84,17 +84,24 @@
       if (media && media.active && media.title) {
         const tEl = document.getElementById('pipTitle');
         const sEl = document.getElementById('pipSub');
-        const tmEl = document.getElementById('pipTime');
-        const barEl = document.getElementById('pipScrubFill');
         if (tEl) tEl.textContent = media.title;
         if (sEl) sEl.textContent = media.artist || media.source || 'Chrome PiP';
         pipMediaDuration = Number(media.duration) || 0;
-        const pos = Number(media.position) || 0;
-        if (tmEl) tmEl.textContent = `${fmtTime(pos)} / ${fmtTime(pipMediaDuration)}`;
-        if (barEl) {
-          const pct = pipMediaDuration > 0 ? Math.min(100, Math.max(0, (pos / pipMediaDuration) * 100)) : 0;
-          barEl.style.width = pct.toFixed(1) + '%';
+        if (typeof renderMediaProgressDOM === 'function') {
+          renderMediaProgressDOM(false);
+        } else {
+          const tmEl = document.getElementById('pipTime');
+          const curEl = document.getElementById('pipTimeCur');
+          const barEl = document.getElementById('pipScrubFill');
+          const pos = Number(media.position) || 0;
+          if (tmEl) tmEl.textContent = `${fmtTime(pos)} / ${fmtTime(pipMediaDuration)}`;
+          if (curEl) curEl.textContent = fmtTime(pos);
+          if (barEl) {
+            const pct = pipMediaDuration > 0 ? Math.min(100, Math.max(0, (pos / pipMediaDuration) * 100)) : 0;
+            barEl.style.width = pct.toFixed(2) + '%';
+          }
         }
+        if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       }
     }
 
@@ -201,6 +208,8 @@
       pipAutoHideDone = false;
       syncPipButtonsUI();
       showPipHud(true);
+      if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
+      if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       pollPipStatus();
       clearInterval(pipPollTimer);
       pipPollTimer = setInterval(pollPipStatus, 3500);
@@ -213,6 +222,7 @@
       pipPollTimer = null;
       clearTimeout(pipHudTimer);
       disconnectPipStream('Buscando PiP en Chrome...');
+      if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       if (restoreWindow) {
         pipHiddenOnPc = false;
         syncPipButtonsUI();
@@ -261,6 +271,9 @@
 
     function pipSeekBy(delta) {
       showPipHud(true);
+      if (typeof applyOptimisticMediaSeek === 'function' && typeof getMediaLocalPositionSec === 'function') {
+        applyOptimisticMediaSeek(getMediaLocalPositionSec() + Number(delta || 0));
+      }
       apiFetch('/api/media/seek?delta=' + delta, { method: 'POST', cache: 'no-store' }).catch(() => {});
     }
 
@@ -273,8 +286,12 @@
       const clientX = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : ev.clientX;
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const targetSec = Math.round(ratio * pipMediaDuration);
-      const barEl = document.getElementById('pipScrubFill');
-      if (barEl) barEl.style.width = (ratio * 100).toFixed(1) + '%';
+      if (typeof applyOptimisticMediaSeek === 'function') {
+        applyOptimisticMediaSeek(targetSec);
+      } else {
+        const barEl = document.getElementById('pipScrubFill');
+        if (barEl) barEl.style.width = (ratio * 100).toFixed(2) + '%';
+      }
       apiFetch('/api/media/seek?pos=' + targetSec, { method: 'POST', cache: 'no-store' }).catch(() => {});
     }
 
@@ -599,6 +616,7 @@
       if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
       if (appHidden) {
         if (typeof closeSse === 'function') closeSse();
+        if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
         if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
         clearTimeout(pollTimerId);
         pollTimerId = null;
@@ -616,6 +634,8 @@
         else schedulePoll(true);
         if (typeof pollWidgets === 'function') pollWidgets();
         if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
+        if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
+        if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       }
     }
 

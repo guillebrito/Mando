@@ -421,6 +421,8 @@
     function syncPlayerCollapsedFromStorage() {
       try { playerCollapsed = (localStorage.getItem(PLAYER_COLLAPSED_KEY) === '1'); } catch (e) { playerCollapsed = false; }
       applyPlayerCollapsedUI();
+      if (typeof renderMediaProgressDOM === 'function' && !playerCollapsed) renderMediaProgressDOM(true);
+      if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
     }
 
     function applyPlayerCollapsedUI() {
@@ -433,6 +435,8 @@
       playerCollapsed = (typeof forceState === 'boolean') ? forceState : !playerCollapsed;
       try { localStorage.setItem(PLAYER_COLLAPSED_KEY, playerCollapsed ? '1' : '0'); } catch (e) {}
       applyPlayerCollapsedUI();
+      if (typeof renderMediaProgressDOM === 'function' && !playerCollapsed) renderMediaProgressDOM(true);
+      if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       if (typeof schedulePrefsBackupUpload === 'function') schedulePrefsBackupUpload();
     }
     applyPlayerCollapsedUI();
@@ -443,6 +447,20 @@
     let appHidden = false;
     let standbyBlackoutActive = false;
     let lastWeatherAnimActive = null;
+    let lastMediaActive = false;
+    let lastMediaPlaying = false;
+    let lastMediaDurationSec = 0;
+    let lastMediaTrackKey = '';
+    let mediaClockAnchorPos = 0;
+    let mediaClockAnchorPerfMs = 0;
+    let mediaClockLastIntSec = -1;
+    let mediaClockLastBarPct = -1;
+    let pipClockLastIntSec = -1;
+    let pipClockLastBarPct = -1;
+    let mediaClockRafId = null;
+    let mediaScrubbing = false;
+    let mediaScrubRatio = 0;
+    let mediaScrubCommitUntil = 0;
     document.body.dataset.page = '0';
 
     function syncWeatherAnimState(force) {
@@ -857,6 +875,12 @@
         startPipMode();
       } else if (prev === 3 && idx !== 3 && typeof stopPipMode === 'function') {
         stopPipMode(true);
+      }
+      if ((idx === 1 || idx === 3) && typeof renderMediaProgressDOM === 'function') {
+        renderMediaProgressDOM(true);
+      }
+      if (typeof syncMediaClockLoop === 'function') {
+        syncMediaClockLoop();
       }
     }
 
@@ -2191,6 +2215,7 @@
       if (typeof window.syncHiveLoopState === 'function') window.syncHiveLoopState();
       if (standbyBlackoutActive) {
         if (typeof closeSse === 'function') closeSse();
+        if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
         if (typeof pollTimerId !== 'undefined' && pollTimerId) {
           clearTimeout(pollTimerId);
           pollTimerId = null;
@@ -2204,6 +2229,8 @@
         if (typeof resumeStatsTransport === 'function') resumeStatsTransport();
         if (typeof pollWidgets === 'function') pollWidgets();
         if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
+        if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
+        if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       }
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
@@ -2859,16 +2886,12 @@
         };
 
         if (m.active && m.title) {
-          lastMediaActive = true;
-          lastMediaDurationSec = Number(m.duration) || 0;
           document.getElementById('trackTitle').textContent = m.title;
           document.getElementById('trackArtist').textContent = m.artist || 'YouTube Music';
           document.getElementById('mediaSource').textContent = m.source || 'YOUTUBE MUSIC';
-          document.getElementById('mediaDur').textContent = fmtTime(m.duration);
-          if (!mediaScrubbing && Date.now() >= mediaScrubCommitUntil) {
-            document.getElementById('mediaPos').textContent = fmtTime(m.position);
-            const pct = m.duration > 0 ? Math.min(100, (m.position / m.duration) * 100) : 0;
-            document.getElementById('mediaBar').style.width = pct.toFixed(1) + '%';
+          document.getElementById('mediaDur').textContent = fmtTime(lastMediaDurationSec || m.duration);
+          if (!mediaScrubbing) {
+            renderMediaProgressDOM(false);
           }
 
           if (!m.hasCover) {
@@ -2910,8 +2933,6 @@
             setCoversVisible(true);
           }
         } else {
-          lastMediaActive = false;
-          lastMediaDurationSec = 0;
           mediaScrubbing = false;
           const mTrack = document.getElementById('mediaBarTrack');
           if (mTrack) mTrack.classList.remove('is-scrubbing');
@@ -2922,16 +2943,169 @@
           document.getElementById('mediaPos').textContent = '0:00';
           document.getElementById('mediaDur').textContent = '0:00';
           document.getElementById('mediaBar').style.width = '0%';
+          mediaClockLastIntSec = -1;
+          mediaClockLastBarPct = -1;
           setCoversVisible(false);
         }
       }
     }
 
-    let lastMediaActive = false;
-    let lastMediaDurationSec = 0;
-    let mediaScrubbing = false;
-    let mediaScrubRatio = 0;
-    let mediaScrubCommitUntil = 0;
+    function getMediaLocalPositionSec() {
+      if (!lastMediaActive) return 0;
+      let pos = mediaClockAnchorPos;
+      if (lastMediaPlaying && mediaClockAnchorPerfMs > 0) {
+        const dt = (performance.now() - mediaClockAnchorPerfMs) / 1000;
+        if (dt > 0) pos += dt;
+      }
+      if (!isFinite(pos) || pos < 0) pos = 0;
+      if (lastMediaDurationSec > 0 && pos > lastMediaDurationSec) {
+        pos = lastMediaDurationSec;
+      }
+      return pos;
+    }
+
+    function anchorMediaClock(posSec, nowPerfMs) {
+      let p = Number(posSec);
+      if (!isFinite(p) || p < 0) p = 0;
+      if (lastMediaDurationSec > 0 && p > lastMediaDurationSec) p = lastMediaDurationSec;
+      mediaClockAnchorPos = p;
+      mediaClockAnchorPerfMs = (typeof nowPerfMs === 'number') ? nowPerfMs : performance.now();
+    }
+
+    function renderMediaProgressDOM(force) {
+      if (!lastMediaActive || mediaScrubbing) return;
+      const pos = getMediaLocalPositionSec();
+      const dur = lastMediaDurationSec;
+      const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)) : 0;
+      const intSec = Math.floor(pos);
+
+      if (currentPageIdx === 1 && !playerCollapsed) {
+        if (force || mediaClockLastBarPct < 0 || Math.abs(pct - mediaClockLastBarPct) >= 0.04) {
+          const barEl = document.getElementById('mediaBar');
+          if (barEl) barEl.style.width = pct.toFixed(2) + '%';
+          mediaClockLastBarPct = pct;
+        }
+        if (force || intSec !== mediaClockLastIntSec) {
+          const posEl = document.getElementById('mediaPos');
+          if (posEl) posEl.textContent = fmtTime(intSec);
+          mediaClockLastIntSec = intSec;
+        }
+      }
+
+      if (currentPageIdx === 3) {
+        if (force || pipClockLastBarPct < 0 || Math.abs(pct - pipClockLastBarPct) >= 0.04) {
+          const pipBarEl = document.getElementById('pipScrubFill');
+          if (pipBarEl) pipBarEl.style.width = pct.toFixed(2) + '%';
+          pipClockLastBarPct = pct;
+        }
+        if (force || intSec !== pipClockLastIntSec) {
+          const pipTimeEl = document.getElementById('pipTime');
+          if (pipTimeEl) pipTimeEl.textContent = fmtTime(intSec) + ' / ' + fmtTime(dur);
+          const pipCurEl = document.getElementById('pipTimeCur');
+          if (pipCurEl) pipCurEl.textContent = fmtTime(intSec);
+          pipClockLastIntSec = intSec;
+        }
+      }
+    }
+
+    function shouldRunMediaClockLoop() {
+      if (appHidden || document.hidden || standbyBlackoutActive) return false;
+      if (!lastMediaActive || !lastMediaPlaying || lastMediaDurationSec <= 0 || mediaScrubbing) return false;
+      if (currentPageIdx === 1 && !playerCollapsed) return true;
+      if (currentPageIdx === 3) return true;
+      return false;
+    }
+
+    function stopMediaClockLoop() {
+      if (mediaClockRafId !== null) {
+        cancelAnimationFrame(mediaClockRafId);
+        mediaClockRafId = null;
+      }
+    }
+
+    function mediaClockFrame() {
+      mediaClockRafId = null;
+      if (!shouldRunMediaClockLoop()) return;
+      renderMediaProgressDOM(false);
+      mediaClockRafId = requestAnimationFrame(mediaClockFrame);
+    }
+
+    function syncMediaClockLoop() {
+      if (shouldRunMediaClockLoop()) {
+        if (mediaClockRafId === null) {
+          mediaClockRafId = requestAnimationFrame(mediaClockFrame);
+        }
+      } else {
+        stopMediaClockLoop();
+      }
+    }
+
+    function syncMediaStateFromServer(m) {
+      if (!m || typeof m !== 'object') return;
+      const nowPerf = performance.now();
+      const active = !!(m.active && m.title);
+      const playing = active && !!m.playing;
+      const rawDur = Number(m.duration);
+      const dur = (active && isFinite(rawDur) && rawDur > 0) ? rawDur : 0;
+      const rawPos = Number(m.position);
+      const serverPos = (active && isFinite(rawPos) && rawPos > 0) ? rawPos : 0;
+      const trackKey = active ? ((m.title || '') + '|' + (m.artist || '')) : '';
+
+      const prevActive = lastMediaActive;
+      const prevPlaying = lastMediaPlaying;
+      const prevTrackKey = lastMediaTrackKey;
+      const prevDur = lastMediaDurationSec;
+      const localPosBefore = getMediaLocalPositionSec();
+
+      lastMediaActive = active;
+      lastMediaPlaying = playing;
+      lastMediaDurationSec = dur;
+      lastMediaTrackKey = trackKey;
+
+      if (!active) {
+        mediaClockAnchorPos = 0;
+        mediaClockAnchorPerfMs = nowPerf;
+        mediaClockLastIntSec = -1;
+        mediaClockLastBarPct = -1;
+        pipClockLastIntSec = -1;
+        pipClockLastBarPct = -1;
+        stopMediaClockLoop();
+        return;
+      }
+
+      const trackChanged = (!prevActive || trackKey !== prevTrackKey || Math.abs(dur - prevDur) > 1.5);
+      if (trackChanged) {
+        mediaScrubCommitUntil = 0;
+      }
+
+      const inSeekCommitWindow = (mediaScrubbing || Date.now() < mediaScrubCommitUntil);
+      if (!inSeekCommitWindow) {
+        const playStateChanged = (playing !== prevPlaying);
+        const drift = Math.abs(serverPos - localPosBefore);
+        if (trackChanged || playStateChanged || !playing || drift > 1.25) {
+          anchorMediaClock(serverPos, nowPerf);
+          mediaClockLastIntSec = -1;
+          mediaClockLastBarPct = -1;
+          pipClockLastIntSec = -1;
+          pipClockLastBarPct = -1;
+        }
+      }
+
+      syncMediaClockLoop();
+    }
+
+    function applyOptimisticMediaSeek(targetSec) {
+      if (!lastMediaActive || lastMediaDurationSec <= 0) return;
+      const clamped = Math.max(0, Math.min(lastMediaDurationSec, Number(targetSec) || 0));
+      mediaScrubCommitUntil = Date.now() + 1400;
+      anchorMediaClock(clamped, performance.now());
+      mediaClockLastIntSec = -1;
+      mediaClockLastBarPct = -1;
+      pipClockLastIntSec = -1;
+      pipClockLastBarPct = -1;
+      renderMediaProgressDOM(true);
+      syncMediaClockLoop();
+    }
 
     (function initMediaScrubbing() {
       const track = document.getElementById('mediaBarTrack');
@@ -2947,7 +3121,7 @@
         mediaScrubRatio = Math.max(0, Math.min(1, (getClientX(ev) - rect.left) / rect.width));
         const barEl = document.getElementById('mediaBar');
         const posEl = document.getElementById('mediaPos');
-        if (barEl) barEl.style.width = (mediaScrubRatio * 100).toFixed(1) + '%';
+        if (barEl) barEl.style.width = (mediaScrubRatio * 100).toFixed(2) + '%';
         if (posEl && lastMediaDurationSec > 0) {
           posEl.textContent = fmtTime(Math.round(mediaScrubRatio * lastMediaDurationSec));
         }
@@ -2958,13 +3132,14 @@
         track.classList.remove('is-scrubbing');
         if (!lastMediaActive || lastMediaDurationSec <= 0) return;
         const targetSec = Math.round(mediaScrubRatio * lastMediaDurationSec);
-        mediaScrubCommitUntil = Date.now() + 750;
+        applyOptimisticMediaSeek(targetSec);
         apiFetch('/api/media/seek?pos=' + encodeURIComponent(String(targetSec)), { method: 'POST', cache: 'no-store' }).catch(() => {});
       };
       track.addEventListener('touchstart', (ev) => {
         if (!lastMediaActive || lastMediaDurationSec <= 0) return;
         ev.stopPropagation();
         mediaScrubbing = true;
+        stopMediaClockLoop();
         track.classList.add('is-scrubbing');
         applyScrubPreview(ev);
       }, { passive: true });
@@ -2983,11 +3158,14 @@
         if (!mediaScrubbing) return;
         mediaScrubbing = false;
         track.classList.remove('is-scrubbing');
+        renderMediaProgressDOM(true);
+        syncMediaClockLoop();
       }, { passive: true });
       track.addEventListener('mousedown', (ev) => {
         if (ev.button !== 0 || !lastMediaActive || lastMediaDurationSec <= 0) return;
         ev.stopPropagation();
         mediaScrubbing = true;
+        stopMediaClockLoop();
         track.classList.add('is-scrubbing');
         applyScrubPreview(ev);
       });
@@ -3260,6 +3438,11 @@
         if (cpuHistory.length > MAX_PTS) cpuHistory.shift();
       }
 
+      // Always sync local media clock regardless of visible page
+      if (d.media) {
+        syncMediaStateFromServer(d.media);
+      }
+
       // Only mutate DOM of the visible page
       try {
         if (currentPageIdx === 0) {
@@ -3336,6 +3519,8 @@
           if (pcConsecutiveFailures >= 2) {
             const enteringOffline = !pcOfflineMode;
             pcOfflineMode = true;
+            lastMediaPlaying = false;
+            stopMediaClockLoop();
             closeSse();
             if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
             if (typeof syncPipAvailability === 'function') syncPipAvailability(false);

@@ -327,6 +327,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             powerReceiverRegistered = true;
         }
 
+        HubServerService.start(this);
         webView.loadUrl(START_URL);
     }
 

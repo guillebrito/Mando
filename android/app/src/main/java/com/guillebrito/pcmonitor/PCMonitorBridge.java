@@ -80,12 +80,22 @@ public class PCMonitorBridge {
     static final String KEY_AC_TIMER_LIGHT = "ac_timer_light";
     static final String KEY_AC_TIMER_XFAN = "ac_timer_xfan";
     static final String KEY_AC_TIMERS_JSON = "ac_timers_json";
+    static final String KEY_AC_POWER = "ac_state_power";
+    static final String KEY_AC_MODE = "ac_state_mode";
+    static final String KEY_AC_TEMP = "ac_state_temp";
+    static final String KEY_AC_FAN = "ac_state_fan";
+    static final String KEY_AC_SWING = "ac_state_swing";
+    static final String KEY_AC_TURBO = "ac_state_turbo";
+    static final String KEY_AC_SLEEP = "ac_state_sleep";
+    static final String KEY_AC_LIGHT = "ac_state_light";
+    static final String KEY_AC_XFAN = "ac_state_xfan";
     static final String EXTRA_TIMER_ID = "ac_timer_id";
     static final int MAX_AC_TIMERS = 6;
     private static final long AC_TIMER_PRUNE_GRACE_MS = 20000L;
     static final int AC_TIMER_REQ_CODE_MIN = 4100;
     static final int AC_TIMER_REQ_CODE_MAX = 4199;
     static final Object acTimersLock = new Object();
+    static final Object acStateLock = new Object();
     private static final int AC_TIMER_REQ_CODE = 4071;
     private static final String USB_SERVER_URL = "http://127.0.0.1:8080";
     private static final String USER_AGENT = "PCMonitor-Android/1.0";
@@ -311,30 +321,7 @@ public class PCMonitorBridge {
         }
 
         int rawHealth = batteryIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN);
-        String healthStr;
-        switch (rawHealth) {
-            case BatteryManager.BATTERY_HEALTH_GOOD:
-                healthStr = "good";
-                break;
-            case BatteryManager.BATTERY_HEALTH_OVERHEAT:
-                healthStr = "overheat";
-                break;
-            case BatteryManager.BATTERY_HEALTH_DEAD:
-                healthStr = "dead";
-                break;
-            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE:
-                healthStr = "over_voltage";
-                break;
-            case BatteryManager.BATTERY_HEALTH_COLD:
-                healthStr = "cold";
-                break;
-            case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE:
-                healthStr = "failure";
-                break;
-            default:
-                healthStr = "unknown";
-                break;
-        }
+        String healthStr = mapBatteryHealth(rawHealth);
 
         int rawTemp = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
         String tempJson = "null";
@@ -427,6 +414,65 @@ public class PCMonitorBridge {
         return status == BatteryManager.BATTERY_STATUS_CHARGING
                 || status == BatteryManager.BATTERY_STATUS_FULL
                 || plugged > 0;
+    }
+
+    public static String mapBatteryHealth(int rawHealth) {
+        switch (rawHealth) {
+            case BatteryManager.BATTERY_HEALTH_GOOD:
+                return "good";
+            case BatteryManager.BATTERY_HEALTH_OVERHEAT:
+                return "overheat";
+            case BatteryManager.BATTERY_HEALTH_DEAD:
+                return "dead";
+            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE:
+                return "over_voltage";
+            case BatteryManager.BATTERY_HEALTH_COLD:
+                return "cold";
+            case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE:
+                return "failure";
+            default:
+                return "unknown";
+        }
+    }
+
+    public static JSONObject getHubBatteryJsonObject(Context ctx) {
+        JSONObject obj = new JSONObject();
+        try {
+            Intent statusIntent = null;
+            if (ctx != null) {
+                IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+                statusIntent = ctx.getApplicationContext().registerReceiver(null, filter);
+            }
+            if (statusIntent == null) {
+                obj.put("level", -1);
+                obj.put("tempC", JSONObject.NULL);
+                obj.put("charging", false);
+                obj.put("health", "unknown");
+                return obj;
+            }
+            int level = extractBatteryPct(statusIntent);
+            boolean charging = isBatteryCharging(statusIntent);
+            int rawHealth = statusIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN);
+            String health = mapBatteryHealth(rawHealth);
+            int rawTemp = statusIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+            obj.put("level", level);
+            if (rawTemp != Integer.MIN_VALUE && rawTemp > -500 && rawTemp < 1500) {
+                obj.put("tempC", rawTemp / 10.0);
+            } else {
+                obj.put("tempC", JSONObject.NULL);
+            }
+            obj.put("charging", charging);
+            obj.put("health", health);
+        } catch (Exception ignored) {
+            try {
+                obj.put("level", -1);
+                obj.put("tempC", JSONObject.NULL);
+                obj.put("charging", false);
+                obj.put("health", "unknown");
+            } catch (Exception ignored2) {
+            }
+        }
+        return obj;
     }
 
     @JavascriptInterface
@@ -883,14 +929,19 @@ public class PCMonitorBridge {
         }
     }
 
-    @JavascriptInterface
-    public boolean hasIrEmitter() {
+    public static boolean hasIrEmitterStatic(Context ctx) {
+        if (ctx == null) return false;
         try {
-            ConsumerIrManager ir = (ConsumerIrManager) appContext.getSystemService(Context.CONSUMER_IR_SERVICE);
+            ConsumerIrManager ir = (ConsumerIrManager) ctx.getApplicationContext().getSystemService(Context.CONSUMER_IR_SERVICE);
             return ir != null && ir.hasIrEmitter();
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    @JavascriptInterface
+    public boolean hasIrEmitter() {
+        return hasIrEmitterStatic(appContext);
     }
 
     @JavascriptInterface
@@ -1010,11 +1061,34 @@ public class PCMonitorBridge {
         return false;
     }
 
-    @JavascriptInterface
-    public boolean sendTvIr(String mode) {
+    public static boolean sendTvAutoPowerStatic(Context ctx, String action) {
+        if (ctx == null || action == null) return false;
+        final String act = action.trim().toLowerCase(Locale.US);
+        if (!"off".equals(act) && !"on".equals(act)) return false;
+        final Context appCtx = ctx.getApplicationContext();
+        if (!hasIrEmitterStatic(appCtx)) return false;
+        final String irMode = "off".equals(act) ? "rc6_off" : "on";
+        final int count = "off".equals(act) ? 3 : 4;
+        final long intervalMs = "off".equals(act) ? 650L : 700L;
+        for (int i = 0; i < count; i++) {
+            sendTvIrStatic(appCtx, irMode);
+            if (i < count - 1) {
+                try {
+                    Thread.sleep(intervalMs);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static boolean sendTvIrStatic(Context ctx, String mode) {
+        if (ctx == null) return false;
+        Context appCtx = ctx.getApplicationContext();
         synchronized (irTransmitLock) {
             try {
-                ConsumerIrManager ir = (ConsumerIrManager) appContext.getSystemService(Context.CONSUMER_IR_SERVICE);
+                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
                 if (ir == null || !ir.hasIrEmitter()) return false;
 
                 String m = (mode != null) ? mode.trim().toLowerCase(Locale.US) : "toggle";
@@ -1082,6 +1156,11 @@ public class PCMonitorBridge {
                 return false;
             }
         }
+    }
+
+    @JavascriptInterface
+    public boolean sendTvIr(String mode) {
+        return sendTvIrStatic(appContext, mode);
     }
 
     private static int parseIrByte(String s) {
@@ -1164,6 +1243,116 @@ public class PCMonitorBridge {
         return toIntArray(segs);
     }
 
+    public static JSONObject getAcStateStatic(Context ctx) {
+        JSONObject obj = new JSONObject();
+        try {
+            if (ctx == null) {
+                obj.put("power", false);
+                obj.put("mode", 1);
+                obj.put("temp", 24);
+                obj.put("fan", 0);
+                obj.put("swing", false);
+                obj.put("turbo", false);
+                obj.put("sleep", false);
+                obj.put("light", true);
+                obj.put("xfan", false);
+                return obj;
+            }
+            synchronized (acStateLock) {
+                SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                obj.put("power", sp.getBoolean(KEY_AC_POWER, false));
+                obj.put("mode", Math.max(0, Math.min(4, sp.getInt(KEY_AC_MODE, 1))));
+                obj.put("temp", Math.max(16, Math.min(30, sp.getInt(KEY_AC_TEMP, 24))));
+                obj.put("fan", Math.max(0, Math.min(3, sp.getInt(KEY_AC_FAN, 0))));
+                obj.put("swing", sp.getBoolean(KEY_AC_SWING, false));
+                obj.put("turbo", sp.getBoolean(KEY_AC_TURBO, false));
+                obj.put("sleep", sp.getBoolean(KEY_AC_SLEEP, false));
+                obj.put("light", sp.getBoolean(KEY_AC_LIGHT, true));
+                obj.put("xfan", sp.getBoolean(KEY_AC_XFAN, false));
+            }
+        } catch (Exception ignored) {
+        }
+        return obj;
+    }
+
+    public static JSONObject saveAcStateStatic(
+            Context ctx,
+            boolean powerOn,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean sleep,
+            boolean light,
+            boolean xfan) {
+        int m = Math.max(0, Math.min(4, mode));
+        int t = Math.max(16, Math.min(30, tempC));
+        int f = Math.max(0, Math.min(3, fan));
+        JSONObject obj = new JSONObject();
+        try {
+            if (ctx != null) {
+                synchronized (acStateLock) {
+                    SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    sp.edit()
+                            .putBoolean(KEY_AC_POWER, powerOn)
+                            .putInt(KEY_AC_MODE, m)
+                            .putInt(KEY_AC_TEMP, t)
+                            .putInt(KEY_AC_FAN, f)
+                            .putBoolean(KEY_AC_SWING, swing)
+                            .putBoolean(KEY_AC_TURBO, turbo)
+                            .putBoolean(KEY_AC_SLEEP, sleep)
+                            .putBoolean(KEY_AC_LIGHT, light)
+                            .putBoolean(KEY_AC_XFAN, xfan)
+                            .commit();
+                }
+            }
+            obj.put("power", powerOn);
+            obj.put("mode", m);
+            obj.put("temp", t);
+            obj.put("fan", f);
+            obj.put("swing", swing);
+            obj.put("turbo", turbo);
+            obj.put("sleep", sleep);
+            obj.put("light", light);
+            obj.put("xfan", xfan);
+        } catch (Exception ignored) {
+        }
+        return obj;
+    }
+
+    @JavascriptInterface
+    public String getAcStateJson() {
+        return getAcStateStatic(appContext).toString();
+    }
+
+    public static boolean sendAcGreeFullStatic(
+            Context ctx,
+            boolean powerOn,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean sleep,
+            boolean light,
+            boolean xfan) {
+        if (ctx == null) return false;
+        Context appCtx = ctx.getApplicationContext();
+        synchronized (irTransmitLock) {
+            try {
+                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
+                if (ir == null || !ir.hasIrEmitter()) return false;
+                int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                ir.transmit(38000, pattern);
+                saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
     @JavascriptInterface
     public boolean sendAcGreeFull(
             boolean powerOn,
@@ -1175,17 +1364,7 @@ public class PCMonitorBridge {
             boolean sleep,
             boolean light,
             boolean xfan) {
-        synchronized (irTransmitLock) {
-            try {
-                ConsumerIrManager ir = (ConsumerIrManager) appContext.getSystemService(Context.CONSUMER_IR_SERVICE);
-                if (ir == null || !ir.hasIrEmitter()) return false;
-                int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
-                ir.transmit(38000, pattern);
-                return true;
-            } catch (Exception ignored) {
-                return false;
-            }
-        }
+        return sendAcGreeFullStatic(appContext, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
     }
 
     private static PendingIntent buildAcTimerPendingIntentStatic(
@@ -1391,8 +1570,8 @@ public class PCMonitorBridge {
         return root;
     }
 
-    @JavascriptInterface
-    public String setAcTimer(
+    public static String setAcTimerStatic(
+            Context ctx,
             String action,
             int minutes,
             int mode,
@@ -1402,23 +1581,28 @@ public class PCMonitorBridge {
             boolean turbo,
             boolean light,
             boolean xfan) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
+        }
+        Context appCtx = ctx.getApplicationContext();
         try {
             String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
             int mins = Math.max(1, Math.min(720, minutes));
             int clampedMode = Math.max(0, Math.min(4, mode));
             int clampedTemp = Math.max(16, Math.min(30, tempC));
             int clampedFan = Math.max(0, Math.min(3, fan));
-            if (!hasIrEmitter()) {
+            if (!hasIrEmitterStatic(appCtx)) {
                 return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
             }
-            AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
             if (am == null) {
                 return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
             }
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
             synchronized (acTimersLock) {
                 long now = System.currentTimeMillis();
-                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
                 if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
                     JSONObject err = buildAcTimerStateJsonLocked(stored, now);
                     err.put("ok", false);
@@ -1443,12 +1627,12 @@ public class PCMonitorBridge {
                 timer.put("light", light);
                 timer.put("xfan", xfan);
 
-                PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id);
-                scheduleAlarmStatic(am, appContext, triggerAt, pi);
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
+                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
 
                 stored.add(timer);
                 sortAcTimersAsc(stored);
-                saveAcTimersLocked(prefs, stored);
+                saveAcTimersLocked(sp, stored);
 
                 JSONObject resp = buildAcTimerStateJsonLocked(stored, now);
                 resp.put("ok", true);
@@ -1465,23 +1649,41 @@ public class PCMonitorBridge {
     }
 
     @JavascriptInterface
-    public String cancelAcTimerById(String id) {
+    public String setAcTimer(
+            String action,
+            int minutes,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean light,
+            boolean xfan) {
+        return setAcTimerStatic(appContext, action, minutes, mode, tempC, fan, swing, turbo, light, xfan);
+    }
+
+    public static String cancelAcTimerByIdStatic(Context ctx, String id) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
+        }
         if (id == null || id.trim().isEmpty()) {
             return "{\"ok\":false,\"message\":\"ID inválido\"}";
         }
+        Context appCtx = ctx.getApplicationContext();
         String targetId = id.trim();
         try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             synchronized (acTimersLock) {
                 long now = System.currentTimeMillis();
-                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
-                AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
                 boolean removed = false;
                 for (int i = stored.size() - 1; i >= 0; i--) {
                     JSONObject obj = stored.get(i);
                     if (targetId.equals(obj.optString("id", ""))) {
                         int reqCode = obj.optInt("reqCode", -1);
                         if (reqCode >= 0) {
-                            PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, targetId);
+                            PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, targetId);
                             if (am != null) {
                                 am.cancel(pi);
                             }
@@ -1492,7 +1694,7 @@ public class PCMonitorBridge {
                     }
                 }
                 if (removed) {
-                    saveAcTimersLocked(prefs, stored);
+                    saveAcTimersLocked(sp, stored);
                 }
                 JSONObject resp = buildAcTimerStateJsonLocked(stored, now);
                 resp.put("ok", true);
@@ -1505,49 +1707,73 @@ public class PCMonitorBridge {
     }
 
     @JavascriptInterface
-    public String cancelAcTimer() {
+    public String cancelAcTimerById(String id) {
+        return cancelAcTimerByIdStatic(appContext, id);
+    }
+
+    public static String cancelAcTimerStatic(Context ctx) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"active\":false,\"count\":0,\"timers\":[]}";
+        }
+        Context appCtx = ctx.getApplicationContext();
         try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             synchronized (acTimersLock) {
-                AlarmManager am = (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
-                List<JSONObject> all = loadAcTimersRawLocked(prefs);
+                AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
+                List<JSONObject> all = loadAcTimersRawLocked(sp);
+                boolean hadAny = !all.isEmpty();
                 for (int i = 0; i < all.size(); i++) {
                     JSONObject obj = all.get(i);
                     int reqCode = obj.optInt("reqCode", -1);
                     String id = obj.optString("id", "");
                     if (reqCode >= 0) {
-                        PendingIntent pi = buildAcTimerPendingIntentStatic(appContext, reqCode, id);
+                        PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
                         if (am != null) {
                             am.cancel(pi);
                         }
                         try { pi.cancel(); } catch (Exception ignored) {}
                     }
                 }
-                PendingIntent legacyPi = buildLegacyAcTimerPendingIntentStatic(appContext);
+                PendingIntent legacyPi = buildLegacyAcTimerPendingIntentStatic(appCtx);
                 if (am != null) {
                     am.cancel(legacyPi);
                 }
                 try { legacyPi.cancel(); } catch (Exception ignored) {}
 
-                prefs.edit().remove(KEY_AC_TIMERS_JSON).commit();
-                clearLegacyAcTimerKeysLocked(prefs);
-                return "{\"ok\":true,\"active\":false,\"count\":0,\"timers\":[]}";
+                sp.edit().remove(KEY_AC_TIMERS_JSON).commit();
+                clearLegacyAcTimerKeysLocked(sp);
+                return "{\"ok\":true,\"removed\":" + hadAny + ",\"active\":false,\"count\":0,\"timers\":[]}";
             }
         } catch (Exception ignored) {
-            return "{\"ok\":false,\"active\":false,\"count\":0,\"timers\":[]}";
+            return "{\"ok\":false,\"removed\":false,\"active\":false,\"count\":0,\"timers\":[]}";
         }
     }
 
     @JavascriptInterface
-    public String getAcTimerState() {
+    public String cancelAcTimer() {
+        return cancelAcTimerStatic(appContext);
+    }
+
+    public static String getAcTimerStateStatic(Context ctx) {
+        if (ctx == null) {
+            return "{\"active\":false,\"count\":0,\"timers\":[]}";
+        }
+        Context appCtx = ctx.getApplicationContext();
         try {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             synchronized (acTimersLock) {
                 long now = System.currentTimeMillis();
-                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appContext, prefs, now);
+                List<JSONObject> active = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
                 return buildAcTimerStateJsonLocked(active, now).toString();
             }
         } catch (Exception ignored) {
             return "{\"active\":false,\"count\":0,\"timers\":[]}";
         }
+    }
+
+    @JavascriptInterface
+    public String getAcTimerState() {
+        return getAcTimerStateStatic(appContext);
     }
 
     private static int calcGreeChecksum(int[] b) {
