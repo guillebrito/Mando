@@ -73,7 +73,6 @@ public class MandoBridge {
     private static final String KEY_TV_AUTO_OFF_PENDING_WAKE = "tv_auto_off_pending_wake";
     private static final String KEY_TV_SUPPRESS_OFF = "tv_suppress_off_until_reconnect";
     private static final String KEY_VOICE_PROXIMITY = "voice_proximity_enabled";
-    private static final String KEY_VOICE_DOUBLE_TAP = "voice_doubletap_enabled";
     static final String KEY_AC_TIMER_TRIGGER = "ac_timer_trigger_ms";
     static final String KEY_AC_TIMER_ACTION = "ac_timer_action";
     static final String KEY_AC_TIMER_MODE = "ac_timer_mode";
@@ -2389,10 +2388,9 @@ public class MandoBridge {
     }
 
     @JavascriptInterface
-    public void setVoiceTriggers(boolean proximityEnabled, boolean doubleTapEnabled) {
+    public void setVoiceTriggers(boolean proximityEnabled) {
         prefs.edit()
                 .putBoolean(KEY_VOICE_PROXIMITY, proximityEnabled)
-                .putBoolean(KEY_VOICE_DOUBLE_TAP, doubleTapEnabled)
                 .apply();
         if (destroyed || activity == null) return;
         activity.runOnUiThread(new Runnable() {
@@ -2409,8 +2407,7 @@ public class MandoBridge {
     @JavascriptInterface
     public String getVoiceTriggersJson() {
         boolean prox = isVoiceProximityEnabled();
-        boolean dbl = prefs.getBoolean(KEY_VOICE_DOUBLE_TAP, true);
-        return "{\"proximity\":" + prox + ",\"doubleTap\":" + dbl + "}";
+        return "{\"proximity\":" + prox + "}";
     }
 
     @JavascriptInterface

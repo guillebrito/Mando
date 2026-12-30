@@ -50,9 +50,6 @@ namespace Mando
         private Label VoiceFeedbackLbl;
         private FlatToggle VoiceProxToggle;
         private Label VoiceProxDescLbl;
-        private Panel VoiceTriggersDiv;
-        private FlatToggle VoiceDoubleTapToggle;
-        private Label VoiceDoubleTapDescLbl;
         private Panel VoiceTriggersDiv2;
         private FlatToggle VoiceHotkeyToggle;
         private Label VoiceHotkeyDescLbl;
@@ -160,30 +157,6 @@ namespace Mando
             VoiceProxDescLbl.BackColor = Palette.Card;
             VoiceProxDescLbl.AutoSize = false;
             VoiceTriggersCard.Controls.Add(VoiceProxDescLbl);
-
-            VoiceTriggersDiv = new Panel();
-            VoiceTriggersDiv.Height = 1;
-            VoiceTriggersDiv.BackColor = Palette.Border;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv);
-
-            VoiceDoubleTapToggle = new FlatToggle();
-            VoiceDoubleTapToggle.LabelText = "Doble toque en barras de sección";
-            VoiceDoubleTapToggle.Font = BodyBoldFont;
-            VoiceDoubleTapToggle.ApplyPalette(Palette);
-            VoiceDoubleTapToggle.CheckedChanged += delegate
-            {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
-            };
-            VoiceTriggersCard.Controls.Add(VoiceDoubleTapToggle);
-
-            VoiceDoubleTapDescLbl = new Label();
-            VoiceDoubleTapDescLbl.Text = "Tocá dos veces encabezados como Rendimiento, GPU, CPU, Accesos Rápidos o Clima para activar la voz.";
-            VoiceDoubleTapDescLbl.Font = MetaFont;
-            VoiceDoubleTapDescLbl.ForeColor = Palette.Muted;
-            VoiceDoubleTapDescLbl.BackColor = Palette.Card;
-            VoiceDoubleTapDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceDoubleTapDescLbl);
 
             VoiceTriggersDiv2 = new Panel();
             VoiceTriggersDiv2.Height = 1;
@@ -534,12 +507,11 @@ namespace Mando
 
         private void LoadVoiceUi()
         {
-            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null || VoiceHotkeyToggle == null) return;
+            if (VoiceProxToggle == null || VoiceHotkeyToggle == null) return;
             SuppressVoiceEvents = true;
             try
             {
                 VoiceProxToggle.SetCheckedSilent(AppConfig.VoiceProximityEnabled);
-                VoiceDoubleTapToggle.SetCheckedSilent(AppConfig.VoiceDoubleTapEnabled);
                 VoiceHotkeyToggle.SetCheckedSilent(AppConfig.VoiceHotkeyEnabled);
                 UpdateVoiceFeedbackSummary();
             }
@@ -555,12 +527,10 @@ namespace Mando
             if (VoiceFeedbackLbl == null) return;
             List<string> active = new List<string>();
             if (AppConfig.VoiceProximityEnabled) active.Add("Proximidad");
-            if (AppConfig.VoiceDoubleTapEnabled) active.Add("doble toque");
             if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+Bloq Despl");
             if (active.Count == 0) VoiceFeedbackLbl.Text = "Activación por voz desactivada";
             else if (active.Count == 1) VoiceFeedbackLbl.Text = "Activo: solo " + active[0];
-            else if (active.Count == 2) VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
-            else VoiceFeedbackLbl.Text = "Activos: los 3 disparadores";
+            else VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
         }
 
         private void DiscardVoiceChanges()
@@ -574,9 +544,8 @@ namespace Mando
 
         private bool SaveVoiceToConfig()
         {
-            if (VoiceProxToggle == null || VoiceDoubleTapToggle == null || VoiceHotkeyToggle == null) return true;
+            if (VoiceProxToggle == null || VoiceHotkeyToggle == null) return true;
             AppConfig.VoiceProximityEnabled = VoiceProxToggle.Checked;
-            AppConfig.VoiceDoubleTapEnabled = VoiceDoubleTapToggle.Checked;
             AppConfig.VoiceHotkeyEnabled = VoiceHotkeyToggle.Checked;
             AppConfig.Save(Program.BaseDir);
             if (MonitorAppContext.ActiveInstance != null)
@@ -636,15 +605,7 @@ namespace Mando
                 int proxDescH = MeasureWrappedHeight(VoiceProxDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
                 VoiceProxDescLbl.SetBounds(67, 75, Math.Max(180, innerW - 47), proxDescH);
 
-                int tDivY = 75 + proxDescH + 12;
-                VoiceTriggersDiv.SetBounds(20, tDivY, innerW, 1);
-
-                int dtY = tDivY + 12;
-                VoiceDoubleTapToggle.SetBounds(20, dtY, innerW, 26);
-                int dtDescH = MeasureWrappedHeight(VoiceDoubleTapDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                VoiceDoubleTapDescLbl.SetBounds(67, dtY + 27, Math.Max(180, innerW - 47), dtDescH);
-
-                int tDiv2Y = dtY + 27 + dtDescH + 12;
+                int tDiv2Y = 75 + proxDescH + 12;
                 VoiceTriggersDiv2.SetBounds(20, tDiv2Y, innerW, 1);
 
                 int hkY = tDiv2Y + 12;
@@ -825,13 +786,6 @@ namespace Mando
             {
                 VoiceProxDescLbl.ForeColor = Palette.Muted;
                 VoiceProxDescLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTriggersDiv != null) VoiceTriggersDiv.BackColor = Palette.Border;
-            if (VoiceDoubleTapToggle != null) VoiceDoubleTapToggle.ApplyPalette(Palette);
-            if (VoiceDoubleTapDescLbl != null)
-            {
-                VoiceDoubleTapDescLbl.ForeColor = Palette.Muted;
-                VoiceDoubleTapDescLbl.BackColor = Palette.Card;
             }
             if (VoiceTriggersDiv2 != null) VoiceTriggersDiv2.BackColor = Palette.Border;
             if (VoiceHotkeyToggle != null) VoiceHotkeyToggle.ApplyPalette(Palette);

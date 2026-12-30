@@ -16,6 +16,9 @@ discord_channels.json
 # Binario compilado localmente (se compila desde src/*.cs)
 Mando.exe
 
+# Motor de voz local offline (Vosk DLLs y modelo español)
+voice-local/
+
 # Android Gradle / builds / APKs locales
 android/.gradle/
 android/app/build/

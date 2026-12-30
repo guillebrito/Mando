@@ -111,7 +111,6 @@ namespace Mando
 
         // Voice commands triggers (Phase 1A)
         public static bool VoiceProximityEnabled = true;
-        public static bool VoiceDoubleTapEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
 
         // PlayStation gamepad touchpad horizontal swipe -> switch Mando Hub screens
@@ -581,7 +580,6 @@ namespace Mando
                 PhoneBattTempCritC = ClampPhoneBattCritC(ExtractJsonInt(json, "phoneBattTempCritC", PhoneBattTempCritC), PhoneBattTempWarnC);
 
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
-                VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
                 GamepadTouchpadNavEnabled = ExtractJsonBool(json, "gamepadTouchpadNavEnabled", true);
                 WindowX = ExtractJsonInt(json, "windowX", -1);
@@ -679,7 +677,6 @@ namespace Mando
                     sb.AppendLine("  \"phoneBattTempWarnC\": " + safeBattWarn + ",");
                     sb.AppendLine("  \"phoneBattTempCritC\": " + safeBattCrit + ",");
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
-                    sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"gamepadTouchpadNavEnabled\": " + (GamepadTouchpadNavEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"windowX\": " + WindowX + ",");
@@ -842,7 +839,6 @@ namespace Mando
             sb.Append("},");
             sb.Append("\"voice\":{");
             sb.Append("\"proximity\":").Append(VoiceProximityEnabled ? "true" : "false").Append(",");
-            sb.Append("\"doubleTap\":").Append(VoiceDoubleTapEnabled ? "true" : "false").Append(",");
             sb.Append("\"hotkey\":").Append(VoiceHotkeyEnabled ? "true" : "false");
             sb.Append("},");
             sb.Append("\"demoMode\":").Append(DemoSimulator.Enabled ? "true" : "false").Append(",");

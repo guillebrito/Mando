@@ -1,10 +1,5 @@
-    // ==================== VOICE COMMANDS (PHASE 1A · es-AR) ====================
+    // ==================== VOICE COMMANDS (es-AR) ====================
     const VOICE_PROX_KEY = 'mando_voice_proximity_v1';
-    const VOICE_DTAP_KEY = 'mando_voice_doubletap_v1';
-    const VOICE_DTAP_MAX_MS = 380;
-    const VOICE_DTAP_MOVE_PX = 32;
-    const VOICE_DTAP_DEDUP_MS = 800;
-    const VOICE_IGNORE_SELECTOR = 'button, a, input, select, #connBadge1, #connBadge2, .f-tab, .batt-pill, .hdr-action-btn, .sess-open-btn, .restore-matches-btn, .auto-rot-btn';
 
     function loadVoiceBoolPref(key, fallback) {
       try {
@@ -23,7 +18,9 @@
     }
 
     let voiceProximityEnabled = loadVoiceBoolPref(VOICE_PROX_KEY, true);
-    let voiceDoubleTapEnabled = loadVoiceBoolPref(VOICE_DTAP_KEY, true);
+    let lastVoiceExecNorm = '';
+    let lastVoiceExecTs = 0;
+    let voiceChainTimers = [];
     let voiceOverlayHideTimer = null;
     let voiceDangerTimer = null;
     let voiceDangerAction = null;
@@ -38,31 +35,23 @@
     function pushVoiceTriggersToNative() {
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.setVoiceTriggers === 'function') {
         try {
-          window.MandoNative.setVoiceTriggers(!!voiceProximityEnabled, !!voiceDoubleTapEnabled);
+          window.MandoNative.setVoiceTriggers(!!voiceProximityEnabled);
         } catch (e) {}
       }
     }
 
     function syncVoiceTriggersFromStorage() {
       voiceProximityEnabled = loadVoiceBoolPref(VOICE_PROX_KEY, true);
-      voiceDoubleTapEnabled = loadVoiceBoolPref(VOICE_DTAP_KEY, true);
       pushVoiceTriggersToNative();
     }
 
     function applyServerVoiceConfig(cfg) {
       if (!cfg || typeof cfg !== 'object') return;
-      let changed = false;
       if (typeof cfg.proximity === 'boolean' && cfg.proximity !== voiceProximityEnabled) {
         voiceProximityEnabled = cfg.proximity;
         saveVoiceBoolPref(VOICE_PROX_KEY, voiceProximityEnabled);
-        changed = true;
+        pushVoiceTriggersToNative();
       }
-      if (typeof cfg.doubleTap === 'boolean' && cfg.doubleTap !== voiceDoubleTapEnabled) {
-        voiceDoubleTapEnabled = cfg.doubleTap;
-        saveVoiceBoolPref(VOICE_DTAP_KEY, voiceDoubleTapEnabled);
-        changed = true;
-      }
-      if (changed) pushVoiceTriggersToNative();
     }
 
     // Push saved trigger settings immediately on boot (works offline too)
@@ -187,6 +176,10 @@
       }
       voicePendingGamesSeq++;
       voiceIsListening = false;
+      if (voiceChainTimers.length) {
+        for (let ci = 0; ci < voiceChainTimers.length; ci++) clearTimeout(voiceChainTimers[ci]);
+        voiceChainTimers = [];
+      }
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopVoiceCommand === 'function') {
         try { window.MandoNative.stopVoiceCommand(); } catch (e) {}
       }
@@ -2006,6 +1999,89 @@
     // ==================== NATIVE / WEB VOICE STATE PIPELINE ====================
     let voicePendingGamesSeq = 0;
 
+    function isIrVoiceClause(clauseNorm) {
+      return /\b(aire|acondicionado|philco|tele|televisor|television|tv|hdmi|canal)\b/.test(String(clauseNorm || ''));
+    }
+
+    function clearVoiceChainTimers() {
+      if (voiceChainTimers.length) {
+        for (let i = 0; i < voiceChainTimers.length; i++) clearTimeout(voiceChainTimers[i]);
+        voiceChainTimers = [];
+      }
+    }
+
+    function matchChainedVoiceCommand(rawText) {
+      const norm = normalizeVoiceText(rawText);
+      if (!norm) return null;
+      if (!/\s+(y|despues|luego|tambien|ademas)\s+/.test(norm)) return null;
+      // Do not split web/youtube searches or protected UI labels
+      if (/^(busca|buscar|googlea|google|pone\s+en\s+youtube|pon\s+en\s+youtube|reproduci|reproducir)\b/.test(norm)) return null;
+      if (/\bclima\s+y\s+(futbol|partido|partidos)\b/.test(norm)) return null;
+
+      const rawParts = norm.split(/\s+(?:y\s+despues|y\s+luego|y\s+tambien|despues|luego|tambien|ademas|y)\s+/);
+      const parts = [];
+      for (let i = 0; i < rawParts.length; i++) {
+        const p = String(rawParts[i] || '').trim();
+        if (p) parts.push(p);
+      }
+      if (parts.length < 2 || parts.length > 4) return null;
+
+      const leadMatch = parts[0].match(/^(prende|prender|encende|encender|apaga|apagar|subi|subir|baja|bajar|abri|abrir|cerra|cerrar|silencia|silenciar|mutea|mutear|pone|poner|pon|activa|activar|desactiva|desactivar)\b/);
+      const leadVerb = leadMatch ? leadMatch[1] : '';
+
+      const steps = [];
+      for (let i = 0; i < parts.length; i++) {
+        const cl = parts[i];
+        let hit = matchVoiceCommand(cl);
+        let usedText = cl;
+        if ((!hit || hit.resolved === false) && i > 0 && leadVerb) {
+          const inherited = leadVerb + ' ' + cl;
+          const hit2 = matchVoiceCommand(inherited);
+          if (hit2 && hit2.resolved !== false) {
+            hit = hit2;
+            usedText = inherited;
+          }
+        }
+        if (!hit || hit.resolved === false) return null;
+        steps.push({ cmd: hit, text: usedText, isIr: isIrVoiceClause(usedText) });
+      }
+      return steps.length >= 2 ? steps : null;
+    }
+
+    function executeChainedVoiceCommands(steps) {
+      clearVoiceChainTimers();
+      const msgs = [];
+      let hadError = false;
+
+      const finishIfDone = function (idx) {
+        if (idx < steps.length - 1) return;
+        const summary = msgs.length ? msgs.join(' · ') : 'Listo';
+        setVoiceOverlayState(hadError ? 'error' : 'ok', hadError ? 'Completado con avisos' : 'Listo', summary, hadError ? 'Cerrar' : '', 3000);
+      };
+
+      const runStep = function (idx) {
+        const st = steps[idx];
+        const out = (st.cmd.run && st.cmd.run()) || { ok: true, message: st.text };
+        if (out && out.danger) {
+          clearVoiceChainTimers();
+          return;
+        }
+        if (out && out.ok === false) hadError = true;
+        msgs.push((out && out.message) ? String(out.message) : st.text);
+        if (idx < steps.length - 1) {
+          setVoiceOverlayState('ok', 'Ejecutando (' + (idx + 1) + '/' + steps.length + ')', msgs.join(' · '), '', 0);
+          const bothIr = st.isIr && steps[idx + 1].isIr;
+          const delayMs = bothIr ? 500 : 120;
+          const tId = setTimeout(function () { runStep(idx + 1); }, delayMs);
+          voiceChainTimers.push(tId);
+        } else {
+          finishIfDone(idx);
+        }
+      };
+
+      runStep(0);
+    }
+
     function executeVoiceCommandResult(cmd, chosenText) {
       const out = cmd.run() || { ok: true, message: chosenText };
       if (out.danger) {
@@ -2022,16 +2098,17 @@
     window.__onVoiceState = function (state, text, candidates, source) {
       const st = String(state || 'idle');
       const txt = String(text || '').trim();
-      if (source) voiceLastSource = String(source);
+      const srcStr = source ? String(source) : '';
+      if (srcStr) voiceLastSource = srcStr;
 
       if (st === 'listening') {
         voicePendingGamesSeq++;
         clearVoiceDangerCountdown();
+        clearVoiceChainTimers();
         voiceIsListening = true;
         const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
-          : (voiceLastSource === 'doubletap' ? 'Escuchando · Doble toque'
-          : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC' : 'Escuchando...'));
-        setVoiceOverlayState('listening', srcTag, '', 'Cancelar', 0);
+          : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC' : 'Escuchando...');
+        setVoiceOverlayState('listening', srcTag, txt, 'Cancelar', 0);
         return;
       }
 
@@ -2057,6 +2134,24 @@
           return;
         }
 
+        const dedupNorm = normalizeVoiceText(list[0]);
+        const nowExec = Date.now();
+        if (dedupNorm && dedupNorm === lastVoiceExecNorm && (nowExec - lastVoiceExecTs) < 2000) {
+          return;
+        }
+
+        // 1) Try chained commands first (e.g., "prende la tele y el aire")
+        for (let i = 0; i < list.length; i++) {
+          const chain = matchChainedVoiceCommand(list[i]);
+          if (chain) {
+            lastVoiceExecNorm = dedupNorm;
+            lastVoiceExecTs = nowExec;
+            executeChainedVoiceCommands(chain);
+            return;
+          }
+        }
+
+        // 2) Single command
         let resolvedText = list[0];
         let resolvedCmd = null;
         let fallbackText = list[0];
@@ -2076,6 +2171,8 @@
         }
 
         if (resolvedCmd) {
+          lastVoiceExecNorm = dedupNorm;
+          lastVoiceExecTs = nowExec;
           executeVoiceCommandResult(resolvedCmd, resolvedText);
           return;
         }
@@ -2200,96 +2297,3 @@
         window.__onVoiceState('error', 'No se pudo iniciar el micrófono', [], src);
       }
     }
-
-    // ==================== DOUBLE-TAP ON .card-header SECTION BARS ====================
-    (function bindVoiceHeaderDoubleTap() {
-      let lastTouchTs = 0;
-      let tapDownX = 0;
-      let tapDownY = 0;
-      let tapDownHeader = null;
-      let lastTapTs = 0;
-      let lastTapX = 0;
-      let lastTapY = 0;
-      let lastTapHeader = null;
-
-      function isEligibleHeaderTarget(target) {
-        if (!target || typeof target.closest !== 'function') return null;
-        if (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) return null;
-        if (target.closest('.modal-bg, .stadium-overlay, .postgame-overlay, #voiceOverlay')) return null;
-        if (target.closest(VOICE_IGNORE_SELECTOR)) return null;
-        return target.closest('.card-header');
-      }
-
-      function handleTapDown(target, x, y) {
-        const hdr = isEligibleHeaderTarget(target);
-        if (!hdr) {
-          tapDownHeader = null;
-          return;
-        }
-        tapDownHeader = hdr;
-        tapDownX = x;
-        tapDownY = y;
-      }
-
-      function handleTapUp(target, x, y, ev) {
-        const hdr = tapDownHeader;
-        tapDownHeader = null;
-        if (!hdr || !voiceDoubleTapEnabled) return;
-        const upHdr = isEligibleHeaderTarget(target);
-        if (!upHdr || upHdr !== hdr) return;
-        if (Math.abs(x - tapDownX) > VOICE_DTAP_MOVE_PX || Math.abs(y - tapDownY) > VOICE_DTAP_MOVE_PX) return;
-
-        const now = Date.now();
-        if (lastTapHeader === hdr &&
-            (now - lastTapTs) <= VOICE_DTAP_MAX_MS &&
-            Math.abs(x - lastTapX) <= VOICE_DTAP_MOVE_PX &&
-            Math.abs(y - lastTapY) <= VOICE_DTAP_MOVE_PX) {
-          lastTapHeader = null;
-          lastTapTs = 0;
-          if (ev && typeof ev.preventDefault === 'function' && ev.cancelable) {
-            ev.preventDefault();
-          }
-          if (!IS_NATIVE_APK && navigator && typeof navigator.vibrate === 'function') {
-            try { navigator.vibrate(18); } catch (err) {}
-          }
-          triggerVoiceCommand('doubletap');
-          return;
-        }
-        lastTapHeader = hdr;
-        lastTapTs = now;
-        lastTapX = x;
-        lastTapY = y;
-      }
-
-      document.addEventListener('touchstart', function (e) {
-        lastTouchTs = Date.now();
-        if (!e.touches || e.touches.length !== 1) {
-          tapDownHeader = null;
-          return;
-        }
-        handleTapDown(e.target, e.touches[0].clientX, e.touches[0].clientY);
-      }, { passive: true });
-
-      document.addEventListener('touchend', function (e) {
-        lastTouchTs = Date.now();
-        if (!e.changedTouches || e.changedTouches.length !== 1) {
-          tapDownHeader = null;
-          return;
-        }
-        handleTapUp(e.target, e.changedTouches[0].clientX, e.changedTouches[0].clientY, e);
-      }, { passive: false });
-
-      document.addEventListener('touchcancel', function () {
-        tapDownHeader = null;
-      }, { passive: true });
-
-      document.addEventListener('mousedown', function (e) {
-        if (Date.now() - lastTouchTs < VOICE_DTAP_DEDUP_MS || e.button !== 0) return;
-        handleTapDown(e.target, e.clientX, e.clientY);
-      });
-
-      document.addEventListener('mouseup', function (e) {
-        if (Date.now() - lastTouchTs < VOICE_DTAP_DEDUP_MS || e.button !== 0) return;
-        handleTapUp(e.target, e.clientX, e.clientY, e);
-      });
-    })();

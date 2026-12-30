@@ -3870,8 +3870,7 @@
       AC_STATE_KEY,
       HW_AUTO_CURVE_KEY,
       'mando_player_collapsed_v1',
-      'mando_voice_proximity_v1',
-      'mando_voice_doubletap_v1'
+      'mando_voice_proximity_v1'
     ];
     const PREFS_UPDATED_AT_KEY = 'mando_prefs_updated_at';
     let prefsBackupLoadedOnce = false;
