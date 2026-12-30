@@ -56,6 +56,9 @@ namespace Mando
         private Panel VoiceTriggersDiv3;
         private FlatToggle VoiceBtButtonToggle;
         private Label VoiceBtButtonDescLbl;
+        private Panel VoiceTriggersDiv5;
+        private FlatToggle VoiceGamepadToggle;
+        private Label VoiceGamepadDescLbl;
         private Panel VoiceTriggersDiv4;
         private FlatToggle VoiceWhisperRamToggle;
         private Label VoiceWhisperRamDescLbl;
@@ -170,7 +173,7 @@ namespace Mando
             VoiceTriggersCard.Controls.Add(VoiceTriggersDiv2);
 
             VoiceHotkeyToggle = new FlatToggle();
-            VoiceHotkeyToggle.LabelText = "Ctrl + Bloq Despl (PC · micrófono predeterminado)";
+            VoiceHotkeyToggle.LabelText = "Ctrl + RePág (PC · micrófono predeterminado)";
             VoiceHotkeyToggle.Font = BodyBoldFont;
             VoiceHotkeyToggle.ApplyPalette(Palette);
             VoiceHotkeyToggle.CheckedChanged += delegate
@@ -211,6 +214,30 @@ namespace Mando
             VoiceBtButtonDescLbl.BackColor = Palette.Card;
             VoiceBtButtonDescLbl.AutoSize = false;
             VoiceTriggersCard.Controls.Add(VoiceBtButtonDescLbl);
+
+            VoiceTriggersDiv5 = new Panel();
+            VoiceTriggersDiv5.Height = 1;
+            VoiceTriggersDiv5.BackColor = Palette.Border;
+            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv5);
+
+            VoiceGamepadToggle = new FlatToggle();
+            VoiceGamepadToggle.LabelText = "Joystick PlayStation (Share + clic de touchpad)";
+            VoiceGamepadToggle.Font = BodyBoldFont;
+            VoiceGamepadToggle.ApplyPalette(Palette);
+            VoiceGamepadToggle.CheckedChanged += delegate
+            {
+                if (SuppressVoiceEvents) return;
+                SetVoiceDirty(true);
+            };
+            VoiceTriggersCard.Controls.Add(VoiceGamepadToggle);
+
+            VoiceGamepadDescLbl = new Label();
+            VoiceGamepadDescLbl.Text = "Activá comandos de voz desde el joystick manteniendo Share y presionando el touchpad (usa el micrófono predeterminado de Windows).";
+            VoiceGamepadDescLbl.Font = MetaFont;
+            VoiceGamepadDescLbl.ForeColor = Palette.Muted;
+            VoiceGamepadDescLbl.BackColor = Palette.Card;
+            VoiceGamepadDescLbl.AutoSize = false;
+            VoiceTriggersCard.Controls.Add(VoiceGamepadDescLbl);
 
             VoiceTriggersDiv4 = new Panel();
             VoiceTriggersDiv4.Height = 1;
@@ -254,7 +281,7 @@ namespace Mando
             VoiceGuideCard.Controls.Add(VoiceGuideHeadingLbl);
 
             VoiceGuideSubLbl = new Label();
-            VoiceGuideSubLbl.Text = "Activá el micrófono desde el celular o con Ctrl + Bloq Despl en la PC y hablá en español argentino (es-AR).";
+            VoiceGuideSubLbl.Text = "Activá el micrófono desde el celular o con Ctrl + RePág en la PC y hablá en español argentino (es-AR).";
             VoiceGuideSubLbl.Font = MetaFont;
             VoiceGuideSubLbl.ForeColor = Palette.Muted;
             VoiceGuideSubLbl.BackColor = Palette.Card;
@@ -568,6 +595,7 @@ namespace Mando
                 VoiceProxToggle.SetCheckedSilent(AppConfig.VoiceProximityEnabled);
                 VoiceHotkeyToggle.SetCheckedSilent(AppConfig.VoiceHotkeyEnabled);
                 VoiceBtButtonToggle.SetCheckedSilent(AppConfig.VoiceBtButtonEnabled);
+                if (VoiceGamepadToggle != null) VoiceGamepadToggle.SetCheckedSilent(AppConfig.VoiceGamepadEnabled);
                 if (VoiceWhisperRamToggle != null) VoiceWhisperRamToggle.SetCheckedSilent(AppConfig.VoiceWhisperKeepLoaded);
                 UpdateVoiceFeedbackSummary();
             }
@@ -583,12 +611,21 @@ namespace Mando
             if (VoiceFeedbackLbl == null) return;
             List<string> active = new List<string>();
             if (AppConfig.VoiceProximityEnabled) active.Add("Proximidad");
-            if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+Bloq Despl");
+            if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+RePág");
             if (AppConfig.VoiceBtButtonEnabled) active.Add("Auriculares BT");
+            if (AppConfig.VoiceGamepadEnabled) active.Add("Joystick");
             if (active.Count == 0) VoiceFeedbackLbl.Text = "Activación por voz desactivada";
             else if (active.Count == 1) VoiceFeedbackLbl.Text = "Activo: solo " + active[0];
-            else if (active.Count == 2) VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
-            else VoiceFeedbackLbl.Text = "Activos: " + active[0] + ", " + active[1] + " y " + active[2];
+            else
+            {
+                string head = "";
+                for (int i = 0; i < active.Count - 1; i++)
+                {
+                    if (i > 0) head += ", ";
+                    head += active[i];
+                }
+                VoiceFeedbackLbl.Text = "Activos: " + head + " y " + active[active.Count - 1];
+            }
         }
 
         private void DiscardVoiceChanges()
@@ -606,6 +643,7 @@ namespace Mando
             AppConfig.VoiceProximityEnabled = VoiceProxToggle.Checked;
             AppConfig.VoiceHotkeyEnabled = VoiceHotkeyToggle.Checked;
             AppConfig.VoiceBtButtonEnabled = VoiceBtButtonToggle.Checked;
+            if (VoiceGamepadToggle != null) AppConfig.VoiceGamepadEnabled = VoiceGamepadToggle.Checked;
             if (VoiceWhisperRamToggle != null) AppConfig.VoiceWhisperKeepLoaded = VoiceWhisperRamToggle.Checked;
             AppConfig.Save(Program.BaseDir);
             if (MonitorAppContext.ActiveInstance != null)
@@ -620,7 +658,7 @@ namespace Mando
             {
                 if (AppConfig.VoiceHotkeyEnabled && !Program.VoiceHotkeyOk)
                 {
-                    VoiceFeedbackLbl.Text = "Guardado · Ctrl+Bloq Despl ocupado en Windows";
+                    VoiceFeedbackLbl.Text = "Guardado · Ctrl+RePág ocupado en Windows";
                 }
                 else
                 {
@@ -682,10 +720,23 @@ namespace Mando
                 int btDescH = MeasureWrappedHeight(VoiceBtButtonDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
                 VoiceBtButtonDescLbl.SetBounds(67, btY + 27, Math.Max(180, innerW - 47), btDescH);
 
+                int nextY = btY + 27 + btDescH;
+                if (VoiceTriggersDiv5 != null && VoiceGamepadToggle != null && VoiceGamepadDescLbl != null)
+                {
+                    int tDiv5Y = nextY + 12;
+                    VoiceTriggersDiv5.SetBounds(20, tDiv5Y, innerW, 1);
+
+                    int gpY = tDiv5Y + 12;
+                    VoiceGamepadToggle.SetBounds(20, gpY, innerW, 26);
+                    int gpDescH = MeasureWrappedHeight(VoiceGamepadDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                    VoiceGamepadDescLbl.SetBounds(67, gpY + 27, Math.Max(180, innerW - 47), gpDescH);
+                    nextY = gpY + 27 + gpDescH;
+                }
+
                 int triggersH;
                 if (VoiceTriggersDiv4 != null && VoiceWhisperRamToggle != null && VoiceWhisperRamDescLbl != null)
                 {
-                    int tDiv4Y = btY + 27 + btDescH + 12;
+                    int tDiv4Y = nextY + 12;
                     VoiceTriggersDiv4.SetBounds(20, tDiv4Y, innerW, 1);
 
                     int wrY = tDiv4Y + 12;
@@ -696,7 +747,7 @@ namespace Mando
                 }
                 else
                 {
-                    triggersH = btY + 27 + btDescH + 18;
+                    triggersH = nextY + 18;
                 }
                 VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
 
@@ -884,6 +935,13 @@ namespace Mando
             {
                 VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
                 VoiceBtButtonDescLbl.BackColor = Palette.Card;
+            }
+            if (VoiceTriggersDiv5 != null) VoiceTriggersDiv5.BackColor = Palette.Border;
+            if (VoiceGamepadToggle != null) VoiceGamepadToggle.ApplyPalette(Palette);
+            if (VoiceGamepadDescLbl != null)
+            {
+                VoiceGamepadDescLbl.ForeColor = Palette.Muted;
+                VoiceGamepadDescLbl.BackColor = Palette.Card;
             }
             if (VoiceTriggersDiv4 != null) VoiceTriggersDiv4.BackColor = Palette.Border;
             if (VoiceWhisperRamToggle != null) VoiceWhisperRamToggle.ApplyPalette(Palette);

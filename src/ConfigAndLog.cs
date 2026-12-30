@@ -113,6 +113,7 @@ namespace Mando
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
         public static bool VoiceBtButtonEnabled = true;
+        public static bool VoiceGamepadEnabled = true;
         public static bool VoiceWhisperKeepLoaded = true;
         public static string VoiceWhisperDir = "";
 
@@ -585,6 +586,7 @@ namespace Mando
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
                 VoiceBtButtonEnabled = ExtractJsonBool(json, "voiceBtButtonEnabled", true);
+                VoiceGamepadEnabled = ExtractJsonBool(json, "voiceGamepadEnabled", true);
                 VoiceWhisperKeepLoaded = ExtractJsonBool(json, "voiceWhisperKeepLoaded", true);
                 s = ExtractJsonString(json, "voiceWhisperDir");
                 VoiceWhisperDir = (s != null) ? s.Trim() : "";
@@ -686,6 +688,7 @@ namespace Mando
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceBtButtonEnabled\": " + (VoiceBtButtonEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"voiceGamepadEnabled\": " + (VoiceGamepadEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceWhisperKeepLoaded\": " + (VoiceWhisperKeepLoaded ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceWhisperDir\": \"" + Program.Esc(VoiceWhisperDir ?? "") + "\",");
                     sb.AppendLine("  \"gamepadTouchpadNavEnabled\": " + (GamepadTouchpadNavEnabled ? "true" : "false") + ",");

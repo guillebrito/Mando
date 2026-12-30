@@ -1007,8 +1007,51 @@
 
     function saveAcState() {
       try { localStorage.setItem(AC_STATE_KEY, JSON.stringify(acState)); } catch (e) {}
+      if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
       if (typeof schedulePrefsBackupUpload === 'function') schedulePrefsBackupUpload();
     }
+
+    function syncAcStateFromNativeAndRender() {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getAcStateJson === 'function') {
+        try {
+          const nst = JSON.parse(window.MandoNative.getAcStateJson() || '{}');
+          if (nst && typeof nst === 'object' && typeof nst.power === 'boolean') {
+            const next = {
+              power: !!nst.power,
+              mode: [0, 1, 2, 3, 4].includes(Number(nst.mode)) ? Number(nst.mode) : 1,
+              temp: Math.max(16, Math.min(30, parseInt(nst.temp, 10) || 24)),
+              fan: [0, 1, 2, 3].includes(Number(nst.fan)) ? Number(nst.fan) : 0,
+              swing: !!nst.swing,
+              turbo: !!nst.turbo,
+              sleep: !!nst.sleep,
+              light: (nst.light !== undefined) ? !!nst.light : true,
+              xfan: !!nst.xfan
+            };
+            const changed = (
+              acState.power !== next.power ||
+              acState.mode !== next.mode ||
+              acState.temp !== next.temp ||
+              acState.fan !== next.fan ||
+              acState.swing !== next.swing ||
+              acState.turbo !== next.turbo ||
+              acState.sleep !== next.sleep ||
+              acState.light !== next.light ||
+              acState.xfan !== next.xfan
+            );
+            if (changed) {
+              acState = next;
+              try { localStorage.setItem(AC_STATE_KEY, JSON.stringify(acState)); } catch (e) {}
+              const irModal = document.getElementById('irRemoteModal');
+              if (irModal && irModal.classList.contains('open')) renderAcRemoteUI();
+            }
+          }
+        } catch (e) {}
+      }
+      if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
+    }
+
+    if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
+    syncAcStateFromNativeAndRender();
 
     function renderAcRemoteUI() {
       const tempEl = document.getElementById('acTempDisplay');
@@ -1033,13 +1076,55 @@
         const flag = el.getAttribute('data-ac-flag');
         el.classList.toggle('is-active', !!acState[flag]);
       });
+      if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
     }
 
     let irTimerTarget = 'ac';
     let acTimerAction = 'off';
     let acTimerMinutes = 60;
+    let irTimerScheduleMode = 'duration';
+    let irTimerClockHour = 23;
+    let irTimerClockMin = 0;
+    let irTimerClockTouched = false;
     let acTimerUiInterval = null;
     let headerTimerBgInterval = null;
+
+    function pad2(n) {
+      const v = Math.floor(Number(n) || 0);
+      return (v < 10 ? '0' : '') + v;
+    }
+
+    function isTomorrowTimestamp(ts) {
+      const now = new Date();
+      const target = new Date(ts);
+      return target.getFullYear() !== now.getFullYear() ||
+        target.getMonth() !== now.getMonth() ||
+        target.getDate() !== now.getDate();
+    }
+
+    function initDefaultClockTarget() {
+      const d = new Date(Date.now() + 60 * 60000);
+      const totalMin = d.getHours() * 60 + d.getMinutes();
+      const rounded = (Math.round(totalMin / 5) * 5) % 1440;
+      irTimerClockHour = Math.floor(rounded / 60);
+      irTimerClockMin = rounded % 60;
+    }
+
+    function computeClockTriggerAtMs(hour, min) {
+      const h = ((Math.floor(Number(hour) || 0) % 24) + 24) % 24;
+      const m = ((Math.floor(Number(min) || 0) % 60) + 60) % 60;
+      const nowMs = Date.now();
+      const d = new Date(nowMs);
+      d.setHours(h, m, 0, 0);
+      let isTomorrow = false;
+      if (d.getTime() <= nowMs + 30000) {
+        d.setDate(d.getDate() + 1);
+        isTomorrow = true;
+      }
+      const triggerAt = d.getTime();
+      const remainingMin = Math.max(1, Math.round((triggerAt - nowMs) / 60000));
+      return { triggerAt: triggerAt, remainingMin: remainingMin, isTomorrow: isTomorrow };
+    }
 
     function fmtAcTimerDuration(mins) {
       const m = Math.max(0, Math.round(mins));
@@ -1047,7 +1132,7 @@
       const r = m % 60;
       if (h <= 0) return r + 'm';
       if (r === 0) return h + 'h 00m';
-      return h + 'h ' + (r < 10 ? '0' : '') + r + 'm';
+      return h + 'h ' + pad2(r) + 'm';
     }
 
     function fmtAcTimerCountdown(sec) {
@@ -1055,15 +1140,23 @@
       const h = Math.floor(s / 3600);
       const m = Math.floor((s % 3600) / 60);
       const r = s % 60;
-      if (h > 0) return h + ':' + (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
-      return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
+      if (h > 0) return h + ':' + pad2(m) + ':' + pad2(r);
+      return pad2(m) + ':' + pad2(r);
+    }
+
+    function fmtAcTimerRowCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return 'en ' + h + 'h ' + pad2(m) + 'm';
+      if (m > 0) return 'en ' + m + 'm ' + pad2(r) + 's';
+      return 'en ' + r + 's';
     }
 
     function fmtAcClock(ts) {
       const d = new Date(ts);
-      const hh = d.getHours();
-      const mm = d.getMinutes();
-      return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
     }
 
     function readNativeIrTimersState() {
@@ -1189,30 +1282,29 @@
     function renderAcTimersList(st) {
       const wrap = document.getElementById('acTimersWrap');
       const banner = document.getElementById('acTimerActiveBanner');
+      const emptyEl = document.getElementById('acTimersEmpty');
       const txt = document.getElementById('acTimerActiveText');
       const cancelAllBtn = document.getElementById('acTimerCancelAllBtn');
       const list = document.getElementById('acTimersList');
-      if (!wrap && !banner) return;
+      if (!wrap && !banner && !list && !emptyEl) return;
 
       const count = st && st.count ? st.count : 0;
-      if (count <= 0) {
-        if (wrap) wrap.style.display = 'none';
-        if (banner && !wrap) banner.style.display = 'none';
-        if (list) list.innerHTML = '';
-        return;
-      }
-
       if (wrap) wrap.style.display = 'flex';
       if (banner) banner.style.display = 'flex';
+      if (emptyEl) emptyEl.style.display = count === 0 ? 'flex' : 'none';
       if (txt) {
-        txt.textContent = count === 1
-          ? '1 timer programado'
-          : (count + ' timers programados (máx. 10)');
+        txt.textContent = count === 0
+          ? 'Sin timers activos'
+          : (count === 1 ? '1 timer activo' : (count + ' timers activos'));
       }
       if (cancelAllBtn) {
         cancelAllBtn.style.display = count >= 2 ? '' : 'none';
       }
       if (!list) return;
+      if (count <= 0) {
+        list.innerHTML = '';
+        return;
+      }
 
       const htmlParts = [];
       for (let i = 0; i < st.timers.length; i++) {
@@ -1220,24 +1312,25 @@
         const isOn = t.action === 'on';
         const isTv = t.target === 'tv';
         const actCls = isOn ? 'is-on' : 'is-off';
-        const actLbl = isOn ? 'ON' : 'OFF';
+        const actLbl = isOn ? 'Encender' : 'Apagar';
         const tgtCls = isTv ? 'is-tv' : 'is-ac';
         const tgtLbl = isTv ? 'TV' : 'AIRE';
+        const dayLbl = isTomorrowTimestamp(t.triggerAt) ? 'Mañana' : 'Hoy';
         const summary = fmtAcTimerModeSummary(t);
         const safeId = escMd(t.id);
         htmlParts.push(
           '<div class="ac-timer-row ' + actCls + '">' +
-            '<span class="ac-timer-row-badge ' + actCls + '">' +
-              '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>' +
-              '<span>' + actLbl + '</span>' +
-            '</span>' +
-            '<span class="ac-timer-row-target ' + tgtCls + '">' + tgtLbl + '</span>' +
             '<div class="ac-timer-row-info">' +
               '<div class="ac-timer-row-top">' +
+                '<span class="ac-timer-row-day">' + dayLbl + '</span>' +
                 '<span class="ac-timer-row-clock">' + escMd(fmtAcClock(t.triggerAt)) + '</span>' +
-                '<span class="ac-timer-row-cd">' + escMd(fmtAcTimerCountdown(t.remainingSec)) + '</span>' +
+                '<span class="ac-timer-row-cd">' + escMd(fmtAcTimerRowCountdown(t.remainingSec)) + '</span>' +
               '</div>' +
-              '<div class="ac-timer-row-sub">' + escMd(summary) + '</div>' +
+              '<div class="ac-timer-row-badges">' +
+                '<span class="ac-timer-row-target ' + tgtCls + '">' + tgtLbl + '</span>' +
+                '<span class="ac-timer-row-badge ' + actCls + '">' + actLbl + '</span>' +
+                '<span class="ac-timer-row-sub">' + escMd(summary) + '</span>' +
+              '</div>' +
             '</div>' +
             '<button type="button" class="ac-timer-row-del" data-timer-id="' + safeId + '" aria-label="Cancelar timer" title="Cancelar">&#10005;</button>' +
           '</div>'
@@ -1287,13 +1380,27 @@
 
     function refreshAcTimerBadge() {
       const st = readNativeIrTimersState();
+      const unifiedBtn = document.getElementById('irTimersUnifiedBtn');
+      const unifiedCnt = document.getElementById('irTimersUnifiedCnt');
+      if (unifiedBtn) unifiedBtn.classList.toggle('has-timers', st.count > 0);
+      if (unifiedCnt) unifiedCnt.textContent = st.count > 0 ? String(st.count) : '';
       applySingleTimerBtn(document.getElementById('acTimerOpenBtn'), st.acCount, st.acSoonest);
       applySingleTimerBtn(document.getElementById('tvTimerOpenBtn'), st.tvCount, st.tvSoonest);
       renderAcTimersList(st);
       if (typeof window.updateHeaderTimerBadges === 'function') {
         window.updateHeaderTimerBadges(st);
       }
+      syncAcStateFromNativeAndRender();
       syncHeaderTimerBgLoop(st.count > 0);
+    }
+
+    function updateAcTimerClockPreview() {
+      const prevEl = document.getElementById('irTimerClockPreview');
+      if (!prevEl) return;
+      const info = computeClockTriggerAtMs(irTimerClockHour, irTimerClockMin);
+      prevEl.textContent = (info.isTomorrow ? 'Mañana · ' : 'Hoy · ') +
+        pad2(irTimerClockHour) + ':' + pad2(irTimerClockMin) +
+        ' (en ' + fmtAcTimerDuration(info.remainingMin) + ')';
     }
 
     function startAcTimerUiTick() {
@@ -1312,26 +1419,40 @@
         refreshAcTimerBadge();
         if (tmOpen) {
           const eta = document.getElementById('acTimerTargetTime');
-          if (eta) eta.textContent = '→ ' + fmtAcClock(Date.now() + acTimerMinutes * 60000);
+          if (eta) {
+            const targetTs = Date.now() + acTimerMinutes * 60000;
+            eta.textContent = (isTomorrowTimestamp(targetTs) ? '→ Mañana ' : '→ ') + fmtAcClock(targetTs);
+          }
+          updateAcTimerClockPreview();
         }
       }, 1000);
     }
 
     function renderAcTimerModal() {
       const isTv = irTimerTarget === 'tv';
+      const isClock = irTimerScheduleMode === 'clock';
       const titleEl = document.getElementById('irTimerModalTitle');
-      if (titleEl) titleEl.textContent = 'Temporizadores · IR';
+      if (titleEl) titleEl.textContent = 'Temporizadores · Aire y TV';
       document.querySelectorAll('#acTimerModal [data-timer-target]').forEach(el => {
         el.classList.toggle('active', el.getAttribute('data-timer-target') === irTimerTarget);
       });
       const offBtn = document.getElementById('irTimerActOffBtn');
       const onBtn = document.getElementById('irTimerActOnBtn');
-      if (offBtn) offBtn.textContent = isTv ? 'Apagar TV' : 'Apagar aire';
-      if (onBtn) onBtn.textContent = isTv ? 'Encender TV' : 'Encender aire';
+      if (offBtn) offBtn.textContent = 'Apagar';
+      if (onBtn) onBtn.textContent = 'Encender';
 
       document.querySelectorAll('#acTimerModal [data-timer-act]').forEach(el => {
         el.classList.toggle('active', el.getAttribute('data-timer-act') === acTimerAction);
       });
+      document.querySelectorAll('#acTimerModal [data-timer-sched]').forEach(el => {
+        el.classList.toggle('active', el.getAttribute('data-timer-sched') === irTimerScheduleMode);
+      });
+
+      const durPane = document.getElementById('irTimerDurationPane');
+      const clkPane = document.getElementById('irTimerClockPane');
+      if (durPane) durPane.style.display = isClock ? 'none' : '';
+      if (clkPane) clkPane.style.display = isClock ? '' : 'none';
+
       document.querySelectorAll('#acTimerModal [data-timer-min]').forEach(el => {
         el.classList.toggle('is-active', Number(el.getAttribute('data-timer-min')) === acTimerMinutes);
       });
@@ -1339,12 +1460,31 @@
       const eta = document.getElementById('acTimerTargetTime');
       const confirmBtn = document.getElementById('acTimerConfirmBtn');
       const durTxt = fmtAcTimerDuration(acTimerMinutes);
+      const targetTs = Date.now() + acTimerMinutes * 60000;
       if (dur) dur.textContent = durTxt;
-      if (eta) eta.textContent = '→ ' + fmtAcClock(Date.now() + acTimerMinutes * 60000);
+      if (eta) eta.textContent = (isTomorrowTimestamp(targetTs) ? '→ Mañana ' : '→ ') + fmtAcClock(targetTs);
+
+      const hVal = document.getElementById('irTimerClockHourVal');
+      const mVal = document.getElementById('irTimerClockMinVal');
+      if (hVal) hVal.textContent = pad2(irTimerClockHour);
+      if (mVal) mVal.textContent = pad2(irTimerClockMin);
+      const clkKey = irTimerClockHour + ':' + irTimerClockMin;
+      document.querySelectorAll('#acTimerModal [data-timer-clock]').forEach(el => {
+        el.classList.toggle('is-active', el.getAttribute('data-timer-clock') === clkKey);
+      });
+      updateAcTimerClockPreview();
+
       if (confirmBtn) {
         confirmBtn.classList.toggle('is-off', acTimerAction === 'off');
+        const actWord = acTimerAction === 'off' ? 'Apagar ' : 'Encender ';
         const tgtWord = isTv ? 'TV' : 'aire';
-        confirmBtn.textContent = (acTimerAction === 'off' ? 'Agregar apagado ' : 'Agregar encendido ') + tgtWord + ' (' + durTxt + ')';
+        if (isClock) {
+          const info = computeClockTriggerAtMs(irTimerClockHour, irTimerClockMin);
+          const whenStr = (info.isTomorrow ? 'mañana ' : 'a las ') + pad2(irTimerClockHour) + ':' + pad2(irTimerClockMin);
+          confirmBtn.textContent = 'Programar · ' + actWord + tgtWord + ' ' + whenStr;
+        } else {
+          confirmBtn.textContent = 'Programar · ' + actWord + tgtWord + ' (' + durTxt + ')';
+        }
       }
       refreshAcTimerBadge();
     }
@@ -1354,11 +1494,39 @@
       renderAcTimerModal();
     }
 
+    function setIrTimerScheduleMode(mode) {
+      irTimerScheduleMode = (mode === 'clock') ? 'clock' : 'duration';
+      renderAcTimerModal();
+    }
+
+    function stepIrTimerClockHour(delta) {
+      irTimerClockHour = ((irTimerClockHour + Math.round(Number(delta) || 0)) % 24 + 24) % 24;
+      irTimerClockTouched = true;
+      renderAcTimerModal();
+    }
+
+    function stepIrTimerClockMin(delta) {
+      let total = irTimerClockHour * 60 + irTimerClockMin + Math.round(Number(delta) || 0);
+      total = ((total % 1440) + 1440) % 1440;
+      irTimerClockHour = Math.floor(total / 60);
+      irTimerClockMin = total % 60;
+      irTimerClockTouched = true;
+      renderAcTimerModal();
+    }
+
+    function setIrTimerClock(h, m) {
+      irTimerClockHour = ((Math.floor(Number(h) || 0) % 24) + 24) % 24;
+      irTimerClockMin = ((Math.floor(Number(m) || 0) % 60) + 60) % 60;
+      irTimerClockTouched = true;
+      renderAcTimerModal();
+    }
+
     function openIrTimerModal(target) {
       const st = readNativeIrTimersState();
       if (target === 'tv') irTimerTarget = 'tv';
       else if (target === 'ac') irTimerTarget = 'ac';
       else irTimerTarget = (st.acCount === 0 && st.tvCount > 0) ? 'tv' : 'ac';
+      if (!irTimerClockTouched) initDefaultClockTarget();
       renderAcTimerModal();
       const modal = document.getElementById('acTimerModal');
       if (modal) modal.classList.add('open');
@@ -1380,26 +1548,27 @@
     }
 
     function stepAcTimerMinutes(delta) {
-      acTimerMinutes = Math.max(15, Math.min(720, acTimerMinutes + delta));
+      acTimerMinutes = Math.max(15, Math.min(1440, acTimerMinutes + delta));
       renderAcTimerModal();
     }
 
     function setAcTimerMinutes(mins) {
-      acTimerMinutes = Math.max(15, Math.min(720, Number(mins) || 60));
+      acTimerMinutes = Math.max(15, Math.min(1440, Number(mins) || 60));
       renderAcTimerModal();
     }
 
     function confirmAcTimer() {
       const isTv = irTimerTarget === 'tv';
+      const isClock = irTimerScheduleMode === 'clock';
       if (!IS_NATIVE_APK || !window.MandoNative) {
         showToast('Disponible solo en la App Android (IR)');
         return;
       }
-      if (isTv && typeof window.MandoNative.setTvTimer !== 'function') {
+      if (isTv && typeof window.MandoNative.setTvTimer !== 'function' && typeof window.MandoNative.setTvTimerAt !== 'function') {
         showToast('Actualizá la app para timers de TV');
         return;
       }
-      if (!isTv && typeof window.MandoNative.setAcTimer !== 'function') {
+      if (!isTv && typeof window.MandoNative.setAcTimer !== 'function' && typeof window.MandoNative.setAcTimerAt !== 'function') {
         showToast('Disponible solo en la App Android (IR)');
         return;
       }
@@ -1409,18 +1578,43 @@
         return;
       }
       try {
-        const raw = isTv
-          ? window.MandoNative.setTvTimer(acTimerAction, acTimerMinutes)
-          : window.MandoNative.setAcTimer(
-              acTimerAction, acTimerMinutes,
-              acState.mode, acState.temp, acState.fan,
-              !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
-            );
+        let raw;
+        if (isClock) {
+          const info = computeClockTriggerAtMs(irTimerClockHour, irTimerClockMin);
+          if (isTv) {
+            raw = (typeof window.MandoNative.setTvTimerAt === 'function')
+              ? window.MandoNative.setTvTimerAt(acTimerAction, info.triggerAt)
+              : window.MandoNative.setTvTimer(acTimerAction, Math.max(1, info.remainingMin));
+          } else {
+            raw = (typeof window.MandoNative.setAcTimerAt === 'function')
+              ? window.MandoNative.setAcTimerAt(
+                  acTimerAction, info.triggerAt,
+                  acState.mode, acState.temp, acState.fan,
+                  !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
+                )
+              : window.MandoNative.setAcTimer(
+                  acTimerAction, Math.max(1, info.remainingMin),
+                  acState.mode, acState.temp, acState.fan,
+                  !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
+                );
+          }
+        } else {
+          raw = isTv
+            ? window.MandoNative.setTvTimer(acTimerAction, acTimerMinutes)
+            : window.MandoNative.setAcTimer(
+                acTimerAction, acTimerMinutes,
+                acState.mode, acState.temp, acState.fan,
+                !!acState.swing, !!acState.turbo, !!acState.light, !!acState.xfan
+              );
+        }
         const res = JSON.parse(raw || '{}');
         if (res && res.ok) {
           nativeVibrate('default', [35]);
           const verb = acTimerAction === 'on' ? 'Encender' : 'Apagar';
-          showToast('Timer: ' + verb + (isTv ? ' TV a las ' : ' aire a las ') + fmtAcClock(res.triggerAt));
+          const whenStr = isTomorrowTimestamp(res.triggerAt)
+            ? (' mañana ' + fmtAcClock(res.triggerAt))
+            : (' a las ' + fmtAcClock(res.triggerAt));
+          showToast('Timer: ' + verb + (isTv ? ' TV' : ' aire') + whenStr);
           renderAcTimerModal();
         } else {
           showToast((res && res.message) ? res.message : 'No se pudo programar el timer');
@@ -1471,12 +1665,7 @@
 
     function openIrRemoteModal() {
       acState = loadAcState();
-      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getAcStateJson === 'function') {
-        try {
-          const nst = JSON.parse(window.MandoNative.getAcStateJson() || '{}');
-          if (nst && typeof nst.power === 'boolean') acState.power = nst.power;
-        } catch (e) {}
-      }
+      syncAcStateFromNativeAndRender();
       renderAcRemoteUI();
       refreshAcTimerBadge();
       const modal = document.getElementById('irRemoteModal');
@@ -1497,8 +1686,17 @@
       if (typeof document === 'undefined') return;
       refreshAcTimerBadge();
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) refreshAcTimerBadge();
+        if (!document.hidden) {
+          refreshAcTimerBadge();
+          syncAcStateFromNativeAndRender();
+        }
       });
+      if (IS_NATIVE_APK) {
+        setInterval(function () {
+          if (document.hidden || (typeof appHidden !== 'undefined' && appHidden)) return;
+          syncAcStateFromNativeAndRender();
+        }, 5000);
+      }
     })();
 
     function pulseIrBtn(btnEl) {
@@ -1539,6 +1737,7 @@
           if (ok) {
             acState.power = !!powerOn;
             saveAcState();
+            if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
             nativeVibrate('default', [30]);
             pulseIrBtn(btnEl);
             if (toastText) showToast(toastText);
@@ -1826,6 +2025,7 @@
           const d = await res.json();
           if (d && d.ok) {
             if (btnEl && typeof d.active === 'boolean') btnEl.classList.toggle('is-open', d.active);
+            if (typeof renderUsbTetherIndicator === 'function' && typeof d.active === 'boolean') renderUsbTetherIndicator(d.active);
             if (d.message) showToast(d.message);
             setTimeout(() => { if (typeof schedulePoll === 'function') schedulePoll(true); }, 2500);
             setTimeout(() => { if (typeof schedulePoll === 'function') schedulePoll(true); }, 4500);

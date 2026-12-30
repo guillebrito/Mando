@@ -32,6 +32,7 @@ namespace Mando
         private const long SWIPE_MIN_MS = 20;
         private const long SWIPE_MAX_MS = 900;
         private const long SWIPE_COOLDOWN_MS = 380;
+        private const long VOICE_COMBO_COOLDOWN_MS = 650;
 
         private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
@@ -96,6 +97,8 @@ namespace Mando
             public bool Fired;
             public bool Cancelled;
             public long LastSwipeMs;
+            public bool VoiceComboLatched;
+            public long LastVoiceTriggerMs;
 
             public void Reset()
             {
@@ -108,6 +111,7 @@ namespace Mando
                 StartMs = 0;
                 Fired = false;
                 Cancelled = false;
+                VoiceComboLatched = false;
             }
         }
 
@@ -208,13 +212,18 @@ namespace Mando
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
+        private static bool IsWatcherNeeded()
+        {
+            return AppConfig.GamepadTouchpadNavEnabled || AppConfig.VoiceGamepadEnabled;
+        }
+
         public static void RunLoop()
         {
             while (Program.Running)
             {
                 try
                 {
-                    if (!AppConfig.GamepadTouchpadNavEnabled)
+                    if (!IsWatcherNeeded())
                     {
                         Thread.Sleep(400);
                         continue;
@@ -240,7 +249,7 @@ namespace Mando
         private static void SleepInterruptible(int totalMs)
         {
             int elapsed = 0;
-            while (elapsed < totalMs && Program.Running && AppConfig.GamepadTouchpadNavEnabled)
+            while (elapsed < totalMs && Program.Running && IsWatcherNeeded())
             {
                 int chunk = Math.Min(250, totalMs - elapsed);
                 Thread.Sleep(chunk);
@@ -422,7 +431,7 @@ namespace Mando
 
             try
             {
-                while (Program.Running && AppConfig.GamepadTouchpadNavEnabled)
+                while (Program.Running && IsWatcherNeeded())
                 {
                     if (!ioPending)
                     {
@@ -498,6 +507,31 @@ namespace Mando
             }
         }
 
+        private static void CheckVoiceCombo(bool sharePressed, bool clickPressed, long nowMs, TouchGestureState g)
+        {
+            if (!AppConfig.VoiceGamepadEnabled)
+            {
+                g.VoiceComboLatched = false;
+                return;
+            }
+
+            bool comboDown = sharePressed && clickPressed;
+            if (comboDown)
+            {
+                g.Cancelled = true;
+                if (!g.VoiceComboLatched && (g.LastVoiceTriggerMs == 0 || (nowMs - g.LastVoiceTriggerMs) >= VOICE_COMBO_COOLDOWN_MS))
+                {
+                    g.VoiceComboLatched = true;
+                    g.LastVoiceTriggerMs = nowMs;
+                    PcVoiceOnDemand.TriggerGamepadVoice();
+                }
+            }
+            else
+            {
+                g.VoiceComboLatched = false;
+            }
+        }
+
         private static void ProcessReport(DeviceInfo dev, byte[] buf, int len, long nowMs, TouchGestureState g, ref bool triedFeature02)
         {
             if (len <= 0) return;
@@ -507,47 +541,76 @@ namespace Mando
             {
                 if (reportId == 0x11 && len >= 44)
                 {
+                    bool sharePressed = (buf[8] & 0x10) != 0;
                     bool clickPressed = (buf[9] & 0x02) != 0;
-                    int pktCount = buf[35];
-                    if (pktCount < 1) pktCount = 1;
-                    if (pktCount > 4) pktCount = 4;
-                    for (int i = 0; i < pktCount; i++)
+                    CheckVoiceCombo(sharePressed, clickPressed, nowMs, g);
+                    if (AppConfig.GamepadTouchpadNavEnabled)
                     {
-                        int p = 36 + i * 9;
-                        if (p + 6 > len) break;
-                        ProcessTouchPacket(buf[p + 1], buf[p + 2], buf[p + 3], buf[p + 4], buf[p + 5], clickPressed, nowMs, g);
+                        int pktCount = buf[35];
+                        if (pktCount < 1) pktCount = 1;
+                        if (pktCount > 4) pktCount = 4;
+                        for (int i = 0; i < pktCount; i++)
+                        {
+                            int p = 36 + i * 9;
+                            if (p + 6 > len) break;
+                            ProcessTouchPacket(buf[p + 1], buf[p + 2], buf[p + 3], buf[p + 4], buf[p + 5], clickPressed, nowMs, g);
+                        }
                     }
                 }
                 else if (reportId == 0x01 && len >= 42)
                 {
+                    bool sharePressed = (buf[6] & 0x10) != 0;
                     bool clickPressed = (buf[7] & 0x02) != 0;
-                    int pktCount = buf[33];
-                    if (pktCount < 1) pktCount = 1;
-                    if (pktCount > 4) pktCount = 4;
-                    for (int i = 0; i < pktCount; i++)
+                    CheckVoiceCombo(sharePressed, clickPressed, nowMs, g);
+                    if (AppConfig.GamepadTouchpadNavEnabled)
                     {
-                        int p = 34 + i * 9;
-                        if (p + 6 > len) break;
-                        ProcessTouchPacket(buf[p + 1], buf[p + 2], buf[p + 3], buf[p + 4], buf[p + 5], clickPressed, nowMs, g);
+                        int pktCount = buf[33];
+                        if (pktCount < 1) pktCount = 1;
+                        if (pktCount > 4) pktCount = 4;
+                        for (int i = 0; i < pktCount; i++)
+                        {
+                            int p = 34 + i * 9;
+                            if (p + 6 > len) break;
+                            ProcessTouchPacket(buf[p + 1], buf[p + 2], buf[p + 3], buf[p + 4], buf[p + 5], clickPressed, nowMs, g);
+                        }
                     }
                 }
-                else if (reportId == 0x01 && len < 32 && !triedFeature02)
+                else if (reportId == 0x01 && len < 32)
                 {
-                    triedFeature02 = true;
-                    TryEnableDs4ExtendedReport(dev);
+                    if (len >= 10)
+                    {
+                        bool sharePressed = (buf[6] & 0x10) != 0;
+                        bool clickPressed = (buf[7] & 0x02) != 0;
+                        CheckVoiceCombo(sharePressed, clickPressed, nowMs, g);
+                    }
+                    if (!triedFeature02)
+                    {
+                        triedFeature02 = true;
+                        TryEnableDs4ExtendedReport(dev);
+                    }
                 }
             }
             else
             {
                 if (reportId == 0x01 && len >= 42)
                 {
+                    bool sharePressed = (buf[9] & 0x10) != 0;
                     bool clickPressed = (buf[10] & 0x02) != 0;
-                    ProcessTouchPacket(buf[33], buf[34], buf[35], buf[36], buf[37], clickPressed, nowMs, g);
+                    CheckVoiceCombo(sharePressed, clickPressed, nowMs, g);
+                    if (AppConfig.GamepadTouchpadNavEnabled)
+                    {
+                        ProcessTouchPacket(buf[33], buf[34], buf[35], buf[36], buf[37], clickPressed, nowMs, g);
+                    }
                 }
                 else if (reportId == 0x31 && len >= 43)
                 {
+                    bool sharePressed = (buf[10] & 0x10) != 0;
                     bool clickPressed = (buf[11] & 0x02) != 0;
-                    ProcessTouchPacket(buf[34], buf[35], buf[36], buf[37], buf[38], clickPressed, nowMs, g);
+                    CheckVoiceCombo(sharePressed, clickPressed, nowMs, g);
+                    if (AppConfig.GamepadTouchpadNavEnabled)
+                    {
+                        ProcessTouchPacket(buf[34], buf[35], buf[36], buf[37], buf[38], clickPressed, nowMs, g);
+                    }
                 }
             }
         }

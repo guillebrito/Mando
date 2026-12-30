@@ -1660,6 +1660,99 @@ public class MandoBridge {
         return buildIrTimersStateJsonLocked(stored, now, "ac");
     }
 
+    public static String setAcTimerAtStatic(
+            Context ctx,
+            String action,
+            long triggerAtMs,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean light,
+            boolean xfan) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
+        }
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
+            int clampedMode = Math.max(0, Math.min(4, mode));
+            int clampedTemp = Math.max(16, Math.min(30, tempC));
+            int clampedFan = Math.max(0, Math.min(3, fan));
+            if (!hasIrEmitterStatic(appCtx)) {
+                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
+            }
+            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
+            }
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
+                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
+                    err.put("ok", false);
+                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
+                    return err.toString();
+                }
+
+                int reqCode = pickUnusedAcTimerReqCode(stored);
+                long triggerAt = Math.max(now + 30_000L, Math.min(now + 86_400_000L, triggerAtMs));
+                String id = "t_" + now + "_" + reqCode;
+
+                JSONObject timer = new JSONObject();
+                timer.put("id", id);
+                timer.put("reqCode", reqCode);
+                timer.put("triggerAt", triggerAt);
+                timer.put("target", "ac");
+                timer.put("action", act);
+                timer.put("mode", clampedMode);
+                timer.put("temp", clampedTemp);
+                timer.put("fan", clampedFan);
+                timer.put("swing", swing);
+                timer.put("turbo", turbo);
+                timer.put("light", light);
+                timer.put("xfan", xfan);
+
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
+                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
+
+                stored.add(timer);
+                sortAcTimersAsc(stored);
+                saveAcTimersLocked(sp, stored);
+
+                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
+                resp.put("ok", true);
+                resp.put("id", id);
+                resp.put("reqCode", reqCode);
+                resp.put("target", "ac");
+                resp.put("action", act);
+                resp.put("triggerAt", triggerAt);
+                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
+                return resp.toString();
+            }
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"No se pudo programar el temporizador\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String setAcTimerAt(
+            String action,
+            long triggerAtMs,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean light,
+            boolean xfan) {
+        return setAcTimerAtStatic(appContext, action, triggerAtMs, mode, tempC, fan, swing, turbo, light, xfan);
+    }
+
     public static String setAcTimerStatic(
             Context ctx,
             String action,
@@ -1677,7 +1770,7 @@ public class MandoBridge {
         Context appCtx = ctx.getApplicationContext();
         try {
             String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            int mins = Math.max(1, Math.min(720, minutes));
+            int mins = Math.max(1, Math.min(1440, minutes));
             int clampedMode = Math.max(0, Math.min(4, mode));
             int clampedTemp = Math.max(16, Math.min(30, tempC));
             int clampedFan = Math.max(0, Math.min(3, fan));
@@ -1867,6 +1960,70 @@ public class MandoBridge {
         return getAcTimerStateStatic(appContext);
     }
 
+    public static String setTvTimerAtStatic(Context ctx, String action, long triggerAtMs) {
+        if (ctx == null) {
+            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
+        }
+        Context appCtx = ctx.getApplicationContext();
+        try {
+            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
+            if (!hasIrEmitterStatic(appCtx)) {
+                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
+            }
+            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
+            }
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+            synchronized (acTimersLock) {
+                long now = System.currentTimeMillis();
+                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
+                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
+                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
+                    err.put("ok", false);
+                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
+                    return err.toString();
+                }
+
+                int reqCode = pickUnusedAcTimerReqCode(stored);
+                long triggerAt = Math.max(now + 30_000L, Math.min(now + 86_400_000L, triggerAtMs));
+                String id = "tv_" + now + "_" + reqCode;
+
+                JSONObject timer = new JSONObject();
+                timer.put("id", id);
+                timer.put("reqCode", reqCode);
+                timer.put("triggerAt", triggerAt);
+                timer.put("target", "tv");
+                timer.put("action", act);
+
+                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
+                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
+
+                stored.add(timer);
+                sortAcTimersAsc(stored);
+                saveAcTimersLocked(sp, stored);
+
+                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
+                resp.put("ok", true);
+                resp.put("id", id);
+                resp.put("reqCode", reqCode);
+                resp.put("target", "tv");
+                resp.put("action", act);
+                resp.put("triggerAt", triggerAt);
+                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
+                return resp.toString();
+            }
+        } catch (Exception e) {
+            return "{\"ok\":false,\"message\":\"No se pudo programar el timer de TV\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String setTvTimerAt(String action, long triggerAtMs) {
+        return setTvTimerAtStatic(appContext, action, triggerAtMs);
+    }
+
     public static String setTvTimerStatic(Context ctx, String action, int minutes) {
         if (ctx == null) {
             return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
@@ -1874,7 +2031,7 @@ public class MandoBridge {
         Context appCtx = ctx.getApplicationContext();
         try {
             String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            int mins = Math.max(1, Math.min(720, minutes));
+            int mins = Math.max(1, Math.min(1440, minutes));
             if (!hasIrEmitterStatic(appCtx)) {
                 return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
             }

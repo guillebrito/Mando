@@ -1189,6 +1189,76 @@
       renderWifiIndicator(!!(info && info.connected));
     };
 
+    let lastUsbTetherState = null;
+    function renderUsbTetherIndicator(active) {
+      const on = !!active;
+      if (lastUsbTetherState === on) return;
+      lastUsbTetherState = on;
+      ['hdrUsbTether1', 'hdrUsbTether2', 'hdrUsbTether3'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('is-off', !on);
+        el.classList.toggle('is-on', on);
+        el.title = on ? 'USB Internet activo' : 'USB Internet apagado';
+        el.setAttribute('aria-label', el.title);
+      });
+    }
+
+    const HDR_AC_MODE_SVGS = {
+      0: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>',
+      1: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>',
+      2: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+      3: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>',
+      4: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>'
+    };
+    const HDR_AC_MODE_CLASSES = { 0: 'mode-auto', 1: 'mode-cool', 2: 'mode-dry', 3: 'mode-fan', 4: 'mode-heat' };
+    const HDR_AC_MODE_NAMES = { 0: 'Auto', 1: 'Frío', 2: 'Seco', 3: 'Vent', 4: 'Calor' };
+    const HDR_AC_FAN_NAMES = { 0: 'Auto', 1: 'Bajo', 2: 'Medio', 3: 'Alto' };
+    let lastHdrAcKey = '';
+
+    function renderHeaderAcStatus(st) {
+      const ids = ['hdrAcBtn1', 'hdrAcBtn2', 'hdrAcBtn3'];
+      if (!st || !st.power) {
+        if (lastHdrAcKey === 'off') return;
+        lastHdrAcKey = 'off';
+        ids.forEach(function (id) {
+          const el = document.getElementById(id);
+          if (el) el.style.display = 'none';
+        });
+        return;
+      }
+      const rawMode = Number(st.mode);
+      const mode = (rawMode >= 0 && rawMode <= 4 && Number.isInteger(rawMode)) ? rawMode : 1;
+      const temp = Number(st.temp) || 24;
+      const rawFan = Number(st.fan);
+      const fan = (rawFan >= 0 && rawFan <= 3 && Number.isInteger(rawFan)) ? rawFan : 0;
+      const key = 'on:' + mode + ':' + temp + ':' + fan;
+      if (lastHdrAcKey === key) return;
+      lastHdrAcKey = key;
+      const modeCls = HDR_AC_MODE_CLASSES[mode] || 'mode-cool';
+      const iconSvg = HDR_AC_MODE_SVGS[mode] || HDR_AC_MODE_SVGS[1];
+      const fanHtml = (fan === 0)
+        ? '<span class="hdr-ac-fan-auto">A</span>'
+        : '<span class="hdr-ac-bar b1' + (fan >= 1 ? ' is-lit' : '') + '"></span><span class="hdr-ac-bar b2' + (fan >= 2 ? ' is-lit' : '') + '"></span><span class="hdr-ac-bar b3' + (fan >= 3 ? ' is-lit' : '') + '"></span>';
+      const modeName = HDR_AC_MODE_NAMES[mode] || 'Frío';
+      const fanName = HDR_AC_FAN_NAMES[fan] || 'Auto';
+      const titleText = 'Aire encendido · ' + modeName + ' ' + temp + '°C · Fan ' + fanName;
+      ids.forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = 'inline-flex';
+        el.classList.remove('mode-auto', 'mode-cool', 'mode-dry', 'mode-fan', 'mode-heat');
+        el.classList.add(modeCls);
+        const iconEl = el.querySelector('.hdr-ac-icon');
+        if (iconEl) iconEl.innerHTML = iconSvg;
+        const tempEl = el.querySelector('.hdr-ac-temp');
+        if (tempEl) tempEl.textContent = temp + '°';
+        const fanEl = el.querySelector('.hdr-ac-fan');
+        if (fanEl) fanEl.innerHTML = fanHtml;
+        el.title = titleText;
+      });
+    }
+
     function renderRemoteClientIndicator(connected) {
       const on = !!connected;
       if (lastRemoteConnectedState === on) return;
@@ -1434,6 +1504,8 @@
       }
       renderRemoteClientIndicator(initial);
     })();
+
+    renderUsbTetherIndicator(false);
 
     function showBatteryAlert(tier, msg, autoDismissMs) {
       const banner = document.getElementById('battAlertBanner');
@@ -3804,6 +3876,7 @@
         renderHeaderAudioMuteIndicators(false, false);
       }
       renderHeaderDiscordIndicator(d.discord);
+      renderUsbTetherIndicator(!!(d.apps && d.apps.phone_usbtether));
       updateHeaderAlertIndicator(false);
       syncRunningGamesOrder(d.runningGames);
       if (typeof updateLauncherIndicators === 'function' && d.apps) updateLauncherIndicators(d.apps);
@@ -3997,6 +4070,7 @@
             renderBluetoothBatteryPills([]);
             renderHeaderAudioMuteIndicators(false, false);
             renderHeaderDiscordIndicator(null);
+            renderUsbTetherIndicator(false);
             updateHeaderAlertIndicator(true);
             if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
             if (typeof syncPipAvailability === 'function') syncPipAvailability(false);
@@ -4015,6 +4089,7 @@
           renderBluetoothBatteryPills([]);
           renderHeaderAudioMuteIndicators(false, false);
           renderHeaderDiscordIndicator(null);
+          renderUsbTetherIndicator(false);
           updateHeaderAlertIndicator(true);
           setConnStatusUI(false, false);
         }

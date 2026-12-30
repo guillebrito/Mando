@@ -296,8 +296,8 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 19px;
-      height: 18px;
+      width: 22px;
+      height: 21px;
       padding: 0;
       border-radius: var(--radius-pill);
       border: 1px solid transparent;
@@ -306,6 +306,11 @@
       cursor: pointer;
       flex-shrink: 0;
       transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 100ms var(--ease-out);
+    }
+    .hdr-icon-btn svg {
+      width: 15px;
+      height: 15px;
+      display: block;
     }
     .hdr-icon-btn:active {
       transform: scale(0.92);
@@ -329,14 +334,14 @@
       display: inline-flex;
       align-items: center;
       gap: 3px;
-      height: 18px;
-      padding: 0 5px;
+      height: 21px;
+      padding: 0 6px;
       border-radius: var(--radius-pill);
       background: var(--status-ok-bg);
       border: 1px solid var(--status-ok);
       color: var(--status-ok);
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 700;
       line-height: 1;
       font-variant-numeric: tabular-nums;
@@ -345,29 +350,105 @@
       white-space: nowrap;
       transition: background-color 140ms var(--ease-out), transform 100ms var(--ease-out);
     }
+    .hdr-discord-btn svg {
+      width: 14px;
+      height: 14px;
+      display: block;
+      flex-shrink: 0;
+    }
     .hdr-discord-btn:active {
       transform: scale(0.94);
     }
     .hdr-discord-cnt:empty {
       display: none;
     }
+    .hdr-ac-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3.5px;
+      height: 21px;
+      padding: 0 2px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .hdr-ac-btn:active {
+      transform: scale(0.95);
+    }
+    .hdr-ac-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .hdr-ac-icon svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .hdr-ac-btn.mode-cool .hdr-ac-icon { color: #60a5fa; }
+    .hdr-ac-btn.mode-heat .hdr-ac-icon { color: #fb923c; }
+    .hdr-ac-btn.mode-dry .hdr-ac-icon { color: #38bdf8; }
+    .hdr-ac-btn.mode-fan .hdr-ac-icon { color: var(--text-secondary); }
+    .hdr-ac-btn.mode-auto .hdr-ac-icon { color: #a78bfa; }
+    .hdr-ac-temp {
+      letter-spacing: -0.02em;
+    }
+    .hdr-ac-fan {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 13px;
+      margin-left: 1px;
+    }
+    .hdr-ac-bar {
+      width: 2.5px;
+      border-radius: 1.2px;
+      background: currentColor;
+      opacity: 0.24;
+    }
+    .hdr-ac-bar.b1 { height: 5px; }
+    .hdr-ac-bar.b2 { height: 9px; }
+    .hdr-ac-bar.b3 { height: 13px; }
+    .hdr-ac-bar.is-lit { opacity: 0.92; }
+    .hdr-ac-fan-auto {
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 13px;
+      opacity: 0.85;
+      letter-spacing: 0;
+    }
     .hdr-timer-btn {
       display: inline-flex;
       align-items: center;
       gap: 3px;
-      height: 18px;
+      height: 21px;
       padding: 0 2px;
       border-radius: 6px;
       background: transparent;
       border: none;
       color: var(--accent-text);
       font-family: var(--font-mono);
-      font-size: 10px;
+      font-size: 12.5px;
       font-weight: 700;
       line-height: 1;
       cursor: pointer;
       flex-shrink: 0;
       transition: background-color 140ms var(--ease-out), transform 100ms var(--ease-out);
+    }
+    .hdr-timer-btn svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+      flex-shrink: 0;
     }
     .hdr-timer-btn:active {
       transform: scale(0.95);
@@ -383,9 +464,32 @@
       opacity: 0.92;
       flex-shrink: 0;
     }
+    .hdr-wifi-ind svg {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
     .hdr-wifi-ind.is-off {
       color: var(--text-muted);
       opacity: 0.42;
+    }
+    .hdr-usbtether-ind {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--status-ok);
+      opacity: 0.94;
+      transition: color 0.2s ease, opacity 0.2s ease;
+    }
+    .hdr-usbtether-ind svg {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
+    .hdr-usbtether-ind.is-off {
+      color: var(--status-crit, #ef4444);
+      opacity: 0.82;
     }
     .hdr-remote-ind {
       display: inline-flex;
@@ -394,6 +498,11 @@
       color: var(--status-info, var(--accent-text));
       opacity: 0.95;
       flex-shrink: 0;
+    }
+    .hdr-remote-ind svg {
+      width: 16px;
+      height: 16px;
+      display: block;
     }
 
     /* Screen 2 Grid: Player + 4x3 Stream Deck (collapses to 64px rail + 6x3) */
@@ -1617,9 +1726,16 @@
       display: flex;
       align-items: center;
       flex-wrap: nowrap;
-      gap: 5px;
+      gap: 6px;
       min-width: 0;
       justify-content: flex-end;
+      justify-content: safe flex-end;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+    }
+    .hdr-right-group::-webkit-scrollbar {
+      display: none;
     }
 
     .futbol-card {
@@ -1669,20 +1785,26 @@
       align-items: center;
       gap: 3px;
       font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 20px;
       color: var(--text-secondary);
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
       white-space: nowrap;
       cursor: pointer;
-      padding: 2px 3px;
-      margin: -2px -1px;
+      padding: 0 2px;
+      margin: 0;
       border: none;
       background: transparent;
       border-radius: 6px;
       -webkit-tap-highlight-color: transparent;
       transition: color 200ms var(--ease-out), opacity 150ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+    .batt-pill svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
     }
 
     .batt-pill:active {
@@ -1789,8 +1911,16 @@
     }
     .bt-batt-pill {
       display: inline-flex;
-      padding: 2px 5px;
+      height: 21px;
+      font-size: 12.5px;
+      padding: 0 5px;
+      gap: 4px;
       margin: 0;
+    }
+    .bt-batt-pill svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
     }
     .bt-batt-pill .bt-pill-cat {
       flex-shrink: 0;
@@ -2099,13 +2229,13 @@
       transition: width 200ms var(--ease-out), background-color 200ms var(--ease-out);
     }
 
-    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-ok); display: inline-block; flex-shrink: 0; }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--status-ok); display: inline-block; flex-shrink: 0; }
     .status-dot.err,
     .status-dot.offline { background: var(--status-error); }
     .conn-badge-clickable { cursor: pointer; padding: 2px 6px; margin: -2px -6px; border-radius: var(--radius-pill); transition: background-color 150ms var(--ease-out); }
     .conn-badge-clickable:active { background: var(--bg-hover); }
-    .conn-badge-clickable.is-disconnected { gap: 0 !important; padding: 4px; margin: -4px -2px; }
-    .conn-badge-clickable.is-disconnected .status-dot { width: 7px; height: 7px; }
+    .conn-badge-clickable.is-disconnected { gap: 0 !important; padding: 2px; margin: 0; }
+    .conn-badge-clickable.is-disconnected .status-dot { width: 10px; height: 10px; }
     .conn-dot-only,
     .conn-badge-clickable.conn-dot-only,
     .conn-badge-clickable.conn-dot-only.is-disconnected {
@@ -2113,13 +2243,17 @@
       align-items: center;
       justify-content: center;
       gap: 0 !important;
-      padding: 4px;
-      margin: -4px -2px -4px 0;
+      padding: 2px;
+      margin: 0;
+      flex-shrink: 0;
     }
-    .conn-dot-only .status-dot,
+    .conn-dot-only .status-dot {
+      width: 9px;
+      height: 9px;
+    }
     .conn-badge-clickable.conn-dot-only.is-disconnected .status-dot {
-      width: 8px;
-      height: 8px;
+      width: 10px;
+      height: 10px;
     }
 
     /* ==================== SCREEN 2: MATTE SLATE PLAYER & STREAM DECK ==================== */
@@ -7137,17 +7271,78 @@
 .th-tier-badge.high { background: var(--status-error-bg); color: var(--status-error); }
 @media (max-height: 360px) {
   .hdr-right-group {
-    gap: 4px;
+    gap: 5px;
   }
   .hdr-icon-btn {
-    width: 18px;
-    height: 17px;
+    width: 21px;
+    height: 20px;
   }
-  .hdr-discord-btn,
-  .hdr-timer-btn {
-    height: 17px;
+  .hdr-icon-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .hdr-discord-btn {
+    height: 20px;
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+  .hdr-discord-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+  .hdr-ac-btn {
+    height: 20px;
     padding: 0 2px;
-    font-size: 9.5px;
+    font-size: 12.5px;
+  }
+  .hdr-ac-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+  .hdr-ac-fan {
+    height: 12px;
+  }
+  .hdr-ac-bar.b1 { height: 4px; }
+  .hdr-ac-bar.b2 { height: 8px; }
+  .hdr-ac-bar.b3 { height: 12px; }
+  .hdr-ac-fan-auto {
+    font-size: 11px;
+    line-height: 12px;
+  }
+  .hdr-timer-btn {
+    height: 20px;
+    padding: 0 2px;
+    font-size: 12px;
+  }
+  .hdr-timer-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .hdr-wifi-ind svg,
+  .hdr-usbtether-ind svg {
+    width: 16px;
+    height: 16px;
+  }
+  .hdr-remote-ind svg {
+    width: 15px;
+    height: 15px;
+  }
+  .batt-pill {
+    font-size: 12.5px;
+  }
+  .batt-pill svg {
+    width: 14px;
+    height: 14px;
+  }
+  .bt-batt-pill {
+    height: 20px;
+    font-size: 12px;
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .bt-batt-pill svg {
+    width: 14px;
+    height: 14px;
   }
   .futbol-card {
     gap: 5px;
@@ -7293,6 +7488,63 @@
   gap: 10px;
   flex-shrink: 0;
 }
+.ir-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ir-head-timer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 100ms var(--ease-out);
+}
+.ir-head-timer-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.ir-head-timer-btn:active {
+  transform: scale(0.95);
+  background: var(--bg-hover);
+}
+.ir-head-timer-btn.has-timers {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+.ir-timer-btn-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4.5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #08121f;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ir-timer-btn-cnt:empty {
+  display: none;
+}
 .ir-remote-cols {
   flex: 1;
   min-height: 0;
@@ -7374,10 +7626,6 @@
 }
 .ir-nav-row.is-four {
   grid-template-columns: repeat(4, 1fr);
-}
-.ir-nav-row #tvTimerOpenBtn {
-  height: 100%;
-  min-height: 30px;
 }
 .ir-timer-target-row {
   display: grid;
@@ -7637,6 +7885,13 @@
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
+.ir-ac-grid3 {
+  flex: 0.72;
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
 .ir-chip-btn {
   min-height: 40px;
   border-radius: var(--radius-control);
@@ -7775,72 +8030,192 @@
   filter: brightness(1.08);
 }
 
-/* AC Timer modal (autonomous AlarmManager on Android) */
+/* AC & TV Unified Timers modal (autonomous AlarmManager on Android) */
 .ac-timer-modal-bg {
   z-index: 91;
 }
 .power-modal-box.ac-timer-box {
-  width: min(92vw, 490px);
-  max-width: 490px;
+  width: min(620px, 95vw);
+  max-width: 620px;
+  max-height: 92vh;
   max-height: 92dvh;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding: 12px 16px;
+  overflow: hidden;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ir-timer-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.ir-timer-create {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  min-height: 0;
 }
-.power-modal-box.ac-timer-box::-webkit-scrollbar { display: none; }
-.ac-timers-wrap {
+.ir-timer-top-controls {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ir-timer-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}
+.ir-timer-seg .ir-timer-target-btn,
+.ir-timer-seg .ac-timer-act-btn {
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: calc(var(--radius-control) - 3px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.ir-timer-seg .ir-timer-target-btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.ir-timer-seg .ac-timer-act-btn.is-off.active {
+  border-color: var(--status-error);
+  background: var(--status-error-bg);
+  color: var(--status-error);
+}
+.ir-timer-seg .ac-timer-act-btn.is-on.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+.ir-timer-sched-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.ir-timer-sched-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.ir-timer-sched-btn.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.ir-timer-pane {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+}
+.ir-timer-active-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
   border-radius: 14px;
   background: rgba(12, 16, 22, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 .ac-timer-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 2px 4px;
+  gap: 8px;
+  padding: 0 2px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 .ac-timer-cancel-btn {
-  min-height: 28px;
-  padding: 3px 10px;
+  min-height: 24px;
+  padding: 2px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--status-error);
   background: var(--status-error-bg);
   color: var(--status-error);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
+  white-space: nowrap;
+}
+.ir-timers-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: center;
+  padding: 12px 6px;
+  opacity: 0.78;
+}
+.ir-timers-empty svg {
+  opacity: 0.55;
 }
 .ac-timers-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 118px;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   touch-action: pan-y;
   scrollbar-width: none;
+}
+.ac-timers-list:empty {
+  display: none;
 }
 .ac-timers-list::-webkit-scrollbar { display: none; }
 .ac-timer-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -7854,16 +8229,31 @@
   border-color: rgba(229, 123, 132, 0.40);
   background: rgba(46, 27, 30, 0.52);
 }
+.ac-timer-row-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.ac-timer-row-day {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
 .ac-timer-row-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 3px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   flex-shrink: 0;
 }
 .ac-timer-row-badge.is-on {
@@ -7881,42 +8271,45 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .ac-timer-row-top {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .ac-timer-row-clock {
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--text-primary);
+  line-height: 1.05;
 }
 .ac-timer-row-cd {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--text-secondary);
 }
 .ac-timer-row-sub {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ac-timer-row-del {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
   border-radius: 50%;
   border: 1px solid rgba(229, 123, 132, 0.45);
   background: var(--status-error-bg);
   color: var(--status-error);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7925,54 +8318,26 @@
   padding: 0;
 }
 .ac-timer-row-del:active { background: var(--status-error-hover-bg); }
-.ac-timer-action-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.ac-timer-act-btn {
-  min-height: 44px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
-}
-.ac-timer-act-btn:active { background: var(--bg-hover); }
-.ac-timer-act-btn.is-off.active {
-  border-color: var(--status-error);
-  background: var(--status-error-bg);
-  color: var(--status-error);
-}
-.ac-timer-act-btn.is-on.active {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--accent-text);
-}
 .ac-timer-stepper {
   display: grid;
-  grid-template-columns: 74px 1fr 74px;
+  grid-template-columns: 64px 1fr 64px;
   gap: 8px;
   align-items: stretch;
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  padding: 6px;
+  padding: 5px;
 }
 .ac-timer-step-btn {
-  min-height: 44px;
-  border-radius: var(--radius-control);
+  min-height: 42px;
+  border-radius: calc(var(--radius-control) - 2px);
   border: 1px solid var(--border-control);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  padding: 8px 0;
+  padding: 6px 0;
 }
 .ac-timer-step-btn:active {
   background: var(--accent-dim);
@@ -7988,7 +8353,7 @@
 .ac-timer-dur {
   font-family: var(--font-mono);
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.05;
@@ -7996,29 +8361,110 @@
 .ac-timer-eta {
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .ac-timer-presets {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  gap: 5px;
 }
 .ac-timer-presets .ir-chip-btn {
-  padding: 8px 4px;
+  min-height: 34px;
+  padding: 5px 4px;
   font-size: 11.5px;
 }
+.ir-clock-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}
+.ir-clock-wheels {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ir-clock-wheel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ir-clock-step-btn {
+  width: 36px;
+  height: 38px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-control);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.ir-clock-step-btn:active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+.ir-clock-val {
+  min-width: 38px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.ir-clock-sep {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-muted);
+  line-height: 1;
+  padding: 0 1px;
+}
+.ir-clock-preview {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.ir-clock-presets {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+.ir-clock-presets .ir-chip-btn {
+  min-height: 34px;
+  padding: 5px 2px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
 .ac-timer-confirm {
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 40px;
+  padding: 8px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--accent);
   background: var(--accent-dim);
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 150ms var(--ease-out);
 }
 .ac-timer-confirm.is-off {
@@ -8027,15 +8473,88 @@
   color: var(--status-error);
 }
 .ac-timer-confirm:active { background: var(--bg-hover); }
-#acTimerOpenBtn.is-armed-off {
-  border-color: var(--status-error);
-  background: var(--status-error-bg);
-  color: var(--status-error);
+@media (max-width: 520px) {
+  .power-modal-box.ac-timer-box {
+    width: 95vw;
+    overflow-y: auto;
+  }
+  .ir-timer-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .ir-timer-active-col {
+    max-height: 200px;
+  }
 }
-#acTimerOpenBtn.is-armed-on {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--accent-text);
+@media (max-height: 360px) {
+  .power-modal-box.ac-timer-box {
+    padding: 9px 12px;
+    gap: 7px;
+  }
+  .ir-timer-grid {
+    gap: 10px;
+  }
+  .ir-timer-create {
+    gap: 6px;
+  }
+  .ir-timer-seg .ir-timer-target-btn,
+  .ir-timer-seg .ac-timer-act-btn {
+    min-height: 30px;
+    font-size: 11.5px;
+    padding: 3px 5px;
+  }
+  .ir-timer-sched-btn {
+    min-height: 26px;
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+  .ir-timer-pane {
+    gap: 6px;
+  }
+  .ac-timer-stepper {
+    padding: 4px;
+    gap: 6px;
+  }
+  .ac-timer-step-btn {
+    min-height: 36px;
+    padding: 4px 0;
+    font-size: 12.5px;
+  }
+  .ac-timer-dur {
+    font-size: 18px;
+  }
+  .ac-timer-presets .ir-chip-btn,
+  .ir-clock-presets .ir-chip-btn {
+    min-height: 30px;
+    padding: 3px 2px;
+    font-size: 11px;
+  }
+  .ir-clock-picker {
+    padding: 7px 6px;
+    gap: 5px;
+  }
+  .ir-clock-step-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 17px;
+  }
+  .ir-clock-val {
+    font-size: 22px;
+    min-width: 34px;
+  }
+  .ac-timer-confirm {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .ir-timer-active-col {
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .ac-timer-row {
+    padding: 6px 7px;
+    gap: 6px;
+  }
 }
 
 /* ==================== SHARED UTILITIES: SKELETONS, EMPTY STATES, ERRORS, MODAL HEAD ==================== */

@@ -234,7 +234,7 @@
         for (let ci = 0; ci < voiceChainTimers.length; ci++) clearTimeout(voiceChainTimers[ci]);
         voiceChainTimers = [];
       }
-      if (voiceLastSource === 'pc_mic' || voiceLastSource === 'bt_mic') {
+      if (voiceLastSource === 'pc_mic' || voiceLastSource === 'bt_mic' || voiceLastSource === 'gamepad') {
         apiFetch('/api/voice/pc/cancel', { method: 'POST' }).catch(function () {});
       }
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopVoiceCommand === 'function') {
@@ -1245,6 +1245,7 @@
           const btnEl = document.getElementById('btn-phone_usbtether');
           if (d && d.ok) {
             if (btnEl && typeof d.active === 'boolean') btnEl.classList.toggle('is-open', d.active);
+            if (typeof renderUsbTetherIndicator === 'function' && typeof d.active === 'boolean') renderUsbTetherIndicator(d.active);
             if (d.message && typeof showToast === 'function') showToast(d.message);
             if (!voiceIsListening && !voiceDangerTimer && d.message) {
               setVoiceOverlayState('ok', 'Listo', d.message, '', 2400);
@@ -2225,7 +2226,8 @@
       const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
         : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC'
           : (voiceLastSource === 'pc_mic' ? 'Escuchando · Micrófono PC'
-            : (voiceLastSource === 'bt_mic' ? 'Escuchando · Auriculares BT' : 'Escuchando...')));
+            : (voiceLastSource === 'bt_mic' ? 'Escuchando · Auriculares BT'
+              : (voiceLastSource === 'gamepad' ? 'Escuchando · Joystick' : 'Escuchando...'))));
 
       if (st === 'listening') {
         voicePendingGamesSeq++;

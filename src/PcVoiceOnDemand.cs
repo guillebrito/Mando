@@ -1176,6 +1176,11 @@ namespace Mando
             StartCaptureInternal(true, "bt_mic");
         }
 
+        public static void TriggerGamepadVoice()
+        {
+            StartCaptureInternal(false, "gamepad");
+        }
+
         public static void CancelActiveCapture()
         {
             ManualResetEvent ev;
@@ -1247,6 +1252,7 @@ namespace Mando
             sb.Append("{");
             sb.Append("\"enabled\":true,");
             sb.Append("\"btButtonEnabled\":").Append(AppConfig.VoiceBtButtonEnabled ? "true" : "false").Append(",");
+            sb.Append("\"gamepadEnabled\":").Append(AppConfig.VoiceGamepadEnabled ? "true" : "false").Append(",");
             sb.Append("\"keepLoaded\":").Append(AppConfig.VoiceWhisperKeepLoaded ? "true" : "false").Append(",");
             sb.Append("\"serverRunning\":").Append(serverRunning ? "true" : "false").Append(",");
             sb.Append("\"whisperMode\":\"").Append(whisperMode).Append("\",");
@@ -2514,7 +2520,7 @@ namespace Mando
             {
                 // Pause active media playback BEFORE opening hWaveIn (idempotent, only if actually playing).
                 pausedMedia = MediaManager.PauseIfPlaying();
-                StatusText = source == "bt_mic" ? "Escuchando · Auriculares BT" : "Escuchando · Micrófono PC";
+                StatusText = source == "bt_mic" ? "Escuchando · Auriculares BT" : (source == "gamepad" ? "Escuchando · Joystick" : "Escuchando · Micrófono PC");
                 Program.QueuePcVoiceEvent("listening", "", null, source, pausedMedia);
 
                 if (!WhisperTranscriber.IsAvailable() && !VoskTranscriber.IsAvailable())

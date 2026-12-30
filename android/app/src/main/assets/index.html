@@ -222,7 +222,10 @@
     <div class="power-modal-box ir-remote-box">
       <div class="ir-remote-head">
         <span class="tag">Control IR · TV &amp; Aire</span>
-        <button class="m-btn cancel" style="flex:0;" onclick="closeIrRemoteModal()" aria-label="Cerrar">&times;</button>
+        <div class="ir-head-actions">
+          <button type="button" class="ir-head-timer-btn" id="irTimersUnifiedBtn" onclick="openIrTimerModal('auto')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg><span>Timers</span><span class="ir-timer-btn-cnt" id="irTimersUnifiedCnt"></span></button>
+          <button class="m-btn cancel" style="flex:0;" onclick="closeIrRemoteModal()" aria-label="Cerrar">&times;</button>
+        </div>
       </div>
       <div class="ir-remote-cols">
         <div class="ir-col">
@@ -261,11 +264,10 @@
               <span></span>
             </div>
           </div>
-          <div class="ir-nav-row is-four">
+          <div class="ir-nav-row">
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_back', this)">Atrás</button>
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_home', this)">Home</button>
             <button class="ir-util-btn" onclick="sendIrTvCmd('tv_options', this)">Opciones</button>
-            <button class="ir-chip-btn" id="tvTimerOpenBtn" onclick="openIrTimerModal('tv')">Timer</button>
           </div>
         </div>
         <div class="ir-col">
@@ -306,10 +308,9 @@
             <button class="ir-chip-btn" data-ac-fan="2" onclick="setIrAcFan(2, this)">Medio</button>
             <button class="ir-chip-btn" data-ac-fan="3" onclick="setIrAcFan(3, this)">Alto</button>
           </div>
-          <div class="ir-ac-grid4">
+          <div class="ir-ac-grid3">
             <button class="ir-chip-btn" data-ac-flag="swing" onclick="toggleIrAcFlag('swing', this)">↕ Swing</button>
             <button class="ir-chip-btn" data-ac-flag="turbo" onclick="toggleIrAcFlag('turbo', this)">Turbo</button>
-            <button class="ir-chip-btn" id="acTimerOpenBtn" onclick="openIrTimerModal('ac')">Timer</button>
             <button class="ir-chip-btn" data-ac-flag="light" onclick="toggleIrAcFlag('light', this)">Luz</button>
           </div>
         </div>
@@ -320,43 +321,84 @@
   <div class="modal-bg ac-timer-modal-bg" id="acTimerModal" onclick="if(event.target===this) closeAcTimerModal()">
     <div class="power-modal-box ac-timer-box">
       <div class="ir-remote-head">
-        <span class="tag" id="irTimerModalTitle">Temporizadores · IR</span>
+        <span class="tag" id="irTimerModalTitle">Temporizadores · Aire y TV</span>
         <button class="m-btn cancel" style="flex:0;" onclick="closeAcTimerModal()" aria-label="Cerrar">&times;</button>
       </div>
-      <div class="ac-timers-wrap" id="acTimersWrap" style="display:none;">
-        <div class="ac-timer-banner" id="acTimerActiveBanner">
-          <span id="acTimerActiveText">--</span>
-          <button type="button" class="ac-timer-cancel-btn" id="acTimerCancelAllBtn" onclick="cancelAllAcTimersUi()" style="display:none;">Cancelar todos</button>
+      <div class="ir-timer-grid">
+        <div class="ir-timer-create">
+          <div class="ir-timer-top-controls">
+            <div class="ir-timer-seg" id="irTimerTargetRow" role="group" aria-label="Dispositivo">
+              <button type="button" class="ir-timer-target-btn active" data-timer-target="ac" onclick="setIrTimerTarget('ac')">Aire</button>
+              <button type="button" class="ir-timer-target-btn" data-timer-target="tv" onclick="setIrTimerTarget('tv')">TV</button>
+            </div>
+            <div class="ir-timer-seg ac-timer-action-row" role="group" aria-label="Acción">
+              <button type="button" class="ac-timer-act-btn is-off active" id="irTimerActOffBtn" data-timer-act="off" onclick="setAcTimerAction('off', this)">Apagar</button>
+              <button type="button" class="ac-timer-act-btn is-on" id="irTimerActOnBtn" data-timer-act="on" onclick="setAcTimerAction('on', this)">Encender</button>
+            </div>
+          </div>
+          <div class="ir-timer-sched-toggle" role="group" aria-label="Cuándo">
+            <button type="button" class="ir-timer-sched-btn active" data-timer-sched="duration" onclick="setIrTimerScheduleMode('duration')">En X tiempo</button>
+            <button type="button" class="ir-timer-sched-btn" data-timer-sched="clock" onclick="setIrTimerScheduleMode('clock')">Hora exacta</button>
+          </div>
+          <div class="ir-timer-pane" id="irTimerDurationPane">
+            <div class="ac-timer-stepper">
+              <button type="button" class="ac-timer-step-btn" onclick="stepAcTimerMinutes(-15)">&minus;15m</button>
+              <div class="ac-timer-step-center">
+                <span class="ac-timer-dur" id="acTimerDurLabel">1h 00m</span>
+                <span class="ac-timer-eta" id="acTimerTargetTime">&rarr; --:--</span>
+              </div>
+              <button type="button" class="ac-timer-step-btn" onclick="stepAcTimerMinutes(15)">+15m</button>
+            </div>
+            <div class="ac-timer-presets">
+              <button type="button" class="ir-chip-btn" data-timer-min="15" onclick="setAcTimerMinutes(15)">15m</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="30" onclick="setAcTimerMinutes(30)">30m</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="45" onclick="setAcTimerMinutes(45)">45m</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="60" onclick="setAcTimerMinutes(60)">1h</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="90" onclick="setAcTimerMinutes(90)">1h 30m</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="120" onclick="setAcTimerMinutes(120)">2h</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="180" onclick="setAcTimerMinutes(180)">3h</button>
+              <button type="button" class="ir-chip-btn" data-timer-min="240" onclick="setAcTimerMinutes(240)">4h</button>
+            </div>
+          </div>
+          <div class="ir-timer-pane" id="irTimerClockPane" style="display:none;">
+            <div class="ir-clock-picker">
+              <div class="ir-clock-wheels">
+                <div class="ir-clock-wheel">
+                  <button type="button" class="ir-clock-step-btn" onclick="stepIrTimerClockHour(-1)" aria-label="Restar hora">&minus;</button>
+                  <span class="ir-clock-val" id="irTimerClockHourVal">23</span>
+                  <button type="button" class="ir-clock-step-btn" onclick="stepIrTimerClockHour(1)" aria-label="Sumar hora">+</button>
+                </div>
+                <span class="ir-clock-sep">:</span>
+                <div class="ir-clock-wheel">
+                  <button type="button" class="ir-clock-step-btn" onclick="stepIrTimerClockMin(-5)" aria-label="Restar 5 minutos">&minus;</button>
+                  <span class="ir-clock-val" id="irTimerClockMinVal">00</span>
+                  <button type="button" class="ir-clock-step-btn" onclick="stepIrTimerClockMin(5)" aria-label="Sumar 5 minutos">+</button>
+                </div>
+              </div>
+              <div class="ir-clock-preview" id="irTimerClockPreview">Hoy · 23:00</div>
+            </div>
+            <div class="ir-clock-presets">
+              <button type="button" class="ir-chip-btn" data-timer-clock="0:0" onclick="setIrTimerClock(0, 0)">00:00</button>
+              <button type="button" class="ir-chip-btn" data-timer-clock="2:0" onclick="setIrTimerClock(2, 0)">02:00</button>
+              <button type="button" class="ir-chip-btn" data-timer-clock="7:0" onclick="setIrTimerClock(7, 0)">07:00</button>
+              <button type="button" class="ir-chip-btn" data-timer-clock="8:0" onclick="setIrTimerClock(8, 0)">08:00</button>
+              <button type="button" class="ir-chip-btn" data-timer-clock="23:0" onclick="setIrTimerClock(23, 0)">23:00</button>
+            </div>
+          </div>
+          <button type="button" class="ac-timer-confirm is-off" id="acTimerConfirmBtn" onclick="confirmAcTimer()">Programar · Apagar aire (1h 00m)</button>
         </div>
-        <div class="ac-timers-list" id="acTimersList"></div>
-      </div>
-      <div class="ir-timer-target-row" id="irTimerTargetRow">
-        <button type="button" class="ir-timer-target-btn active" data-timer-target="ac" onclick="setIrTimerTarget('ac')">Aire Philco</button>
-        <button type="button" class="ir-timer-target-btn" data-timer-target="tv" onclick="setIrTimerTarget('tv')">TV Philips</button>
-      </div>
-      <div class="ac-timer-action-row">
-        <button class="ac-timer-act-btn is-off active" id="irTimerActOffBtn" data-timer-act="off" onclick="setAcTimerAction('off', this)">Apagar aire</button>
-        <button class="ac-timer-act-btn is-on" id="irTimerActOnBtn" data-timer-act="on" onclick="setAcTimerAction('on', this)">Encender aire</button>
-      </div>
-      <div class="ac-timer-stepper">
-        <button class="ac-timer-step-btn" onclick="stepAcTimerMinutes(-15)">&minus;15m</button>
-        <div class="ac-timer-step-center">
-          <span class="ac-timer-dur" id="acTimerDurLabel">1h 00m</span>
-          <span class="ac-timer-eta" id="acTimerTargetTime">&rarr; --:--</span>
+        <div class="ir-timer-active-col">
+          <div class="ac-timer-banner" id="acTimerActiveBanner">
+            <span id="acTimerActiveText">Sin timers activos</span>
+            <button type="button" class="ac-timer-cancel-btn" id="acTimerCancelAllBtn" onclick="cancelAllAcTimersUi()" style="display:none;">Cancelar todos</button>
+          </div>
+          <div class="ir-timers-empty" id="acTimersEmpty">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+            <span>Sin timers activos</span>
+          </div>
+          <div class="ac-timers-list" id="acTimersList"></div>
         </div>
-        <button class="ac-timer-step-btn" onclick="stepAcTimerMinutes(15)">+15m</button>
       </div>
-      <div class="ac-timer-presets">
-        <button class="ir-chip-btn" data-timer-min="15" onclick="setAcTimerMinutes(15)">15m</button>
-        <button class="ir-chip-btn" data-timer-min="30" onclick="setAcTimerMinutes(30)">30m</button>
-        <button class="ir-chip-btn" data-timer-min="45" onclick="setAcTimerMinutes(45)">45m</button>
-        <button class="ir-chip-btn" data-timer-min="60" onclick="setAcTimerMinutes(60)">1h</button>
-        <button class="ir-chip-btn" data-timer-min="90" onclick="setAcTimerMinutes(90)">1h 30m</button>
-        <button class="ir-chip-btn" data-timer-min="120" onclick="setAcTimerMinutes(120)">2h</button>
-        <button class="ir-chip-btn" data-timer-min="180" onclick="setAcTimerMinutes(180)">3h</button>
-        <button class="ir-chip-btn" data-timer-min="240" onclick="setAcTimerMinutes(240)">4h</button>
-      </div>
-      <button class="ac-timer-confirm" id="acTimerConfirmBtn" onclick="confirmAcTimer()">Programar apagado (1h 00m)</button>
     </div>
   </div>
 
@@ -912,14 +954,16 @@
                 <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn1" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
                 <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn1" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
                 <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn1" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+                <button type="button" class="hdr-ac-btn" id="hdrAcBtn1" onclick="event.stopPropagation(); openIrRemoteModal()" style="display:none;" title="Aire acondicionado encendido" aria-label="Estado del aire acondicionado"><span class="hdr-ac-icon" aria-hidden="true"></span><span class="hdr-ac-temp"></span><span class="hdr-ac-fan" aria-hidden="true"></span></button>
                 <button type="button" class="hdr-timer-btn" id="hdrTimerBtn1" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
                   <span class="hdr-timer-cnt"></span>
                 </button>
                 <div class="bt-batt-group" id="btBattGroup1" aria-label="Baterías Bluetooth"></div>
                 <span class="batt-pill" id="batt1" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
-                <span class="hdr-wifi-ind" id="wifiInd1" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
-                <span class="hdr-remote-ind" id="hdrRemoteInd1" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+                <span class="hdr-wifi-ind" id="wifiInd1" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+                <span class="hdr-usbtether-ind is-off" id="hdrUsbTether1" title="USB Internet apagado" aria-label="Estado USB Internet"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="19.5" r="1.8"/><line x1="12" y1="17.7" x2="12" y2="3.2"/><polyline points="9.4 5.8 12 3.2 14.6 5.8"/><path d="M12 15.2L5.5 12V9.5"/><rect x="4" y="6.6" width="3" height="3" rx="0.6"/><path d="M12 13.6L18.5 10.6V9"/><circle cx="18.5" cy="7.5" r="1.5"/></svg></span>
+                <span class="hdr-remote-ind" id="hdrRemoteInd1" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
                 <div id="connBadge1" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
                   <span class="status-dot" id="connDot"></span>
                 </div>
@@ -1157,14 +1201,16 @@
               <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn2" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
               <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn2" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
               <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn2" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+              <button type="button" class="hdr-ac-btn" id="hdrAcBtn2" onclick="event.stopPropagation(); openIrRemoteModal()" style="display:none;" title="Aire acondicionado encendido" aria-label="Estado del aire acondicionado"><span class="hdr-ac-icon" aria-hidden="true"></span><span class="hdr-ac-temp"></span><span class="hdr-ac-fan" aria-hidden="true"></span></button>
               <button type="button" class="hdr-timer-btn" id="hdrTimerBtn2" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
                 <span class="hdr-timer-cnt"></span>
               </button>
               <div class="bt-batt-group" id="btBattGroup" aria-label="Baterías Bluetooth"></div>
               <span class="batt-pill" id="batt2" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
-              <span class="hdr-wifi-ind" id="wifiInd2" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
-              <span class="hdr-remote-ind" id="hdrRemoteInd2" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+              <span class="hdr-wifi-ind" id="wifiInd2" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+              <span class="hdr-usbtether-ind is-off" id="hdrUsbTether2" title="USB Internet apagado" aria-label="Estado USB Internet"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="19.5" r="1.8"/><line x1="12" y1="17.7" x2="12" y2="3.2"/><polyline points="9.4 5.8 12 3.2 14.6 5.8"/><path d="M12 15.2L5.5 12V9.5"/><rect x="4" y="6.6" width="3" height="3" rx="0.6"/><path d="M12 13.6L18.5 10.6V9"/><circle cx="18.5" cy="7.5" r="1.5"/></svg></span>
+              <span class="hdr-remote-ind" id="hdrRemoteInd2" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
               <div id="connBadge2" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
                 <span class="status-dot" id="connDot2"></span>
               </div>
@@ -1318,14 +1364,16 @@
               <button type="button" class="hdr-discord-btn" id="hdrDiscordBtn3" onclick="event.stopPropagation(); openDiscordModal()" style="display:none;" title="Discord en canal de voz" aria-label="Discord en voz"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span class="hdr-discord-cnt"></span></button>
               <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrMicMuteBtn3" onclick="event.stopPropagation(); runAction('mutemic')" style="display:none;" title="Micrófono PC silenciado · Tocá para activar" aria-label="Micrófono PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
               <button type="button" class="hdr-icon-btn hdr-mute-btn" id="hdrSpkMuteBtn3" onclick="onHdrSpkMuteClick(event)" style="display:none;" title="Audio PC silenciado · Tocá para activar" aria-label="Audio PC silenciado"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+              <button type="button" class="hdr-ac-btn" id="hdrAcBtn3" onclick="event.stopPropagation(); openIrRemoteModal()" style="display:none;" title="Aire acondicionado encendido" aria-label="Estado del aire acondicionado"><span class="hdr-ac-icon" aria-hidden="true"></span><span class="hdr-ac-temp"></span><span class="hdr-ac-fan" aria-hidden="true"></span></button>
               <button type="button" class="hdr-timer-btn" id="hdrTimerBtn3" onclick="openIrTimerModal('auto')" style="display:none;" title="Timers programados (Aire / TV)" aria-label="Timers programados">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
                 <span class="hdr-timer-cnt"></span>
               </button>
               <div class="bt-batt-group" id="btBattGroup3" aria-label="Baterías Bluetooth"></div>
               <span class="batt-pill" id="batt3" onclick="openBatteryHealthModal(event)" role="button" tabindex="0" title="Ver salud de batería"></span>
-              <span class="hdr-wifi-ind" id="wifiInd3" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
-              <span class="hdr-remote-ind" id="hdrRemoteInd3" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+              <span class="hdr-wifi-ind" id="wifiInd3" title="Wi-Fi del celular" aria-label="Estado Wi-Fi"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+              <span class="hdr-usbtether-ind is-off" id="hdrUsbTether3" title="USB Internet apagado" aria-label="Estado USB Internet"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="19.5" r="1.8"/><line x1="12" y1="17.7" x2="12" y2="3.2"/><polyline points="9.4 5.8 12 3.2 14.6 5.8"/><path d="M12 15.2L5.5 12V9.5"/><rect x="4" y="6.6" width="3" height="3" rx="0.6"/><path d="M12 13.6L18.5 10.6V9"/><circle cx="18.5" cy="7.5" r="1.5"/></svg></span>
+              <span class="hdr-remote-ind" id="hdrRemoteInd3" style="display:none;" title="Mando Remote conectado" aria-label="Mando Remote conectado"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5" ry="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
               <div id="connBadge3" class="conn-dot-only" onclick="onConnBadgeClick()" title="Conectado por USB" aria-label="Estado USB">
                 <span class="status-dot" id="connDot3"></span>
               </div>
