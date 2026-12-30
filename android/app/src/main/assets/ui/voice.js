@@ -33,6 +33,37 @@
     let voiceIsListening = false;
     let voiceAutoPausedMedia = false;
     let voiceResumeMediaTimer = null;
+    let lastVoiceToneTs = 0;
+
+    function playVoiceFeedbackTone(ok) {
+      const now = Date.now();
+      if (now - lastVoiceToneTs < 350) return;
+      lastVoiceToneTs = now;
+      const isPcSource = (
+        voiceLastSource === 'pc_mic' ||
+        voiceLastSource === 'bt_mic' ||
+        voiceLastSource === 'gamepad' ||
+        voiceLastSource === 'pc_hotkey'
+      );
+      const pcOnline = !(typeof isPcOfflineNow === 'function' && isPcOfflineNow());
+      if (isPcSource && pcOnline) {
+        try {
+          apiFetch('/api/voice/pc/feedback?ok=' + (ok ? '1' : '0'), { method: 'POST', cache: 'no-store' }).catch(function () {});
+        } catch (e) {}
+        return;
+      }
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.playVoiceFeedbackTone === 'function') {
+        try {
+          window.MandoNative.playVoiceFeedbackTone(!!ok);
+        } catch (e) {}
+        return;
+      }
+      if (pcOnline) {
+        try {
+          apiFetch('/api/voice/pc/feedback?ok=' + (ok ? '1' : '0'), { method: 'POST', cache: 'no-store' }).catch(function () {});
+        } catch (e) {}
+      }
+    }
 
     function pauseMediaForVoiceIfPlaying() {
       if (voiceResumeMediaTimer) {
@@ -83,7 +114,7 @@
         try {
           apiFetch('/api/media/play', { method: 'POST', cache: 'no-store' }).catch(function () {});
         } catch (e) {}
-      }, 350);
+      }, 420);
     }
 
     function pushVoiceTriggersToNative() {
@@ -2173,6 +2204,7 @@
       const finishIfDone = function (idx) {
         if (idx < steps.length - 1) return;
         const summary = msgs.length ? msgs.join(' · ') : 'Listo';
+        playVoiceFeedbackTone(!hadError);
         setVoiceOverlayState(hadError ? 'error' : 'ok', hadError ? 'Completado con avisos' : 'Listo', summary, hadError ? 'Cerrar' : '', 3000);
       };
 
@@ -2202,12 +2234,15 @@
     function executeVoiceCommandResult(cmd, chosenText) {
       const out = cmd.run() || { ok: true, message: chosenText };
       if (out.danger) {
+        playVoiceFeedbackTone(true);
         // Danger countdown manages its own overlay state
         return;
       }
       if (out.ok === false) {
+        playVoiceFeedbackTone(false);
         setVoiceOverlayState('error', 'No disponible', out.message || chosenText, 'Cerrar', 2800);
       } else {
+        playVoiceFeedbackTone(true);
         setVoiceOverlayState('ok', 'Listo', out.message || chosenText, '', 2400);
       }
     }
@@ -2260,6 +2295,7 @@
         }
         if (!list.length) {
           if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded('');
+          playVoiceFeedbackTone(false);
           setVoiceOverlayState('error', 'Sin resultado', 'No se escuchó voz', 'Cerrar', 2200);
           return;
         }
@@ -2346,6 +2382,7 @@
         }
 
         resumeMediaAfterVoiceIfNeeded('');
+        playVoiceFeedbackTone(false);
         setVoiceOverlayState('error', 'No entendí', list[0], 'Cerrar', 2800);
         return;
       }
@@ -2354,6 +2391,7 @@
         voicePendingGamesSeq++;
         voiceIsListening = false;
         if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded('');
+        playVoiceFeedbackTone(false);
         setVoiceOverlayState('error', 'Voz', txt || 'No se entendió el comando', 'Cerrar', 2600);
         return;
       }

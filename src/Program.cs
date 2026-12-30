@@ -2657,6 +2657,7 @@ namespace Mando
                    path == "/api/display/lux" || path == "/api/display/apply" ||
                    path == "/api/agents/demo" ||
                    path == "/api/voice/pc/cancel" || path == "/api/voice/pc/trigger" ||
+                   path == "/api/voice/pc/feedback" ||
                    path == "/api/voice/audio" ||
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
@@ -3137,6 +3138,14 @@ namespace Mando
                             {
                                 PcVoiceOnDemand.CancelActiveCapture();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/voice/pc/feedback")
+                            {
+                                string okRaw = (GetQueryParam(query, "ok") ?? "").Trim().ToLowerInvariant();
+                                bool okTone = (okRaw == "1" || okRaw == "true");
+                                PcVoiceOnDemand.PlayFeedbackToneAsync(okTone);
+                                string toneName = okTone ? "ok" : "error";
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true,\"tone\":\"" + toneName + "\"}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/voice/pc/trigger")
                             {

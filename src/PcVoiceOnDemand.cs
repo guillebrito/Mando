@@ -812,6 +812,10 @@ namespace Mando
         // Soft chime player
         private static SoundPlayer ChimePlayer = null;
         private static MemoryStream ChimeStream = null;
+        private static SoundPlayer FeedbackOkPlayer = null;
+        private static MemoryStream FeedbackOkStream = null;
+        private static SoundPlayer FeedbackErrPlayer = null;
+        private static MemoryStream FeedbackErrStream = null;
 
         // SMTC proxy STA host
         private static Thread SmtcThread = null;
@@ -1006,8 +1010,16 @@ namespace Mando
             {
                 try { if (ChimePlayer != null) ChimePlayer.Dispose(); } catch { }
                 try { if (ChimeStream != null) ChimeStream.Dispose(); } catch { }
+                try { if (FeedbackOkPlayer != null) FeedbackOkPlayer.Dispose(); } catch { }
+                try { if (FeedbackOkStream != null) FeedbackOkStream.Dispose(); } catch { }
+                try { if (FeedbackErrPlayer != null) FeedbackErrPlayer.Dispose(); } catch { }
+                try { if (FeedbackErrStream != null) FeedbackErrStream.Dispose(); } catch { }
                 ChimePlayer = null;
                 ChimeStream = null;
+                FeedbackOkPlayer = null;
+                FeedbackOkStream = null;
+                FeedbackErrPlayer = null;
+                FeedbackErrStream = null;
             }
 
             lock (VoskLock)
@@ -2454,6 +2466,60 @@ namespace Mando
             return wav;
         }
 
+        private static byte[] BuildTwoToneWavBytes(double freq1, int dur1Ms, int gapMs, double freq2, int dur2Ms, double amp)
+        {
+            const int sr = 22050;
+            int n1 = (sr * dur1Ms) / 1000;
+            int ng = (sr * gapMs) / 1000;
+            int n2 = (sr * dur2Ms) / 1000;
+            int totalSamples = n1 + ng + n2;
+            int dataBytes = totalSamples * 2;
+            byte[] wav = new byte[44 + dataBytes];
+
+            using (MemoryStream ms = new MemoryStream(wav))
+            using (BinaryWriter bw = new BinaryWriter(ms))
+            {
+                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + dataBytes);
+                bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+                bw.Write(Encoding.ASCII.GetBytes("fmt "));
+                bw.Write(16);
+                bw.Write((short)1); // PCM
+                bw.Write((short)1); // mono
+                bw.Write(sr);
+                bw.Write(sr * 2);
+                bw.Write((short)2);
+                bw.Write((short)16);
+                bw.Write(Encoding.ASCII.GetBytes("data"));
+                bw.Write(dataBytes);
+
+                int fadeIn = (sr * 8) / 1000;
+                int fadeOut = (sr * 18) / 1000;
+
+                for (int i = 0; i < totalSamples; i++)
+                {
+                    double sample = 0.0;
+                    if (i < n1 || i >= n1 + ng)
+                    {
+                        bool first = (i < n1);
+                        double freq = first ? freq1 : freq2;
+                        int localIdx = first ? i : (i - n1 - ng);
+                        int localLen = first ? n1 : n2;
+                        double env = 1.0;
+                        if (localIdx < fadeIn && fadeIn > 0) env = (double)localIdx / (double)fadeIn;
+                        else if (localIdx > localLen - fadeOut && fadeOut > 0) env = (double)(localLen - localIdx) / (double)fadeOut;
+                        if (env < 0.0) env = 0.0;
+                        if (env > 1.0) env = 1.0;
+                        double t = (double)localIdx / (double)sr;
+                        sample = Math.Sin(2.0 * Math.PI * freq * t) * amp * env;
+                    }
+                    short pcm = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, (int)Math.Round(sample * 32767.0)));
+                    bw.Write(pcm);
+                }
+            }
+            return wav;
+        }
+
         private static void PlayChimeAsync()
         {
             try
@@ -2468,6 +2534,41 @@ namespace Mando
                         ChimePlayer.Load();
                     }
                     ChimePlayer.Play();
+                }
+            }
+            catch { }
+        }
+
+        public static void PlayFeedbackToneAsync(bool ok)
+        {
+            try
+            {
+                lock (ChimeLock)
+                {
+                    if (ok)
+                    {
+                        if (FeedbackOkPlayer == null)
+                        {
+                            // Rising G5 -> C6 double beep for success
+                            byte[] wav = BuildTwoToneWavBytes(783.99, 65, 35, 1046.50, 95, 0.22);
+                            FeedbackOkStream = new MemoryStream(wav, false);
+                            FeedbackOkPlayer = new SoundPlayer(FeedbackOkStream);
+                            FeedbackOkPlayer.Load();
+                        }
+                        FeedbackOkPlayer.Play();
+                    }
+                    else
+                    {
+                        if (FeedbackErrPlayer == null)
+                        {
+                            // Descending E4 -> C4 double beep for error / not understood
+                            byte[] wav = BuildTwoToneWavBytes(329.63, 85, 40, 261.63, 125, 0.24);
+                            FeedbackErrStream = new MemoryStream(wav, false);
+                            FeedbackErrPlayer = new SoundPlayer(FeedbackErrStream);
+                            FeedbackErrPlayer.Load();
+                        }
+                        FeedbackErrPlayer.Play();
+                    }
                 }
             }
             catch { }

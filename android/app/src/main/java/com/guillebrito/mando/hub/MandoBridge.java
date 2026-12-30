@@ -12,8 +12,11 @@ import android.content.pm.PackageManager;
 import android.hardware.ConsumerIrManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -3310,6 +3313,97 @@ public class MandoBridge {
     public String getVoiceTriggersJson() {
         boolean prox = isVoiceProximityEnabled();
         return "{\"proximity\":" + prox + "}";
+    }
+
+    private static short[] voiceFeedbackOkPcm = null;
+    private static short[] voiceFeedbackErrPcm = null;
+
+    private static short[] buildTwoTonePcm16(double freq1, int dur1Ms, int gapMs, double freq2, int dur2Ms, double amp) {
+        final int sr = 22050;
+        int n1 = (sr * dur1Ms) / 1000;
+        int ng = (sr * gapMs) / 1000;
+        int n2 = (sr * dur2Ms) / 1000;
+        int total = n1 + ng + n2;
+        short[] out = new short[total];
+        int fadeIn = (sr * 8) / 1000;
+        int fadeOut = (sr * 18) / 1000;
+        for (int i = 0; i < total; i++) {
+            double s = 0.0;
+            if (i < n1 || i >= n1 + ng) {
+                boolean first = (i < n1);
+                double freq = first ? freq1 : freq2;
+                int localIdx = first ? i : (i - n1 - ng);
+                int localLen = first ? n1 : n2;
+                double env = 1.0;
+                if (localIdx < fadeIn && fadeIn > 0) env = (double) localIdx / (double) fadeIn;
+                else if (localIdx > localLen - fadeOut && fadeOut > 0) env = (double) (localLen - localIdx) / (double) fadeOut;
+                if (env < 0.0) env = 0.0;
+                if (env > 1.0) env = 1.0;
+                double t = (double) localIdx / (double) sr;
+                s = Math.sin(2.0 * Math.PI * freq * t) * amp * env;
+            }
+            int v = (int) Math.round(s * 32767.0);
+            if (v > Short.MAX_VALUE) v = Short.MAX_VALUE;
+            if (v < Short.MIN_VALUE) v = Short.MIN_VALUE;
+            out[i] = (short) v;
+        }
+        return out;
+    }
+
+    @JavascriptInterface
+    public void playVoiceFeedbackTone(final boolean ok) {
+        if (destroyed) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AudioTrack track = null;
+                try {
+                    final int sr = 22050;
+                    short[] pcm;
+                    if (ok) {
+                        if (voiceFeedbackOkPcm == null) {
+                            voiceFeedbackOkPcm = buildTwoTonePcm16(783.99, 65, 35, 1046.50, 95, 0.24);
+                        }
+                        pcm = voiceFeedbackOkPcm;
+                    } else {
+                        if (voiceFeedbackErrPcm == null) {
+                            voiceFeedbackErrPcm = buildTwoTonePcm16(329.63, 85, 40, 261.63, 125, 0.26);
+                        }
+                        pcm = voiceFeedbackErrPcm;
+                    }
+                    int byteLen = pcm.length * 2;
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build();
+                    AudioFormat fmt = new AudioFormat.Builder()
+                            .setSampleRate(sr)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build();
+                    track = new AudioTrack(attrs, fmt, byteLen, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                    if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                        return;
+                    }
+                    track.write(pcm, 0, pcm.length);
+                    track.play();
+                    int durMs = (pcm.length * 1000) / sr;
+                    Thread.sleep(durMs + 60);
+                } catch (Exception ignored) {
+                } finally {
+                    if (track != null) {
+                        try {
+                            track.stop();
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            track.release();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        }, "VoiceFeedbackTone").start();
     }
 
     @JavascriptInterface
