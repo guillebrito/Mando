@@ -5,6 +5,8 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Media;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -30,15 +32,29 @@ namespace Mando
         private const int CHIME_ECHO_SKIP_MS = 120;
         private const int PREROLL_MS = 300;
         private const int PREROLL_CHUNKS = PREROLL_MS / CHUNK_MS; // 3 chunks
-        private const int SILENCE_AFTER_SPEECH_MS = 1100;
+        private const int SILENCE_AFTER_SPEECH_MS = 800;
         private const int NO_SPEECH_TIMEOUT_MS = 4800;
         private const int MAX_CAPTURE_MS = 8000;
         private const int WHISPER_TIMEOUT_MS = 15000;
+        private const int WHISPER_SERVER_PORT = 18765;
+        private const string WHISPER_SERVER_HOST = "127.0.0.1";
+        private const string WHISPER_SERVER_URL = "http://127.0.0.1:18765/inference";
+        private const int WHISPER_SERVER_START_TIMEOUT_MS = 15000;
+        private const int WHISPER_PROMPT_CACHE_SECONDS = 30;
+        private const int WHISPER_PROMPT_MAX_CHARS = 260;
+        private const int WHISPER_PROMPT_MAX_CUSTOM_BUTTONS = 4;
+        private const int WHISPER_PROMPT_MAX_LABEL_LEN = 24;
+        private const int WHISPER_GAME_RELOAD_DELAY_MS = 3000;
         private const int SMTC_CHECK_INTERVAL_MS = 4000;
         private const int BT_BUTTON_DEBOUNCE_MS = 600;
-        private const string WHISPER_MODEL_LABEL = "ggml-small-q5_1";
-        private const string WHISPER_MODEL_FILE = "ggml-small-q5_1.bin";
-        private const string DEFAULT_WHISPER_PROMPT = "Prende el aire en 24, apaga la tele, subi el volumen, baja el volumen, pausa, segui, silencia, abri Stremio, Discord, Steam, Chrome, Spotify, YouTube, eFootball, Antigravity, WhatsApp, suspender, reiniciar, apagar la PC.";
+        private const string WHISPER_SHARED_DIR = @"E:\AI\whisper";
+        private const string WHISPER_PRIMARY_MODEL_LABEL = "ggml-large-v3-turbo-q5_0";
+        private const string WHISPER_PRIMARY_MODEL_FILE = "ggml-large-v3-turbo-q5_0.bin";
+        private const long WHISPER_PRIMARY_MODEL_MIN_BYTES = 104857600L; // 100 MB
+        private const string WHISPER_SMALL_MODEL_LABEL = "ggml-small-q5_1";
+        private const string WHISPER_SMALL_MODEL_FILE = "ggml-small-q5_1.bin";
+        private const long WHISPER_SMALL_MODEL_MIN_BYTES = 10485760L; // 10 MB
+        private const string CORE_WHISPER_PROMPT = "Comandos en espanol argentino: prende el aire en 24, apaga la tele, subi el volumen, baja el volumen, pausa, segui, silencia, abri Stremio, Discord, Steam, Spotify, YouTube, clima, futbol.";
 
         internal sealed class VoiceTranscriptionResult
         {
@@ -73,25 +89,26 @@ namespace Mando
                 get { return "whisper"; }
             }
 
-            private static void GetPaths(out string cliPath, out string modelPath)
+            public static void GetPaths(out string whisperDir, out string cliPath, out string serverPath, out string modelPath, out string modelLabel)
             {
-                string baseDir = Program.BaseDir;
-                if (string.IsNullOrEmpty(baseDir)) baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string whisperDir = Path.Combine(baseDir, @"voice-local\whisper");
+                whisperDir = ResolveWhisperDirectory();
                 cliPath = Path.Combine(whisperDir, "whisper-cli.exe");
-                modelPath = Path.Combine(whisperDir, WHISPER_MODEL_FILE);
+                serverPath = Path.Combine(whisperDir, "whisper-server.exe");
+                modelPath = ResolvePrimaryModelPath(whisperDir, out modelLabel);
             }
 
             public bool IsAvailable()
             {
                 try
                 {
+                    string whisperDir;
                     string cliPath;
+                    string serverPath;
                     string modelPath;
-                    GetPaths(out cliPath, out modelPath);
-                    if (!File.Exists(cliPath) || !File.Exists(modelPath)) return false;
-                    FileInfo fi = new FileInfo(modelPath);
-                    return fi.Length > 1048576;
+                    string modelLabel;
+                    GetPaths(out whisperDir, out cliPath, out serverPath, out modelPath, out modelLabel);
+                    if (string.IsNullOrEmpty(modelPath)) return false;
+                    return File.Exists(cliPath) || (AppConfig.VoiceWhisperKeepLoaded && !HeavyGameRunning && File.Exists(serverPath));
                 }
                 catch
                 {
@@ -105,10 +122,13 @@ namespace Mando
                 res.Engine = EngineName;
                 Stopwatch sw = Stopwatch.StartNew();
 
+                string whisperDir;
                 string cliPath;
+                string serverPath;
                 string modelPath;
-                GetPaths(out cliPath, out modelPath);
-                if (!File.Exists(cliPath) || !File.Exists(modelPath))
+                string modelLabel;
+                GetPaths(out whisperDir, out cliPath, out serverPath, out modelPath, out modelLabel);
+                if (string.IsNullOrEmpty(modelPath) || (!File.Exists(cliPath) && !File.Exists(serverPath)))
                 {
                     sw.Stop();
                     res.ElapsedMs = sw.ElapsedMilliseconds;
@@ -116,17 +136,200 @@ namespace Mando
                     return res;
                 }
 
+                string prompt = string.IsNullOrEmpty(promptHint)
+                    ? BuildDynamicWhisperPrompt()
+                    : SanitizeWhisperPromptAscii(promptHint);
+
+                bool heavyGame = HeavyGameRunning;
+                if (heavyGame)
+                {
+                    if (!File.Exists(cliPath))
+                    {
+                        sw.Stop();
+                        res.ElapsedMs = sw.ElapsedMilliseconds;
+                        res.Error = "Whisper CLI no está disponible";
+                        return res;
+                    }
+                    string gameModelLabel;
+                    string gameModelPath = ResolveGameCpuModelPath(whisperDir, out gameModelLabel);
+                    if (string.IsNullOrEmpty(gameModelPath))
+                    {
+                        gameModelPath = modelPath;
+                    }
+                    return TranscribeViaCli(cliPath, gameModelPath, wavBytes, prompt, true, res, sw);
+                }
+
+                if (AppConfig.VoiceWhisperKeepLoaded && File.Exists(serverPath))
+                {
+                    if (!HeavyGameRunning && EnsureWhisperServerStarted())
+                    {
+                        string serverErr;
+                        string rawText;
+                        if (TryTranscribeViaServer(wavBytes, prompt, out rawText, out serverErr))
+                        {
+                            string cleanedSrv = CleanWhisperTranscript(rawText);
+                            sw.Stop();
+                            res.ElapsedMs = sw.ElapsedMilliseconds;
+                            if (string.IsNullOrEmpty(cleanedSrv))
+                            {
+                                res.Ok = false;
+                                res.Error = "No se detectó voz";
+                                return res;
+                            }
+                            List<string> srvCandidates = BuildWhisperCandidates(cleanedSrv);
+                            res.Ok = srvCandidates.Count > 0;
+                            if (res.Ok)
+                            {
+                                res.Text = srvCandidates[0];
+                                res.Candidates = srvCandidates;
+                            }
+                            else
+                            {
+                                res.Error = "No se detectó voz";
+                            }
+                            return res;
+                        }
+                        AppLogger.LogError("WhisperLocalTranscriber.ServerFallback", serverErr ?? "Error HTTP whisper-server");
+                        StopWhisperServer();
+                    }
+                }
+
+                if (!File.Exists(cliPath))
+                {
+                    sw.Stop();
+                    res.ElapsedMs = sw.ElapsedMilliseconds;
+                    res.Error = "Whisper CLI no está disponible";
+                    return res;
+                }
+
+                bool fallbackForceCpu = HeavyGameRunning;
+                string cliModelPath = modelPath;
+                if (fallbackForceCpu)
+                {
+                    string gmLabel;
+                    string gmPath = ResolveGameCpuModelPath(whisperDir, out gmLabel);
+                    if (!string.IsNullOrEmpty(gmPath)) cliModelPath = gmPath;
+                }
+                return TranscribeViaCli(cliPath, cliModelPath, wavBytes, prompt, fallbackForceCpu, res, sw);
+            }
+
+            private static bool TryTranscribeViaServer(byte[] wavBytes, string prompt, out string rawText, out string errorMsg)
+            {
+                rawText = "";
+                errorMsg = "";
+                HttpWebResponse resp = null;
+                try
+                {
+                    string boundary = "----MandoWhisper" + Guid.NewGuid().ToString("N");
+                    byte[] payload = BuildMultipartPayload(boundary, wavBytes, prompt);
+
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(WHISPER_SERVER_URL);
+                    req.Method = "POST";
+                    req.Proxy = null;
+                    req.KeepAlive = false;
+                    req.ServicePoint.Expect100Continue = false;
+                    req.ContentType = "multipart/form-data; boundary=" + boundary;
+                    req.ContentLength = payload.Length;
+                    req.Timeout = WHISPER_TIMEOUT_MS;
+                    req.ReadWriteTimeout = WHISPER_TIMEOUT_MS;
+
+                    using (Stream reqStream = req.GetRequestStream())
+                    {
+                        reqStream.Write(payload, 0, payload.Length);
+                    }
+
+                    resp = (HttpWebResponse)req.GetResponse();
+                    if (resp.StatusCode != HttpStatusCode.OK)
+                    {
+                        errorMsg = "HTTP " + ((int)resp.StatusCode).ToString(CultureInfo.InvariantCulture);
+                        return false;
+                    }
+
+                    string body;
+                    using (Stream rs = resp.GetResponseStream())
+                    using (StreamReader sr = new StreamReader(rs, Encoding.UTF8))
+                    {
+                        body = sr.ReadToEnd();
+                    }
+
+                    string parsed;
+                    if (!TryParseWhisperJsonText(body, out parsed))
+                    {
+                        errorMsg = "Respuesta JSON inválida de whisper-server";
+                        return false;
+                    }
+                    rawText = parsed;
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    errorMsg = ex.GetType().Name + ": " + ex.Message;
+                    return false;
+                }
+                finally
+                {
+                    if (resp != null)
+                    {
+                        try { resp.Close(); } catch { }
+                    }
+                }
+            }
+
+            private static byte[] BuildMultipartPayload(string boundary, byte[] wavBytes, string prompt)
+            {
+                Encoding utf8 = Encoding.UTF8;
+                using (MemoryStream ms = new MemoryStream(wavBytes.Length + 1024))
+                {
+                    WriteMultipartField(ms, utf8, boundary, "language", "es");
+                    WriteMultipartField(ms, utf8, boundary, "response_format", "json");
+                    if (!string.IsNullOrEmpty(prompt))
+                    {
+                        WriteMultipartField(ms, utf8, boundary, "prompt", prompt);
+                    }
+                    WriteMultipartField(ms, utf8, boundary, "temperature", "0.0");
+
+                    byte[] fileHdr = utf8.GetBytes(
+                        "--" + boundary + "\r\n" +
+                        "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n" +
+                        "Content-Type: audio/wav\r\n\r\n");
+                    ms.Write(fileHdr, 0, fileHdr.Length);
+                    ms.Write(wavBytes, 0, wavBytes.Length);
+
+                    byte[] trailer = utf8.GetBytes("\r\n--" + boundary + "--\r\n");
+                    ms.Write(trailer, 0, trailer.Length);
+                    return ms.ToArray();
+                }
+            }
+
+            private static void WriteMultipartField(MemoryStream ms, Encoding utf8, string boundary, string name, string value)
+            {
+                byte[] chunk = utf8.GetBytes(
+                    "--" + boundary + "\r\n" +
+                    "Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" +
+                    (value ?? "") + "\r\n");
+                ms.Write(chunk, 0, chunk.Length);
+            }
+
+            private static VoiceTranscriptionResult TranscribeViaCli(
+                string cliPath,
+                string modelPath,
+                byte[] wavBytes,
+                string prompt,
+                bool forceCpu,
+                VoiceTranscriptionResult res,
+                Stopwatch sw)
+            {
                 string tmpWav = Path.Combine(Path.GetTempPath(), "mando_voice_" + Guid.NewGuid().ToString("N") + ".wav");
                 Process proc = null;
                 try
                 {
                     File.WriteAllBytes(tmpWav, wavBytes);
 
-                    int threads = Math.Min(6, Math.Max(2, Environment.ProcessorCount / 2));
-                    string prompt = SanitizeWhisperPromptAscii(string.IsNullOrEmpty(promptHint) ? DEFAULT_WHISPER_PROMPT : promptHint);
+                    int threads = GetWhisperThreads();
                     string args = "-m \"" + modelPath + "\" -f \"" + tmpWav + "\" -l es --no-timestamps -t " +
                                   threads.ToString(CultureInfo.InvariantCulture) +
-                                  " -bo 2 -bs 2 --prompt \"" + prompt + "\"";
+                                  " -bs 2 -bo 2 -sns" + (forceCpu ? " -ng" : "") +
+                                  " --prompt \"" + prompt + "\"";
 
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = cliPath;
@@ -438,6 +641,57 @@ namespace Mando
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
         private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const int JobObjectExtendedLimitInformation = 9;
+        private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(IntPtr hJob, int JobObjectInfoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         private static extern uint waveInGetNumDevs();
 
@@ -508,8 +762,23 @@ namespace Mando
         private static readonly object CaptureLock = new object();
         private static readonly object VoskLock = new object();
         private static readonly object WhisperLock = new object();
+        private static readonly object WhisperServerLock = new object();
+        private static readonly object WhisperPromptLock = new object();
+        private static readonly object GameStateLock = new object();
+        private static readonly object GameTitleCacheLock = new object();
         private static readonly object ChimeLock = new object();
         private static readonly object DebounceLock = new object();
+
+        private static Process WhisperServerProc = null;
+        private static IntPtr WhisperServerJobHandle = IntPtr.Zero;
+        private static string RunningWhisperServerPath = "";
+        private static string RunningWhisperModelPath = "";
+        private static string CachedWhisperPrompt = null;
+        private static DateTime CachedWhisperPromptUtc = DateTime.MinValue;
+        private static volatile bool HeavyGameRunning = false;
+        private static string ActiveHeavyGameName = "";
+        private static int GameReloadGen = 0;
+        private static Dictionary<string, string> GameTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly IVoiceTranscriber WhisperTranscriber = new WhisperLocalTranscriber();
         private static readonly IVoiceTranscriber VoskTranscriber = new VoskFallbackTranscriber();
@@ -674,6 +943,22 @@ namespace Mando
                 SmtcThread.IsBackground = true;
                 SmtcThread.SetApartmentState(ApartmentState.STA);
                 SmtcThread.Start();
+
+                if (AppConfig.VoiceWhisperKeepLoaded && !HeavyGameRunning)
+                {
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try
+                        {
+                            Thread.Sleep(1500);
+                            if (!ShuttingDown && AppConfig.VoiceWhisperKeepLoaded && !HeavyGameRunning)
+                            {
+                                EnsureWhisperServerStarted();
+                            }
+                        }
+                        catch { }
+                    });
+                }
             }
         }
 
@@ -692,6 +977,8 @@ namespace Mando
             }
 
             CancelActiveCapture();
+            StopWhisperServer();
+            CloseWhisperServerJob();
 
             if (formToClose != null)
             {
@@ -734,8 +1021,136 @@ namespace Mando
             }
         }
 
+        public static void UpdateRunningGames(List<GameLauncherManager.RunningGameInfo> runningGames)
+        {
+            bool hasHeavy = false;
+            string foundName = "";
+
+            if (runningGames != null && runningGames.Count > 0)
+            {
+                for (int i = 0; i < runningGames.Count; i++)
+                {
+                    GameLauncherManager.RunningGameInfo info = runningGames[i];
+                    if (info == null) continue;
+                    string id = info.Id ?? "";
+                    if (IsSwgohText(id)) continue;
+
+                    string title = ResolveGameTitle(id);
+                    if (IsSwgohText(title)) continue;
+
+                    hasHeavy = true;
+                    foundName = !string.IsNullOrEmpty(title) ? title : id;
+                    break;
+                }
+            }
+
+            bool transitionedToHeavy = false;
+            bool transitionedToIdle = false;
+            int myReloadGen = 0;
+            lock (GameStateLock)
+            {
+                bool wasHeavy = HeavyGameRunning;
+                HeavyGameRunning = hasHeavy;
+                ActiveHeavyGameName = foundName;
+                if (hasHeavy && !wasHeavy)
+                {
+                    GameReloadGen++;
+                    transitionedToHeavy = true;
+                }
+                else if (!hasHeavy && wasHeavy)
+                {
+                    GameReloadGen++;
+                    myReloadGen = GameReloadGen;
+                    transitionedToIdle = true;
+                }
+            }
+
+            if (transitionedToHeavy)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { StopWhisperServer(); } catch { }
+                });
+            }
+            else if (transitionedToIdle && !ShuttingDown)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        Thread.Sleep(WHISPER_GAME_RELOAD_DELAY_MS);
+                        bool stillIdle;
+                        lock (GameStateLock)
+                        {
+                            stillIdle = (!HeavyGameRunning && myReloadGen == GameReloadGen);
+                        }
+                        if (stillIdle && !ShuttingDown && AppConfig.VoiceWhisperKeepLoaded)
+                        {
+                            EnsureWhisperServerStarted();
+                        }
+                    }
+                    catch { }
+                });
+            }
+        }
+
+        private static bool IsSwgohText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            string lower = text.ToLowerInvariant();
+            if (lower.IndexOf("swgoh", StringComparison.Ordinal) >= 0) return true;
+            if (lower.IndexOf("star wars", StringComparison.Ordinal) >= 0) return true;
+            if (lower.IndexOf("galaxy of heroes", StringComparison.Ordinal) >= 0) return true;
+            if (lower.IndexOf("galaxyofheroes", StringComparison.Ordinal) >= 0) return true;
+            return false;
+        }
+
+        private static string ResolveGameTitle(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return "";
+            lock (GameTitleCacheLock)
+            {
+                string cached;
+                if (GameTitleCache.TryGetValue(id, out cached) && !string.IsNullOrEmpty(cached))
+                {
+                    return cached;
+                }
+            }
+            string direct = GameLauncherManager.GetGameTitleById(id);
+            if (!string.IsNullOrEmpty(direct))
+            {
+                lock (GameTitleCacheLock)
+                {
+                    if (GameTitleCache.Count > 256) GameTitleCache.Clear();
+                    GameTitleCache[id] = direct;
+                }
+                return direct;
+            }
+            return "";
+        }
+
         public static void NotifyConfigChanged()
         {
+            InvalidateWhisperPromptCache();
+            if (!AppConfig.VoiceWhisperKeepLoaded || HeavyGameRunning)
+            {
+                StopWhisperServer();
+            }
+            else if (!ShuttingDown)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        if (!ShuttingDown && AppConfig.VoiceWhisperKeepLoaded && !HeavyGameRunning)
+                        {
+                            EnsureWhisperServerStarted();
+                        }
+                    }
+                    catch { }
+                });
+            }
+
             SmtcHiddenForm f;
             lock (LifecycleLock) { f = SmtcForm; }
             if (f != null && !f.IsDisposed && f.IsHandleCreated)
@@ -781,22 +1196,681 @@ namespace Mando
             bool whisperReady = WhisperTranscriber.IsAvailable();
             bool voskReady = !whisperReady && VoskTranscriber.IsAvailable();
             string engine = whisperReady ? "whisper" : (voskReady ? "vosk" : "none");
+            bool serverRunning = IsWhisperServerRunning();
+            string whisperDir;
+            string cliPath;
+            string serverPath;
+            string primaryModelPath;
+            string primaryModelLabel;
+            WhisperLocalTranscriber.GetPaths(out whisperDir, out cliPath, out serverPath, out primaryModelPath, out primaryModelLabel);
+            bool cudaAvailable = IsCudaAvailable(whisperDir);
+            bool hasServerExe = false;
+            bool hasCliExe = false;
+            try { hasServerExe = File.Exists(serverPath); } catch { }
+            try { hasCliExe = File.Exists(cliPath); } catch { }
+
+            bool heavyGame;
+            string activeHeavyGame;
+            lock (GameStateLock)
+            {
+                heavyGame = HeavyGameRunning;
+                activeHeavyGame = ActiveHeavyGameName ?? "";
+            }
+
+            string activeModelLabel = primaryModelLabel;
+            string whisperMode = "none";
+            if (whisperReady)
+            {
+                if (heavyGame && hasCliExe)
+                {
+                    whisperMode = "game-cpu-cli";
+                    string gameLabel;
+                    ResolveGameCpuModelPath(whisperDir, out gameLabel);
+                    activeModelLabel = gameLabel;
+                }
+                else if (AppConfig.VoiceWhisperKeepLoaded && hasServerExe && !heavyGame)
+                {
+                    whisperMode = cudaAvailable ? "gpu-server" : "ram-server";
+                }
+                else if (hasCliExe)
+                {
+                    whisperMode = cudaAvailable ? "on-demand-gpu-cli" : "on-demand-cli";
+                }
+                else if (hasServerExe && !heavyGame)
+                {
+                    whisperMode = cudaAvailable ? "gpu-server" : "ram-server";
+                }
+            }
+            string dynPrompt = BuildDynamicWhisperPrompt();
 
             StringBuilder sb = new StringBuilder();
             sb.Append("{");
             sb.Append("\"enabled\":true,");
             sb.Append("\"btButtonEnabled\":").Append(AppConfig.VoiceBtButtonEnabled ? "true" : "false").Append(",");
+            sb.Append("\"keepLoaded\":").Append(AppConfig.VoiceWhisperKeepLoaded ? "true" : "false").Append(",");
+            sb.Append("\"serverRunning\":").Append(serverRunning ? "true" : "false").Append(",");
+            sb.Append("\"whisperMode\":\"").Append(whisperMode).Append("\",");
+            sb.Append("\"whisperDir\":\"").Append(Program.Esc(whisperDir ?? "")).Append("\",");
+            sb.Append("\"cudaAvailable\":").Append(cudaAvailable ? "true" : "false").Append(",");
+            sb.Append("\"heavyGameRunning\":").Append(heavyGame ? "true" : "false").Append(",");
+            sb.Append("\"activeHeavyGame\":\"").Append(Program.Esc(activeHeavyGame)).Append("\",");
+            sb.Append("\"promptChars\":").Append(dynPrompt.Length.ToString(CultureInfo.InvariantCulture)).Append(",");
             sb.Append("\"smtcProxyActive\":").Append(SmtcProxyActive ? "true" : "false").Append(",");
             sb.Append("\"micOpen\":").Append(MicOpen ? "true" : "false").Append(",");
             sb.Append("\"capturing\":").Append(Capturing ? "true" : "false").Append(",");
             sb.Append("\"voskLoaded\":").Append(VoskLoaded ? "true" : "false").Append(",");
             sb.Append("\"engine\":\"").Append(engine).Append("\",");
             sb.Append("\"whisperReady\":").Append(whisperReady ? "true" : "false").Append(",");
-            sb.Append("\"model\":\"").Append(WHISPER_MODEL_LABEL).Append("\",");
+            sb.Append("\"model\":\"").Append(Program.Esc(activeModelLabel ?? "none")).Append("\",");
             sb.Append("\"btWarmupMs\":").Append(BT_WARMUP_MS).Append(",");
             sb.Append("\"status\":\"").Append(Program.Esc(StatusText ?? "En espera")).Append("\"");
             sb.Append("}");
             return sb.ToString();
+        }
+
+        private static bool HasWhisperBinary(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                return File.Exists(Path.Combine(dir, "whisper-cli.exe")) ||
+                       File.Exists(Path.Combine(dir, "whisper-server.exe"));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static string ResolveWhisperDirectory()
+        {
+            // 1. Explicit config override
+            if (!string.IsNullOrEmpty(AppConfig.VoiceWhisperDir))
+            {
+                string cfgDir = AppConfig.VoiceWhisperDir.Trim();
+                if (HasWhisperBinary(cfgDir)) return cfgDir;
+            }
+
+            // 2. Environment variable (process scope, then User scope)
+            try
+            {
+                string envDir = Environment.GetEnvironmentVariable("MANDO_WHISPER_DIR");
+                if (string.IsNullOrEmpty(envDir))
+                {
+                    envDir = Environment.GetEnvironmentVariable("MANDO_WHISPER_DIR", EnvironmentVariableTarget.User);
+                }
+                if (!string.IsNullOrEmpty(envDir))
+                {
+                    envDir = envDir.Trim();
+                    if (HasWhisperBinary(envDir)) return envDir;
+                }
+            }
+            catch { }
+
+            // 3. Shared install directory
+            if (HasWhisperBinary(WHISPER_SHARED_DIR)) return WHISPER_SHARED_DIR;
+
+            // 4. Portable fallback
+            string baseDir = Program.BaseDir;
+            if (string.IsNullOrEmpty(baseDir)) baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            return Path.Combine(baseDir, @"voice-local\whisper");
+        }
+
+        private static bool IsCudaAvailable(string whisperDir)
+        {
+            if (string.IsNullOrEmpty(whisperDir)) return false;
+            try
+            {
+                return File.Exists(Path.Combine(whisperDir, "ggml-cuda.dll"));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsValidModelFile(string path, long minBytes)
+        {
+            try
+            {
+                if (!File.Exists(path)) return false;
+                FileInfo fi = new FileInfo(path);
+                return fi.Length > minBytes;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string ResolvePrimaryModelPath(string whisperDir, out string modelLabel)
+        {
+            modelLabel = "none";
+            if (string.IsNullOrEmpty(whisperDir)) return "";
+
+            string turboPath = Path.Combine(whisperDir, WHISPER_PRIMARY_MODEL_FILE);
+            if (IsValidModelFile(turboPath, WHISPER_PRIMARY_MODEL_MIN_BYTES))
+            {
+                modelLabel = WHISPER_PRIMARY_MODEL_LABEL;
+                return turboPath;
+            }
+
+            string smallPath = Path.Combine(whisperDir, WHISPER_SMALL_MODEL_FILE);
+            if (IsValidModelFile(smallPath, WHISPER_SMALL_MODEL_MIN_BYTES))
+            {
+                modelLabel = WHISPER_SMALL_MODEL_LABEL;
+                return smallPath;
+            }
+
+            return "";
+        }
+
+        private static string ResolveGameCpuModelPath(string whisperDir, out string modelLabel)
+        {
+            modelLabel = "none";
+            if (string.IsNullOrEmpty(whisperDir)) return "";
+
+            string smallPath = Path.Combine(whisperDir, WHISPER_SMALL_MODEL_FILE);
+            if (IsValidModelFile(smallPath, WHISPER_SMALL_MODEL_MIN_BYTES))
+            {
+                modelLabel = WHISPER_SMALL_MODEL_LABEL;
+                return smallPath;
+            }
+
+            return ResolvePrimaryModelPath(whisperDir, out modelLabel);
+        }
+
+        private static int GetWhisperThreads()
+        {
+            return Math.Min(8, Math.Max(4, Environment.ProcessorCount - 2));
+        }
+
+        private static void InvalidateWhisperPromptCache()
+        {
+            lock (WhisperPromptLock)
+            {
+                CachedWhisperPrompt = null;
+                CachedWhisperPromptUtc = DateTime.MinValue;
+            }
+        }
+
+        private static string BuildDynamicWhisperPrompt()
+        {
+            lock (WhisperPromptLock)
+            {
+                if (CachedWhisperPrompt != null &&
+                    (DateTime.UtcNow - CachedWhisperPromptUtc).TotalSeconds < WHISPER_PROMPT_CACHE_SECONDS)
+                {
+                    return CachedWhisperPrompt;
+                }
+            }
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            seen.Add("stremio");
+            seen.Add("discord");
+            seen.Add("steam");
+            seen.Add("spotify");
+            seen.Add("youtube");
+            seen.Add("clima");
+            seen.Add("futbol");
+            StringBuilder sb = new StringBuilder(WHISPER_PROMPT_MAX_CHARS);
+            sb.Append(SanitizeWhisperPromptAscii(CORE_WHISPER_PROMPT));
+
+            try
+            {
+                List<AppConfig.CustomButtonConfig> btns = AppConfig.GetCustomButtonsSnapshot();
+                if (btns != null)
+                {
+                    int added = 0;
+                    for (int i = 0; i < btns.Count && added < WHISPER_PROMPT_MAX_CUSTOM_BUTTONS; i++)
+                    {
+                        AppConfig.CustomButtonConfig b = btns[i];
+                        if (b == null || !b.Enabled) continue;
+                        if (string.Equals(b.Kind, "free", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.Equals(b.Kind, "builtin", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.IsNullOrEmpty(b.Label) || b.Label.Length > WHISPER_PROMPT_MAX_LABEL_LEN) continue;
+                        if (AppendPromptTerm(sb, seen, b.Label))
+                        {
+                            added++;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            string built = sb.ToString();
+            if (built.Length > WHISPER_PROMPT_MAX_CHARS)
+            {
+                built = built.Substring(0, WHISPER_PROMPT_MAX_CHARS).TrimEnd(' ', ',');
+            }
+
+            lock (WhisperPromptLock)
+            {
+                CachedWhisperPrompt = built;
+                CachedWhisperPromptUtc = DateTime.UtcNow;
+            }
+            return built;
+        }
+
+        private static bool AppendPromptTerm(StringBuilder sb, HashSet<string> seen, string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return false;
+            string cleaned = raw.Replace("\u2122", "").Replace("\u00AE", "").Replace(":", " ");
+            cleaned = SanitizeWhisperPromptAscii(cleaned);
+            if (cleaned.Length < 2 || cleaned.Length > WHISPER_PROMPT_MAX_LABEL_LEN) return false;
+            if (seen.Contains(cleaned)) return false;
+            if (sb.Length + 2 + cleaned.Length > WHISPER_PROMPT_MAX_CHARS) return false;
+            if (sb.Length > 0) sb.Append(", ");
+            sb.Append(cleaned);
+            seen.Add(cleaned);
+            return true;
+        }
+
+        private static bool IsWhisperServerRunning()
+        {
+            lock (WhisperServerLock)
+            {
+                if (WhisperServerProc == null) return false;
+                try
+                {
+                    return !WhisperServerProc.HasExited;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        private static bool EnsureWhisperServerStarted()
+        {
+            if (ShuttingDown || !AppConfig.VoiceWhisperKeepLoaded || HeavyGameRunning) return false;
+
+            string whisperDir;
+            string cliPath;
+            string serverPath;
+            string modelPath;
+            string modelLabel;
+            WhisperLocalTranscriber.GetPaths(out whisperDir, out cliPath, out serverPath, out modelPath, out modelLabel);
+            if (!File.Exists(serverPath) || string.IsNullOrEmpty(modelPath))
+            {
+                StopWhisperServer();
+                return false;
+            }
+
+            string fullServerPath = "";
+            string fullModelPath = "";
+            try
+            {
+                fullServerPath = Path.GetFullPath(serverPath);
+                fullModelPath = Path.GetFullPath(modelPath);
+            }
+            catch
+            {
+                return false;
+            }
+
+            lock (WhisperServerLock)
+            {
+                if (ShuttingDown || !AppConfig.VoiceWhisperKeepLoaded || HeavyGameRunning) return false;
+
+                if (WhisperServerProc != null)
+                {
+                    bool alive = false;
+                    try { alive = !WhisperServerProc.HasExited; } catch { alive = false; }
+                    bool sameTarget = string.Equals(RunningWhisperServerPath, fullServerPath, StringComparison.OrdinalIgnoreCase) &&
+                                      string.Equals(RunningWhisperModelPath, fullModelPath, StringComparison.OrdinalIgnoreCase);
+                    if (alive && sameTarget)
+                    {
+                        return true;
+                    }
+                    try { if (alive) { WhisperServerProc.Kill(); WhisperServerProc.WaitForExit(1500); } } catch { }
+                    try { WhisperServerProc.Dispose(); } catch { }
+                    WhisperServerProc = null;
+                    RunningWhisperServerPath = "";
+                    RunningWhisperModelPath = "";
+                }
+
+                Process proc = null;
+                try
+                {
+                    if (ProbeWhisperServerReady())
+                    {
+                        CleanupStaleWhisperServerProcesses(serverPath);
+                    }
+
+                    int threads = GetWhisperThreads();
+                    string args = "-m \"" + modelPath + "\" --host " + WHISPER_SERVER_HOST +
+                                  " --port " + WHISPER_SERVER_PORT.ToString(CultureInfo.InvariantCulture) +
+                                  " -l es -t " + threads.ToString(CultureInfo.InvariantCulture) +
+                                  " -bs 2 -bo 2 -sns --inference-path /inference";
+
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = serverPath;
+                    psi.Arguments = args;
+                    psi.WorkingDirectory = Path.GetDirectoryName(serverPath);
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    psi.StandardOutputEncoding = Encoding.UTF8;
+                    psi.StandardErrorEncoding = Encoding.UTF8;
+
+                    StringBuilder stderrTail = new StringBuilder();
+                    object errLock = new object();
+
+                    proc = new Process();
+                    proc.StartInfo = psi;
+                    proc.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        // Drain stdout asynchronously so pipe buffers never deadlock.
+                    };
+                    proc.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data == null) return;
+                        lock (errLock)
+                        {
+                            if (stderrTail.Length < 1024)
+                            {
+                                if (stderrTail.Length > 0) stderrTail.Append(' ');
+                                stderrTail.Append(e.Data);
+                            }
+                        }
+                    };
+
+                    if (!proc.Start())
+                    {
+                        try { proc.Dispose(); } catch { }
+                        return false;
+                    }
+                    AssignToWhisperServerJobLocked(proc);
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    WhisperServerProc = proc;
+                    RunningWhisperServerPath = fullServerPath;
+                    RunningWhisperModelPath = fullModelPath;
+
+                    Stopwatch sw = Stopwatch.StartNew();
+                    bool ready = false;
+                    while (sw.ElapsedMilliseconds < WHISPER_SERVER_START_TIMEOUT_MS)
+                    {
+                        if (ShuttingDown || !AppConfig.VoiceWhisperKeepLoaded || HeavyGameRunning)
+                        {
+                            break;
+                        }
+                        bool exited = false;
+                        try { exited = proc.HasExited; } catch { exited = true; }
+                        if (exited)
+                        {
+                            string errMsg;
+                            lock (errLock) { errMsg = stderrTail.ToString(); }
+                            AppLogger.LogError("PcVoiceOnDemand.EnsureWhisperServerStarted", new Exception("whisper-server salió temprano: " + errMsg));
+                            break;
+                        }
+                        if (ProbeWhisperServerReady())
+                        {
+                            ready = true;
+                            break;
+                        }
+                        Thread.Sleep(80);
+                    }
+
+                    if (!ready)
+                    {
+                        WhisperServerProc = null;
+                        RunningWhisperServerPath = "";
+                        RunningWhisperModelPath = "";
+                        try { if (!proc.HasExited) { proc.Kill(); proc.WaitForExit(1000); } } catch { }
+                        try { proc.Dispose(); } catch { }
+                        return false;
+                    }
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("PcVoiceOnDemand.EnsureWhisperServerStarted", ex);
+                    if (WhisperServerProc == proc)
+                    {
+                        WhisperServerProc = null;
+                        RunningWhisperServerPath = "";
+                        RunningWhisperModelPath = "";
+                    }
+                    if (proc != null)
+                    {
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        try { proc.Dispose(); } catch { }
+                    }
+                    return false;
+                }
+            }
+        }
+
+        private static bool ProbeWhisperServerReady()
+        {
+            TcpClient tcp = null;
+            try
+            {
+                tcp = new TcpClient();
+                IAsyncResult ar = tcp.BeginConnect(WHISPER_SERVER_HOST, WHISPER_SERVER_PORT, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(150, false))
+                {
+                    return false;
+                }
+                tcp.EndConnect(ar);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (tcp != null)
+                {
+                    try { tcp.Close(); } catch { }
+                }
+            }
+        }
+
+        private static void StopWhisperServer()
+        {
+            Process proc = null;
+            lock (WhisperServerLock)
+            {
+                proc = WhisperServerProc;
+                WhisperServerProc = null;
+                RunningWhisperServerPath = "";
+                RunningWhisperModelPath = "";
+            }
+            if (proc != null)
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill();
+                        proc.WaitForExit(1500);
+                    }
+                }
+                catch { }
+                try { proc.Dispose(); } catch { }
+            }
+        }
+
+        private static IntPtr EnsureWhisperServerJobLocked()
+        {
+            if (WhisperServerJobHandle != IntPtr.Zero) return WhisperServerJobHandle;
+            IntPtr hJob = IntPtr.Zero;
+            IntPtr infoPtr = IntPtr.Zero;
+            try
+            {
+                hJob = CreateJobObjectW(IntPtr.Zero, null);
+                if (hJob == IntPtr.Zero)
+                {
+                    AppLogger.LogError("PcVoiceOnDemand.EnsureWhisperServerJobLocked", "CreateJobObjectW Win32=" + Marshal.GetLastWin32Error());
+                    return IntPtr.Zero;
+                }
+
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                int size = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+                infoPtr = Marshal.AllocHGlobal(size);
+                Marshal.StructureToPtr(info, infoPtr, false);
+
+                if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, infoPtr, (uint)size))
+                {
+                    AppLogger.LogError("PcVoiceOnDemand.EnsureWhisperServerJobLocked", "SetInformationJobObject Win32=" + Marshal.GetLastWin32Error());
+                    try { CloseHandle(hJob); } catch { }
+                    return IntPtr.Zero;
+                }
+
+                WhisperServerJobHandle = hJob;
+                return hJob;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("PcVoiceOnDemand.EnsureWhisperServerJobLocked", ex);
+                if (hJob != IntPtr.Zero)
+                {
+                    try { CloseHandle(hJob); } catch { }
+                }
+                return IntPtr.Zero;
+            }
+            finally
+            {
+                if (infoPtr != IntPtr.Zero)
+                {
+                    try { Marshal.FreeHGlobal(infoPtr); } catch { }
+                }
+            }
+        }
+
+        private static void AssignToWhisperServerJobLocked(Process proc)
+        {
+            if (proc == null) return;
+            try
+            {
+                IntPtr hJob = EnsureWhisperServerJobLocked();
+                if (hJob == IntPtr.Zero) return;
+                if (!AssignProcessToJobObject(hJob, proc.Handle))
+                {
+                    AppLogger.LogError("PcVoiceOnDemand.AssignToWhisperServerJobLocked", "AssignProcessToJobObject Win32=" + Marshal.GetLastWin32Error());
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("PcVoiceOnDemand.AssignToWhisperServerJobLocked", ex);
+            }
+        }
+
+        private static void CloseWhisperServerJob()
+        {
+            IntPtr hJob = IntPtr.Zero;
+            lock (WhisperServerLock)
+            {
+                hJob = WhisperServerJobHandle;
+                WhisperServerJobHandle = IntPtr.Zero;
+            }
+            if (hJob != IntPtr.Zero)
+            {
+                try { CloseHandle(hJob); } catch { }
+            }
+        }
+
+        private static void CleanupStaleWhisperServerProcesses(string expectedServerPath)
+        {
+            try
+            {
+                string fullExpected = Path.GetFullPath(expectedServerPath);
+                Process[] procs = Process.GetProcessesByName("whisper-server");
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    Process p = procs[i];
+                    try
+                    {
+                        bool match = false;
+                        try
+                        {
+                            string modPath = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(modPath) &&
+                                string.Equals(Path.GetFullPath(modPath), fullExpected, StringComparison.OrdinalIgnoreCase))
+                            {
+                                match = true;
+                            }
+                        }
+                        catch { }
+                        if (match && !p.HasExited)
+                        {
+                            p.Kill();
+                            p.WaitForExit(1500);
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool TryParseWhisperJsonText(string json, out string text)
+        {
+            text = "";
+            if (string.IsNullOrEmpty(json)) return false;
+            int keyIdx = json.IndexOf("\"text\"", StringComparison.Ordinal);
+            if (keyIdx < 0) return false;
+            int colonIdx = json.IndexOf(':', keyIdx + 6);
+            if (colonIdx < 0) return false;
+            int pos = colonIdx + 1;
+            while (pos < json.Length && char.IsWhiteSpace(json[pos])) pos++;
+            if (pos >= json.Length || json[pos] != '"') return false;
+            pos++;
+
+            StringBuilder sb = new StringBuilder();
+            while (pos < json.Length)
+            {
+                char c = json[pos++];
+                if (c == '"')
+                {
+                    text = sb.ToString();
+                    return true;
+                }
+                if (c == '\\')
+                {
+                    if (pos >= json.Length) break;
+                    char esc = json[pos++];
+                    if (esc == '"') sb.Append('"');
+                    else if (esc == '\\') sb.Append('\\');
+                    else if (esc == '/') sb.Append('/');
+                    else if (esc == 'b') sb.Append('\b');
+                    else if (esc == 'f') sb.Append('\f');
+                    else if (esc == 'n') sb.Append('\n');
+                    else if (esc == 'r') sb.Append('\r');
+                    else if (esc == 't') sb.Append('\t');
+                    else if (esc == 'u' && pos + 4 <= json.Length)
+                    {
+                        string hex = json.Substring(pos, 4);
+                        int code;
+                        if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                        {
+                            sb.Append((char)code);
+                            pos += 4;
+                        }
+                    }
+                    else
+                    {
+                        sb.Append(esc);
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return false;
         }
 
         public static VoiceTranscriptionResult TranscribeExternalAudio(byte[] wavOrPcmBytes, string source)
@@ -816,13 +1890,13 @@ namespace Mando
             {
                 lock (WhisperLock)
                 {
-                    return WhisperTranscriber.TranscribeWav(wavBytes, DEFAULT_WHISPER_PROMPT);
+                    return WhisperTranscriber.TranscribeWav(wavBytes, null);
                 }
             }
 
             if (VoskTranscriber.IsAvailable())
             {
-                return VoskTranscriber.TranscribeWav(wavBytes, DEFAULT_WHISPER_PROMPT);
+                return VoskTranscriber.TranscribeWav(wavBytes, null);
             }
 
             VoiceTranscriptionResult missing = new VoiceTranscriptionResult();

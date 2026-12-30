@@ -2640,7 +2640,7 @@ public class MandoBridge {
             long lastSpeechMs = startMs;
             final long maxMs = 8000L;
             final long noSpeechMs = 4800L;
-            final long silenceAfterSpeechMs = 1100L;
+            final long silenceAfterSpeechMs = 800L;
 
             while (!isPcVoiceCancelled(myGen)) {
                 int n = recorder.read(chunk, 0, chunk.length);

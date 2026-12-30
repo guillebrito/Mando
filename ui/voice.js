@@ -312,6 +312,31 @@
       return out.trim().replace(/\s+/g, ' ');
     }
 
+    const VOICE_ENCLITIC_MAP = {
+      prendeme: 'prende', prendelo: 'prende', prendela: 'prende',
+      encendeme: 'encende', encendelo: 'encende', encendela: 'encende',
+      apagame: 'apaga', apagalo: 'apaga', apagala: 'apaga',
+      subime: 'subi', subilo: 'subi', subila: 'subi',
+      bajame: 'baja', bajalo: 'baja', bajala: 'baja',
+      pausame: 'pausa', pausalo: 'pausa', pausala: 'pausa',
+      poneme: 'pone', ponelo: 'pone', ponela: 'pone', ponele: 'pone',
+      cerrame: 'cerra', cerralo: 'cerra', cerrala: 'cerra',
+      abrime: 'abri', abrilo: 'abri', abrila: 'abri',
+      silenciame: 'silencia', silencialo: 'silencia', silenciala: 'silencia',
+      muteame: 'mutea', mutealo: 'mutea', muteala: 'mutea',
+      sacame: 'saca', sacalo: 'saca', sacala: 'saca',
+      buscame: 'busca',
+      tirame: 'pone'
+    };
+
+    const VOICE_ENCLITIC_RE = /(^|\b(?:y|despues|luego|tambien|ahora|ademas)\s+)(prendeme|prendelo|prendela|encendeme|encendelo|encendela|apagame|apagalo|apagala|subime|subilo|subila|bajame|bajalo|bajala|pausame|pausalo|pausala|poneme|ponelo|ponela|ponele|cerrame|cerralo|cerrala|abrime|abrilo|abrila|silenciame|silencialo|silenciala|muteame|mutealo|muteala|sacame|sacalo|sacala|buscame|tirame)\b/g;
+
+    function normalizeVoiceEnclitics(s) {
+      return s.replace(VOICE_ENCLITIC_RE, function (_, prefix, verb) {
+        return prefix + (VOICE_ENCLITIC_MAP[verb] || verb);
+      });
+    }
+
     function normalizeVoiceText(raw) {
       let s = stripDiacritics(raw);
       s = s.replace(/por\s+ciento/g, '%');
@@ -319,6 +344,7 @@
       s = s.replace(/[^a-z0-9%\s]/g, ' ');
       s = s.replace(/\s+/g, ' ').trim();
       s = convertSpanishNumberWords(s);
+      s = normalizeVoiceEnclitics(s);
       return s;
     }
 
@@ -461,10 +487,10 @@
     }
 
     const VOICE_APP_ALIASES = {
-      stremio: ['stremio', 'estremio', 'stremiu', 'estremiu', 'peliculas', 'series'],
-      discord: ['discord', 'discor', 'discorc', 'discort'],
+      stremio: ['stremio', 'estremio', 'stremiu', 'estremiu', 'stremo', 'estremo', 'streamio', 'peliculas', 'series'],
+      discord: ['discord', 'discor', 'discorc', 'discort', 'diskord', 'discorde'],
       ytmusic: ['yt music', 'ytmusic', 'youtube music', 'youtube musica', 'musica youtube', 'yutu music', 'i t music', 'y t music', 'music'],
-      whatsapp: ['whatsapp', 'whatsapp web', 'wasap', 'guasa', 'guasap', 'wsp', 'wp', 'mensajes'],
+      whatsapp: ['whatsapp', 'whatsapp web', 'wasap', 'watsap', 'guasa', 'guasap', 'guatsap', 'whats app', 'wsp', 'wp', 'mensajes'],
       taskmgr: ['tareas', 'administrador de tareas', 'task manager', 'taskmgr', 'procesos'],
       explorer: ['explorador', 'explorador de archivos', 'archivos', 'carpetas', 'mi pc'],
       calc: ['calculadora', 'calc'],
@@ -483,7 +509,7 @@
       youtube: ['youtube', 'you tube', 'yt', 'yutu', 'yutub', 'yutube'],
       twitch: ['twitch', 'tuich', 'twich'],
       downloads: ['descargas', 'downloads'],
-      swgoh: ['swgoh', 'star wars', 'estar wars', 'galaxy of heroes', 'sw goh', 'eswgoh'],
+      swgoh: ['swgoh', 'swgo', 'eswgo', 'es go', 'star wars', 'estar wars', 'galaxy of heroes', 'galaxy', 'sw goh', 'eswgoh'],
       steam: ['steam', 'estim', 'stim'],
       xbox: ['xbox', 'exbox', 'ekisbox', 'game pass', 'gamepass'],
       epic: ['epic', 'epic games', 'epik'],
@@ -492,18 +518,22 @@
       pip: ['vista cine', 'modo cine', 'pip', 'imagen en imagen'],
       switchaudio: ['salida de audio', 'cambiar audio', 'switch audio'],
       flux: ['flux', 'f lux', 'eflux', 'flax', 'ef lux'],
+      vscode: ['vscode', 'vs code', 'visual studio code', 'visual code', 'v s code'],
+      obs: ['obs', 'obs studio', 'o b s'],
+      afterburner: ['afterburner', 'msi afterburner', 'after burner', 'msi'],
+      telegram: ['telegram', 'telegran', 'telgram'],
       antigravity: ['antigravity', 'anti gravity', 'antigravedad', 'anti gravedad', 'anti graviti']
     };
 
     const VOICE_GAME_ALIASES = {
-      efootball: ['efootball', 'e football', 'e futbol', 'efutbol', 'i futbol', 'ifutbol', 'y futbol', 'yfutbol', 'i football', 'y football', 'es futbol', 'en futbol', 'el futbol', 'football', 'pes', 'pro evolution', 'pro evolution soccer'],
+      efootball: ['efootball', 'e football', 'e futbol', 'efutbol', 'i futbol', 'ifutbol', 'y futbol', 'yfutbol', 'i football', 'y football', 'es futbol', 'en futbol', 'el futbol', 'football', 'fulbo', 'el fulbo', 'pes', 'pro evolution', 'pro evolution soccer'],
       ageofempires: ['age of empires', 'age of empire', 'age of empires 2', 'eich of empires', 'eish of empires', 'esh of empires', 'aoe', 'aoe 2', 'age'],
       hogwartslegacy: ['hogwarts', 'hogwarts legacy', 'howards', 'howard', 'howards legacy', 'joguarts', 'joguar', 'hoguar', 'harry potter'],
       hollowknightsilksong: ['hollow knight', 'hollow knight silksong', 'silksong', 'silk song', 'silsong', 'sil song', 'holo nait', 'jolo nait', 'hollow night', 'hollow'],
       projectzomboid: ['project zomboid', 'proyect zomboid', 'proyecto zomboid', 'zomboid', 'somboid', 'zomboi', 'project somboid'],
       shapez2: ['shapez', 'shapez 2', 'shapes', 'shapes 2', 'sheips', 'sheips 2', 'chapes', 'shapez factory'],
       slaythespire: ['slay the spire', 'slay spire', 'sley de spair', 'sley the spire', 'spire', 'spair'],
-      swgoh: ['swgoh', 'star wars', 'estar wars', 'galaxy of heroes', 'galaxia de heroes', 'star wars galaxy', 'sw goh', 'eswgoh'],
+      swgoh: ['swgoh', 'swgo', 'eswgo', 'es go', 'star wars', 'estar wars', 'galaxy of heroes', 'galaxy', 'galaxia de heroes', 'star wars galaxy', 'sw goh', 'eswgoh'],
       morrowind: ['morrowind', 'morowind', 'morowin', 'elder scrolls', 'elder scroll', 'elder scrolls 3'],
       thewitcher2: ['the witcher', 'the witcher 2', 'witcher', 'witcher 2', 'wicher', 'wicher 2', 'de wicher', 'guicher', 'wisher'],
       vampiresurvivors: ['vampire survivors', 'vampire survivor', 'vampir survivor', 'vampires', 'vampiros', 'vampire', 'bampair'],
@@ -535,6 +565,14 @@
       residentevil: ['resident evil', 'resident', 'residen evil'],
       palworld: ['palworld', 'pal world', 'palguorld'],
       helldivers: ['helldivers', 'helldivers 2', 'jeldaibers']
+    };
+
+    const VOICE_SHORT_STOPWORDS = {
+      del: true, con: true, por: true, sin: true, una: true, uno: true,
+      mas: true, que: true, ver: true, san: true, sea: true, dos: true,
+      off: true, pro: true, red: true, mis: true, tus: true, sus: true,
+      nos: true, les: true, hay: true, fue: true, ser: true, son: true,
+      van: true, voy: true
     };
 
     const VOICE_GENERIC_TOKENS = {
@@ -722,8 +760,8 @@
         }
       }
 
-      // Contextual "jugá al fútbol" -> eFootball
-      if (isVoicePlayVerb(verb) && qNorm === 'futbol' && cCompact.indexOf('efootball') !== -1) {
+      // Contextual "jugá al fútbol" / "jugá al fulbo" -> eFootball
+      if (isVoicePlayVerb(verb) && (qNorm === 'futbol' || qNorm === 'fulbo') && cCompact.indexOf('efootball') !== -1) {
         best = Math.max(best, 82);
       }
 
@@ -732,11 +770,14 @@
         best = Math.max(best, 80);
       }
 
-      // Exact single distinctive token match (length >= 4)
-      if (qTokens.length === 1 && qTokens[0].length >= 4 && !VOICE_GENERIC_TOKENS[qTokens[0]]) {
+      // Exact single distinctive token match (length >= 4, or exact non-stopword 3-char token)
+      const qSingleTok = (qTokens.length === 1) ? qTokens[0] : '';
+      const qSingleTokOk = qSingleTok && !VOICE_GENERIC_TOKENS[qSingleTok] &&
+        (qSingleTok.length >= 4 || (qSingleTok.length === 3 && !VOICE_SHORT_STOPWORDS[qSingleTok]));
+      if (qSingleTokOk) {
         for (let i = 0; i < cTokens.length; i++) {
-          if (cTokens[i] === qTokens[0] && !VOICE_GENERIC_TOKENS[cTokens[i]]) {
-            best = Math.max(best, 75);
+          if (cTokens[i] === qSingleTok && !VOICE_GENERIC_TOKENS[cTokens[i]]) {
+            best = Math.max(best, qSingleTok.length === 3 ? 74 : 75);
             break;
           }
         }
@@ -1770,7 +1811,7 @@
         let skip = 0;
         for (let i = 0; i < prefWords.length && skip < rawWords.length; i++) {
           const rwNorm = stripDiacritics(rawWords[skip]).replace(/[^a-z0-9]/g, '');
-          if (rwNorm === prefWords[i] || rwNorm.indexOf(prefWords[i]) === 0) {
+          if (rwNorm === prefWords[i] || rwNorm.indexOf(prefWords[i]) === 0 || (prefWords[i] === 'pone' && rwNorm === 'tirame')) {
             skip++;
           } else {
             break;
@@ -1851,6 +1892,21 @@
             return { matched: true, run: function () { return runVoiceWebSearch('google', gQuery); } };
           }
         }
+      }
+
+      // Bare AC temperature setter without saying "aire" (e.g. "subilo a 24", "bajalo a 22", "ponelo en 23")
+      m = s.match(/^(?:subi|subir|baja|bajar|pone|poner|pon|deja|dejalo|dejala)\s+(?:a|en)\s+(1[6-9]|2[0-9]|30)(?:\s+grados?)?$/);
+      if (m) {
+        const bareTemp = parseInt(m[1], 10);
+        return {
+          matched: true,
+          resolved: true,
+          run: function () {
+            acState.temp = clampInt(bareTemp, 16, 30);
+            const mName = (typeof AC_MODE_NAMES !== 'undefined' && AC_MODE_NAMES[acState.mode]) ? AC_MODE_NAMES[acState.mode] : 'Frío';
+            return applyVoiceAcState(true, 'Aire ON · ' + mName + ' ' + acState.temp + '°C');
+          }
+        };
       }
 
       // ---------- CATEGORY 3A: BLUETOOTH RADIO & USB INTERNET (BEFORE APPS) ----------
@@ -2058,7 +2114,9 @@
     let voicePendingGamesSeq = 0;
 
     function isIrVoiceClause(clauseNorm) {
-      return /\b(aire|acondicionado|philco|tele|televisor|television|tv|hdmi|canal)\b/.test(String(clauseNorm || ''));
+      const c = String(clauseNorm || '');
+      if (/\b(aire|acondicionado|philco|tele|televisor|television|tv|hdmi|canal)\b/.test(c)) return true;
+      return /^(?:subi|subir|baja|bajar|pone|poner|pon|deja|dejalo|dejala)\s+(?:a|en)\s+(1[6-9]|2[0-9]|30)(?:\s+grados?)?$/.test(c);
     }
 
     function clearVoiceChainTimers() {

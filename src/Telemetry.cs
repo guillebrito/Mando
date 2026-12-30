@@ -897,6 +897,7 @@ namespace Mando
             bool bluetoothOn = BluetoothManager.GetCachedRadioOn(false);
             List<GameLauncherManager.RunningGameInfo> runningGames = GameLauncherManager.DetectRunningGames(gameCandidateProcs);
             DisplayBrightnessManager.UpdateRunningGames(runningGames);
+            PcVoiceOnDemand.UpdateRunningGames(runningGames);
             bool appsChanged = false;
             lock (StatsLock)
             {

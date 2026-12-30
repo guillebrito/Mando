@@ -954,6 +954,43 @@ namespace Mando
             return "";
         }
 
+        public static List<string> GetCachedGameTitlesSnapshot()
+        {
+            List<string> titles = new List<string>();
+            bool triggerScan = false;
+            lock (LibraryLock)
+            {
+                if (CachedGames.Count == 0)
+                {
+                    if (LastLibraryScanUtc == DateTime.MinValue &&
+                        Interlocked.CompareExchange(ref AsyncInitialScanStarted, 1, 0) == 0)
+                    {
+                        triggerScan = true;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < CachedGames.Count; i++)
+                    {
+                        GameEntry g = CachedGames[i];
+                        if (g != null && !string.IsNullOrEmpty(g.Title))
+                        {
+                            string t = g.Title.Trim();
+                            if (t.Length > 0) titles.Add(t);
+                        }
+                    }
+                }
+            }
+            if (triggerScan)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { EnsureLibraryFresh(); } catch { }
+                });
+            }
+            return titles;
+        }
+
         public static string GetLibraryJson()
         {
             EnsureLibraryFresh();

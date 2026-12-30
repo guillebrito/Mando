@@ -27,7 +27,7 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, torneos, seguimi
 - **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con múltiples temporizadores programables de encendido y apagado, prueba rápida de señal y modo de calibración de puntería IR para el aire.
 - **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
 - **Audio y micrófono del celular:** mezclador por aplicación, cambio de salida y opción para usar tu celular como micrófono de la PC, incluso en segundo plano.
-- **Comandos de voz** activables por proximidad en el celular Hub, atajo rápido en la PC o gesto en auriculares Bluetooth (abriendo el micrófono solo mientras hablás para mantener el audio HD), con transcripción local precisa en la PC, pausa y reanudación automática de tu música, respaldo offline en el celular y soporte para comandos encadenados en una sola frase para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
+- **Comandos de voz** activables por proximidad en el celular Hub, atajo rápido en la PC o gesto en auriculares Bluetooth (abriendo el micrófono solo mientras hablás para mantener el audio HD), con transcripción local acelerada por GPU o CPU en instalación compartida reutilizable, descarga automática de memoria gráfica al abrir juegos pesados, respuesta instantánea configurable, pausa y reanudación automática de tu música, respaldo offline en el celular y comandos encadenados en una sola frase para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
 - **Brillo automático adaptativo** en el celular y sincronizado con tus pantallas de la PC, con ajuste individual por monitor y velocidad de transición configurable.
 - **Salud y alertas de batería del celular** accesibles desde cualquier pantalla, con temperatura, estado de carga y avisos térmicos configurables.
 
@@ -90,7 +90,7 @@ Administrá la conexión por USB, personalizá la botonera mediante arrastrar y 
    - **Estado:** elegí tu **tema visual** (se sincroniza al instante con el celular) y el inicio automático con Windows.
    - **Botonera:** arrastrá botones para ordenarlos, sumá tus apps o accesos favoritos y elegí el tamaño de los íconos.
    - **Clima y Fútbol:** configurá tu ciudad y tus equipos favoritos para recibir alertas.
-   - **Alertas y Voz:** ajustá y probá al instante los avisos de hardware y batería del celular, activá o desactivá los disparadores de voz y encontrá comandos fácilmente desde la guía integrada.
+   - **Alertas y Voz:** ajustá y probá al instante los avisos de hardware y batería del celular, configurá los disparadores y la memoria del motor de voz, y encontrá comandos fácilmente desde la guía integrada.
    - **Brillo PC y Agentes IA:** regulá la atenuación automática por monitor y personalizá la vista en vivo de agentes.
 
 ---

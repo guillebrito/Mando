@@ -56,6 +56,9 @@ namespace Mando
         private Panel VoiceTriggersDiv3;
         private FlatToggle VoiceBtButtonToggle;
         private Label VoiceBtButtonDescLbl;
+        private Panel VoiceTriggersDiv4;
+        private FlatToggle VoiceWhisperRamToggle;
+        private Label VoiceWhisperRamDescLbl;
 
         // Card 2: Guía completa de comandos de voz
         private CardPanel VoiceGuideCard;
@@ -208,6 +211,30 @@ namespace Mando
             VoiceBtButtonDescLbl.BackColor = Palette.Card;
             VoiceBtButtonDescLbl.AutoSize = false;
             VoiceTriggersCard.Controls.Add(VoiceBtButtonDescLbl);
+
+            VoiceTriggersDiv4 = new Panel();
+            VoiceTriggersDiv4.Height = 1;
+            VoiceTriggersDiv4.BackColor = Palette.Border;
+            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv4);
+
+            VoiceWhisperRamToggle = new FlatToggle();
+            VoiceWhisperRamToggle.LabelText = "Mantener Whisper cargado en memoria (respuesta instantánea)";
+            VoiceWhisperRamToggle.Font = BodyBoldFont;
+            VoiceWhisperRamToggle.ApplyPalette(Palette);
+            VoiceWhisperRamToggle.CheckedChanged += delegate
+            {
+                if (SuppressVoiceEvents) return;
+                SetVoiceDirty(true);
+            };
+            VoiceTriggersCard.Controls.Add(VoiceWhisperRamToggle);
+
+            VoiceWhisperRamDescLbl = new Label();
+            VoiceWhisperRamDescLbl.Text = "Mantiene el modelo listo en VRAM/RAM (0% uso en reposo) para responder al instante y se descarga automáticamente al abrir juegos pesados. Desactivado: se carga y libera en cada consulta.";
+            VoiceWhisperRamDescLbl.Font = MetaFont;
+            VoiceWhisperRamDescLbl.ForeColor = Palette.Muted;
+            VoiceWhisperRamDescLbl.BackColor = Palette.Card;
+            VoiceWhisperRamDescLbl.AutoSize = false;
+            VoiceTriggersCard.Controls.Add(VoiceWhisperRamDescLbl);
 
             // --- Card 2: Guía completa de comandos de voz ---
             VoiceGuideCard = new CardPanel();
@@ -541,6 +568,7 @@ namespace Mando
                 VoiceProxToggle.SetCheckedSilent(AppConfig.VoiceProximityEnabled);
                 VoiceHotkeyToggle.SetCheckedSilent(AppConfig.VoiceHotkeyEnabled);
                 VoiceBtButtonToggle.SetCheckedSilent(AppConfig.VoiceBtButtonEnabled);
+                if (VoiceWhisperRamToggle != null) VoiceWhisperRamToggle.SetCheckedSilent(AppConfig.VoiceWhisperKeepLoaded);
                 UpdateVoiceFeedbackSummary();
             }
             finally
@@ -578,6 +606,7 @@ namespace Mando
             AppConfig.VoiceProximityEnabled = VoiceProxToggle.Checked;
             AppConfig.VoiceHotkeyEnabled = VoiceHotkeyToggle.Checked;
             AppConfig.VoiceBtButtonEnabled = VoiceBtButtonToggle.Checked;
+            if (VoiceWhisperRamToggle != null) AppConfig.VoiceWhisperKeepLoaded = VoiceWhisperRamToggle.Checked;
             AppConfig.Save(Program.BaseDir);
             if (MonitorAppContext.ActiveInstance != null)
             {
@@ -653,7 +682,22 @@ namespace Mando
                 int btDescH = MeasureWrappedHeight(VoiceBtButtonDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
                 VoiceBtButtonDescLbl.SetBounds(67, btY + 27, Math.Max(180, innerW - 47), btDescH);
 
-                int triggersH = btY + 27 + btDescH + 18;
+                int triggersH;
+                if (VoiceTriggersDiv4 != null && VoiceWhisperRamToggle != null && VoiceWhisperRamDescLbl != null)
+                {
+                    int tDiv4Y = btY + 27 + btDescH + 12;
+                    VoiceTriggersDiv4.SetBounds(20, tDiv4Y, innerW, 1);
+
+                    int wrY = tDiv4Y + 12;
+                    VoiceWhisperRamToggle.SetBounds(20, wrY, innerW, 26);
+                    int wrDescH = MeasureWrappedHeight(VoiceWhisperRamDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                    VoiceWhisperRamDescLbl.SetBounds(67, wrY + 27, Math.Max(180, innerW - 47), wrDescH);
+                    triggersH = wrY + 27 + wrDescH + 18;
+                }
+                else
+                {
+                    triggersH = btY + 27 + btDescH + 18;
+                }
                 VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
 
                 // Card 2: Guía completa de comandos de voz
@@ -840,6 +884,13 @@ namespace Mando
             {
                 VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
                 VoiceBtButtonDescLbl.BackColor = Palette.Card;
+            }
+            if (VoiceTriggersDiv4 != null) VoiceTriggersDiv4.BackColor = Palette.Border;
+            if (VoiceWhisperRamToggle != null) VoiceWhisperRamToggle.ApplyPalette(Palette);
+            if (VoiceWhisperRamDescLbl != null)
+            {
+                VoiceWhisperRamDescLbl.ForeColor = Palette.Muted;
+                VoiceWhisperRamDescLbl.BackColor = Palette.Card;
             }
 
             if (VoiceGuideCard != null)

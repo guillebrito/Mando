@@ -113,6 +113,8 @@ namespace Mando
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
         public static bool VoiceBtButtonEnabled = true;
+        public static bool VoiceWhisperKeepLoaded = true;
+        public static string VoiceWhisperDir = "";
 
         // PlayStation gamepad touchpad horizontal swipe -> switch Mando Hub screens
         public static bool GamepadTouchpadNavEnabled = true;
@@ -583,6 +585,9 @@ namespace Mando
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
                 VoiceBtButtonEnabled = ExtractJsonBool(json, "voiceBtButtonEnabled", true);
+                VoiceWhisperKeepLoaded = ExtractJsonBool(json, "voiceWhisperKeepLoaded", true);
+                s = ExtractJsonString(json, "voiceWhisperDir");
+                VoiceWhisperDir = (s != null) ? s.Trim() : "";
                 GamepadTouchpadNavEnabled = ExtractJsonBool(json, "gamepadTouchpadNavEnabled", true);
                 WindowX = ExtractJsonInt(json, "windowX", -1);
                 WindowY = ExtractJsonInt(json, "windowY", -1);
@@ -681,6 +686,8 @@ namespace Mando
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceBtButtonEnabled\": " + (VoiceBtButtonEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"voiceWhisperKeepLoaded\": " + (VoiceWhisperKeepLoaded ? "true" : "false") + ",");
+                    sb.AppendLine("  \"voiceWhisperDir\": \"" + Program.Esc(VoiceWhisperDir ?? "") + "\",");
                     sb.AppendLine("  \"gamepadTouchpadNavEnabled\": " + (GamepadTouchpadNavEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"windowX\": " + WindowX + ",");
                     sb.AppendLine("  \"windowY\": " + WindowY + ",");
