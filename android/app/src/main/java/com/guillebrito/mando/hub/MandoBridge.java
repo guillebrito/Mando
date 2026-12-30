@@ -64,6 +64,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -1432,6 +1433,330 @@ public class MandoBridge {
     @JavascriptInterface
     public boolean sendAcGreePing(boolean keepPowerOn) {
         return sendAcGreePingStatic(appContext, keepPowerOn);
+    }
+
+    private static final int AC_CONFIRM_MAX_ATTEMPTS = 4;
+    private static final int AC_CONFIRM_SAMPLE_RATE = 44100;
+    private static final int AC_CONFIRM_WIN_SAMPLES = 882;  // 20 ms
+    private static final int AC_CONFIRM_HOP_SAMPLES = 441;  // 10 ms
+    private static final double AC_CONFIRM_COEFF_4K = 2.0 * Math.cos(2.0 * Math.PI * 3998.0 / AC_CONFIRM_SAMPLE_RATE);
+    private static final double AC_CONFIRM_COEFF_LO = 2.0 * Math.cos(2.0 * Math.PI * 3400.0 / AC_CONFIRM_SAMPLE_RATE);
+    private static final double AC_CONFIRM_COEFF_HI = 2.0 * Math.cos(2.0 * Math.PI * 4600.0 / AC_CONFIRM_SAMPLE_RATE);
+    private static final AtomicLong acSendGen = new AtomicLong(0L);
+    private static final AtomicBoolean acSendCancel = new AtomicBoolean(false);
+
+    public static class AcSendResult {
+        public boolean irSent;
+        public boolean confirmed;
+        public boolean cancelled;
+        public boolean noMic;
+        public int attempts;
+    }
+
+    private static double goertzelAmp(short[] samples, int offset, int count, double coeff) {
+        double q1 = 0.0;
+        double q2 = 0.0;
+        int end = offset + count;
+        for (int i = offset; i < end; i++) {
+            double q0 = coeff * q1 - q2 + samples[i];
+            q2 = q1;
+            q1 = q0;
+        }
+        double power = q1 * q1 + q2 * q2 - q1 * q2 * coeff;
+        return Math.sqrt(Math.max(power, 1.0));
+    }
+
+    private static void emitAcSendStateStatic(final String state, final int attempt, final int maxAttempts, final String label, final boolean powerOn) {
+        final MandoBridge inst = activeInstance;
+        if (inst == null || inst.destroyed) return;
+        inst.postJs("if(window.__onAcSendState)window.__onAcSendState("
+                + jsonEscape(state) + ","
+                + attempt + ","
+                + maxAttempts + ","
+                + jsonEscape(label != null ? label : "") + ","
+                + powerOn + ");");
+    }
+
+    private static boolean isActiveMicBusyStatic() {
+        MandoBridge inst = activeInstance;
+        if (inst == null || inst.destroyed) return false;
+        return inst.isPhoneMicActive() || inst.voiceListening;
+    }
+
+    public static void cancelAcSendStatic() {
+        acSendCancel.set(true);
+        acSendGen.incrementAndGet();
+        emitAcSendStateStatic("cancelled", 0, AC_CONFIRM_MAX_ATTEMPTS, "", false);
+    }
+
+    @JavascriptInterface
+    public void cancelAcSend() {
+        cancelAcSendStatic();
+    }
+
+    public static AcSendResult sendAcGreeWithBeepRetrySync(
+            Context ctx,
+            boolean powerOn,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean sleep,
+            boolean light,
+            boolean xfan,
+            int maxAttempts,
+            String label,
+            boolean notifyUi) {
+        final AcSendResult res = new AcSendResult();
+        if (ctx == null) return res;
+        final Context appCtx = ctx.getApplicationContext();
+        final int tries = Math.max(1, Math.min(6, maxAttempts));
+        final long myGen = acSendGen.incrementAndGet();
+        acSendCancel.set(false);
+
+        final ConsumerIrManager ir;
+        try {
+            ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
+        } catch (Exception ignored) {
+            return res;
+        }
+        if (ir == null || !ir.hasIrEmitter()) {
+            return res;
+        }
+
+        final int[] pattern = buildKelvinator128Pattern(powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+        final String safeLabel = (label != null && !label.trim().isEmpty())
+                ? label.trim()
+                : (powerOn ? "Encender aire" : "Apagar aire");
+
+        boolean hasMicPerm = appCtx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        AudioRecord recorder = null;
+        if (hasMicPerm && !isActiveMicBusyStatic()) {
+            int minBuf = AudioRecord.getMinBufferSize(
+                    AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minBuf <= 0) minBuf = 8820;
+            int bufSize = Math.max(minBuf * 2, 17640);
+            int[] sources = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                    ? new int[]{ MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC }
+                    : new int[]{ MediaRecorder.AudioSource.MIC };
+            for (int s : sources) {
+                try {
+                    AudioRecord candidate = new AudioRecord(
+                            s, AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                        recorder = candidate;
+                        break;
+                    }
+                    candidate.release();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        if (recorder == null) {
+            synchronized (irTransmitLock) {
+                try {
+                    ir.transmit(38000, pattern);
+                    saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                    res.irSent = true;
+                    res.noMic = true;
+                    res.attempts = 1;
+                } catch (Exception ignored) {
+                }
+            }
+            if (notifyUi && res.irSent) {
+                emitAcSendStateStatic("sent_no_mic", 1, tries, safeLabel, powerOn);
+            }
+            return res;
+        }
+
+        short[] hopBuf = new short[AC_CONFIRM_HOP_SAMPLES];
+        short[] winBuf = new short[AC_CONFIRM_WIN_SAMPLES];
+        boolean winFilled = false;
+        int samplesReadTotal = 0;
+
+        try {
+            recorder.startRecording();
+
+            // 1) Measure ~250 ms baseline (ignore first 80 ms settle)
+            List<Double> baseAmps = new ArrayList<Double>(24);
+            double baseMax4k = 0.0;
+            long baseStartMs = System.currentTimeMillis();
+            while (System.currentTimeMillis() - baseStartMs < 260L) {
+                if (acSendCancel.get() || acSendGen.get() != myGen) {
+                    res.cancelled = true;
+                    break;
+                }
+                int n = recorder.read(hopBuf, 0, hopBuf.length);
+                if (n <= 0) break;
+                samplesReadTotal += n;
+                if (n >= AC_CONFIRM_HOP_SAMPLES) {
+                    System.arraycopy(winBuf, AC_CONFIRM_HOP_SAMPLES, winBuf, 0, AC_CONFIRM_HOP_SAMPLES);
+                    System.arraycopy(hopBuf, 0, winBuf, AC_CONFIRM_HOP_SAMPLES, AC_CONFIRM_HOP_SAMPLES);
+                    if (samplesReadTotal >= AC_CONFIRM_WIN_SAMPLES) winFilled = true;
+                }
+                long elapsedMs = (samplesReadTotal * 1000L) / AC_CONFIRM_SAMPLE_RATE;
+                if (winFilled && elapsedMs >= 80L) {
+                    double a4k = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_4K);
+                    baseAmps.add(a4k);
+                    if (a4k > baseMax4k) baseMax4k = a4k;
+                }
+            }
+
+            double baseMed4k = 600.0;
+            if (!baseAmps.isEmpty()) {
+                Collections.sort(baseAmps);
+                baseMed4k = baseAmps.get(baseAmps.size() / 2);
+            }
+            double minAmpThresh = Math.max(baseMed4k * 4.0, 2200.0);
+            double maxFloorThresh = baseMax4k * 1.9;
+
+            // 2) Attempt IR transmit + Goertzel 3998 Hz confirmation loop
+            for (int attempt = 1; attempt <= tries && !res.cancelled; attempt++) {
+                if (acSendCancel.get() || acSendGen.get() != myGen) {
+                    res.cancelled = true;
+                    break;
+                }
+                res.attempts = attempt;
+                if (notifyUi) {
+                    emitAcSendStateStatic("sending", attempt, tries, safeLabel, powerOn);
+                }
+
+                final boolean[] txDone = new boolean[]{ false };
+                Thread txThread = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            synchronized (irTransmitLock) {
+                                ir.transmit(38000, pattern);
+                            }
+                            res.irSent = true;
+                        } catch (Exception ignored) {
+                        } finally {
+                            txDone[0] = true;
+                        }
+                    }
+                }, "AcConfirmTx");
+                txThread.start();
+
+                int consecutiveHits = 0;
+                long listenStartMs = System.currentTimeMillis();
+                while ((System.currentTimeMillis() - listenStartMs) < 650L) {
+                    if (acSendCancel.get() || acSendGen.get() != myGen) {
+                        res.cancelled = true;
+                        break;
+                    }
+                    int n = recorder.read(hopBuf, 0, hopBuf.length);
+                    if (n <= 0) break;
+                    if (n >= AC_CONFIRM_HOP_SAMPLES) {
+                        System.arraycopy(winBuf, AC_CONFIRM_HOP_SAMPLES, winBuf, 0, AC_CONFIRM_HOP_SAMPLES);
+                        System.arraycopy(hopBuf, 0, winBuf, AC_CONFIRM_HOP_SAMPLES, AC_CONFIRM_HOP_SAMPLES);
+                        winFilled = true;
+                    }
+                    long postMs = System.currentTimeMillis() - listenStartMs;
+                    if (winFilled && postMs >= 100L) {
+                        double a4k = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_4K);
+                        double aLo = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_LO);
+                        double aHi = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_HI);
+                        double sideMax = Math.max(aLo, aHi);
+                        boolean hit = (a4k >= minAmpThresh)
+                                && (a4k >= maxFloorThresh)
+                                && (a4k >= sideMax * 2.6);
+                        if (hit) {
+                            consecutiveHits++;
+                            if (consecutiveHits >= 3) {
+                                res.confirmed = true;
+                                break;
+                            }
+                        } else {
+                            consecutiveHits = 0;
+                        }
+                    }
+                }
+
+                try {
+                    txThread.join(400L);
+                } catch (InterruptedException ignored) {
+                }
+
+                if (res.cancelled) {
+                    break;
+                }
+                if (res.confirmed) {
+                    saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                    break;
+                }
+
+                if (attempt < tries) {
+                    long pauseStart = System.currentTimeMillis();
+                    while ((System.currentTimeMillis() - pauseStart) < 320L) {
+                        if (acSendCancel.get() || acSendGen.get() != myGen) {
+                            res.cancelled = true;
+                            break;
+                        }
+                        // Drain stale audio chunks during retry gap so next attempt starts fresh.
+                        recorder.read(hopBuf, 0, hopBuf.length);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try {
+                recorder.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                recorder.release();
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (notifyUi) {
+            if (res.confirmed) {
+                emitAcSendStateStatic("confirmed", res.attempts, tries, safeLabel, powerOn);
+                MandoBridge inst = activeInstance;
+                if (inst != null && !inst.destroyed) {
+                    inst.vibrate("voice_soft");
+                }
+            } else if (res.cancelled) {
+                if (acSendCancel.get()) {
+                    emitAcSendStateStatic("cancelled", res.attempts, tries, safeLabel, powerOn);
+                }
+            } else {
+                emitAcSendStateStatic("failed", res.attempts, tries, safeLabel, powerOn);
+                MandoBridge inst = activeInstance;
+                if (inst != null && !inst.destroyed) {
+                    inst.vibrate("warn");
+                }
+            }
+        }
+        return res;
+    }
+
+    @JavascriptInterface
+    public boolean sendAcGreeConfirmed(
+            final boolean powerOn,
+            final int mode,
+            final int tempC,
+            final int fan,
+            final boolean swing,
+            final boolean turbo,
+            final boolean sleep,
+            final boolean light,
+            final boolean xfan,
+            final String label) {
+        if (!hasIrEmitterStatic(appContext)) return false;
+        final Context appCtx = appContext;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                sendAcGreeWithBeepRetrySync(
+                        appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan,
+                        AC_CONFIRM_MAX_ATTEMPTS, label, true);
+            }
+        }, "AcBeepConfirm").start();
+        return true;
     }
 
     private static PendingIntent buildAcTimerPendingIntentStatic(

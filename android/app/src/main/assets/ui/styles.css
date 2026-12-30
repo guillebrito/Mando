@@ -3461,6 +3461,81 @@
       color: var(--status-error);
     }
 
+    .ac-send-banner {
+      position: fixed;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(18px);
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      max-width: min(92vw, 460px);
+      padding: 8px 12px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      z-index: 112;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+    }
+    .ac-send-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+    .ac-send-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+    .ac-send-banner.is-sending .ac-send-dot {
+      animation: acSendPulse 0.9s ease-in-out infinite;
+    }
+    .ac-send-banner.is-ok {
+      border-color: var(--status-ok);
+      color: var(--status-ok);
+    }
+    .ac-send-banner.is-ok .ac-send-dot {
+      background: var(--status-ok);
+    }
+    .ac-send-banner.is-error {
+      border-color: var(--status-error);
+      color: var(--status-error);
+    }
+    .ac-send-banner.is-error .ac-send-dot {
+      background: var(--status-error);
+    }
+    .ac-send-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ac-send-cancel {
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      border-radius: var(--radius-pill);
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .ac-send-cancel:active {
+      transform: scale(0.95);
+    }
+    @keyframes acSendPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.75); }
+    }
+
     /* Voice Command Overlay (z-index: 105 — above modals 90-96, below toast 110 & alerts 120) */
     .voice-overlay {
       position: fixed;

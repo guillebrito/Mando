@@ -613,6 +613,11 @@ public class HubServerService extends Service {
             handleIrAcPing(req, out);
             return;
         }
+        if ("/hub/ir/ac/cancel".equals(path) && "POST".equals(method)) {
+            MandoBridge.cancelAcSendStatic();
+            writeJsonResponse(out, 200, "OK", "{\"ok\":true}");
+            return;
+        }
         if ("/hub/ir/ac/timer/add".equals(path) && "POST".equals(method)) {
             handleIrAcTimerAdd(req, out);
             return;
@@ -867,17 +872,26 @@ public class HubServerService extends Service {
         boolean light = getParamBoolean(req, "light", null, cur.optBoolean("light", true));
         boolean xfan = getParamBoolean(req, "xfan", null, cur.optBoolean("xfan", false));
 
-        boolean ok = MandoBridge.sendAcGreeFullStatic(
-                appCtx, power, mode, temp, fan, swing, turbo, sleep, light, xfan);
+        MandoBridge.AcSendResult res = MandoBridge.sendAcGreeWithBeepRetrySync(
+                appCtx, power, mode, temp, fan, swing, turbo, sleep, light, xfan,
+                4, power ? "Remote: Aire ON" : "Remote: Aire OFF", true);
         JSONObject saved = MandoBridge.getAcStateStatic(appCtx);
 
         JSONObject resp = new JSONObject();
         try {
-            resp.put("ok", ok);
+            resp.put("ok", res.irSent);
             resp.put("hasIr", hasIr);
+            resp.put("confirmed", res.confirmed);
+            resp.put("cancelled", res.cancelled);
+            resp.put("noMic", res.noMic);
+            resp.put("attempts", res.attempts);
             resp.put("ac", saved);
-            if (!ok) {
+            if (!res.irSent) {
                 resp.put("message", hasIr ? "Error al transmitir señal IR" : "Sin emisor IR disponible");
+            } else if (res.cancelled) {
+                resp.put("message", "Envío cancelado");
+            } else if (!res.confirmed && !res.noMic) {
+                resp.put("message", "No se escuchó el pitido tras " + res.attempts + " intentos");
             }
         } catch (Exception ignored) {
         }

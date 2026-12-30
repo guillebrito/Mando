@@ -24,7 +24,7 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, torneos, seguimi
 ![Clima y fútbol en tiempo real](docs/screenshots/phone-weather-futbol.png)
 
 ### Control Remoto IR, Voz y Audio
-- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con temporizadores unificados programables por duración o a una hora específica, prueba rápida de señal y modo de calibración de puntería IR para el aire.
+- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con confirmación acústica automática del pitido del aire y reintentos cancelables, temporizadores unificados programables por duración o a una hora específica, prueba rápida de señal y modo de calibración de puntería IR para el aire.
 - **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
 - **Audio y micrófono del celular:** mezclador por aplicación, cambio de salida y opción para usar tu celular como micrófono de la PC, incluso en segundo plano.
 - **Comandos de voz** activables por proximidad en el celular Hub, atajo rápido en la PC, gesto en auriculares Bluetooth (abriendo el micrófono solo mientras hablás para mantener el audio HD) o desde el joystick PlayStation (`Share + clic de touchpad`), con transcripción local acelerada por GPU o CPU en instalación compartida reutilizable, descarga automática de memoria gráfica al abrir juegos pesados, respuesta instantánea configurable, pausa y reanudación automática de tu música, respaldo offline en el celular y comandos encadenados en una sola frase para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.

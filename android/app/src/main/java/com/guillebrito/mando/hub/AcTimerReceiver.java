@@ -103,25 +103,9 @@ public class AcTimerReceiver extends BroadcastReceiver {
                         return;
                     }
 
-                    ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
-                    if (ir != null && ir.hasIrEmitter()) {
-                        int[] pattern = MandoBridge.buildKelvinator128Pattern(
-                                powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
-                        for (int i = 0; i < 3; i++) {
-                            synchronized (MandoBridge.irTransmitLock) {
-                                ir.transmit(38000, pattern);
-                            }
-                            if (i < 2) {
-                                try {
-                                    Thread.sleep(700L);
-                                } catch (InterruptedException ie) {
-                                    break;
-                                }
-                            }
-                        }
-                        MandoBridge.saveAcStateStatic(
-                                appCtx, powerOn, mode, temp, fan, swing, turbo, false, light, xfan);
-                    }
+                    MandoBridge.sendAcGreeWithBeepRetrySync(
+                            appCtx, powerOn, mode, temp, fan, swing, turbo, false, light, xfan,
+                            4, powerOn ? "Timer: Encender aire" : "Timer: Apagar aire", true);
                 } catch (Exception ignored) {
                 } finally {
                     if (wl != null && wl.isHeld()) {

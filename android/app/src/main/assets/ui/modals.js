@@ -1727,7 +1727,120 @@
       }
     }
 
+    let acSendHideTimer = null;
+
+    function hideAcSendBanner() {
+      const el = document.getElementById('acSendBanner');
+      if (el) {
+        el.classList.remove('show', 'is-sending', 'is-ok', 'is-error');
+      }
+    }
+
+    function cancelAcSendUi(ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.cancelAcSend === 'function') {
+        try { window.MandoNative.cancelAcSend(); } catch (e) {}
+      }
+      if (acSendHideTimer) {
+        clearTimeout(acSendHideTimer);
+        acSendHideTimer = null;
+      }
+      const el = document.getElementById('acSendBanner');
+      const txt = document.getElementById('acSendText');
+      const btn = document.getElementById('acSendCancelBtn');
+      if (el) {
+        el.classList.remove('is-sending', 'is-ok', 'is-error');
+        el.classList.add('show');
+      }
+      if (txt) txt.textContent = 'Envío cancelado';
+      if (btn) btn.style.display = 'none';
+      acSendHideTimer = setTimeout(hideAcSendBanner, 1300);
+    }
+
+    window.__onAcSendState = function (state, attempt, maxAttempts, label, powerOn) {
+      if (acSendHideTimer) {
+        clearTimeout(acSendHideTimer);
+        acSendHideTimer = null;
+      }
+      const el = document.getElementById('acSendBanner');
+      const txt = document.getElementById('acSendText');
+      const btn = document.getElementById('acSendCancelBtn');
+      const lbl = label || (powerOn ? 'Encender aire' : 'Apagar aire');
+      const maxA = Number(maxAttempts) || 4;
+      const att = Number(attempt) || 1;
+
+      if (state === 'sending') {
+        if (el) {
+          el.classList.remove('is-ok', 'is-error');
+          el.classList.add('show', 'is-sending');
+        }
+        if (txt) {
+          txt.textContent = att <= 1
+            ? (lbl + ' · Escuchando pitido (1/' + maxA + ')')
+            : ('Sin pitido · Reintentando (' + att + '/' + maxA + ')');
+        }
+        if (btn) btn.style.display = '';
+        return;
+      }
+
+      syncAcStateFromNativeAndRender();
+      if (state === 'confirmed') {
+        if (typeof renderHeaderAcStatus === 'function') renderHeaderAcStatus(acState);
+        if (el) {
+          el.classList.remove('is-sending', 'is-error');
+          el.classList.add('show', 'is-ok');
+        }
+        if (txt) txt.textContent = lbl + ' · Confirmado ✓';
+        if (btn) btn.style.display = 'none';
+        acSendHideTimer = setTimeout(hideAcSendBanner, 1800);
+        return;
+      }
+
+      if (state === 'sent_no_mic') {
+        hideAcSendBanner();
+        showToast(lbl + ' (mic ocupado)');
+        return;
+      }
+
+      if (state === 'failed') {
+        if (el) {
+          el.classList.remove('is-sending', 'is-ok');
+          el.classList.add('show', 'is-error');
+        }
+        if (txt) txt.textContent = 'Sin pitido tras ' + maxA + ' intentos';
+        if (btn) btn.style.display = 'none';
+        acSendHideTimer = setTimeout(hideAcSendBanner, 3200);
+        return;
+      }
+
+      if (state === 'cancelled') {
+        if (el) {
+          el.classList.remove('is-sending', 'is-ok', 'is-error');
+          el.classList.add('show');
+        }
+        if (txt) txt.textContent = 'Envío cancelado';
+        if (btn) btn.style.display = 'none';
+        acSendHideTimer = setTimeout(hideAcSendBanner, 1300);
+      }
+    };
+
     function transmitAcState(powerOn, btnEl, toastText) {
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.sendAcGreeConfirmed === 'function') {
+        try {
+          const ok = !!window.MandoNative.sendAcGreeConfirmed(
+            !!powerOn, acState.mode, acState.temp, acState.fan,
+            !!acState.swing, !!acState.turbo, !!acState.sleep, !!acState.light, !!acState.xfan,
+            toastText || (powerOn ? 'Encender aire' : 'Apagar aire')
+          );
+          if (ok) {
+            nativeVibrate('default', [22]);
+            pulseIrBtn(btnEl);
+          } else {
+            showToast('Sin emisor IR disponible en este celular');
+          }
+        } catch (e) { showToast('No se pudo enviar la señal IR del aire'); }
+        return;
+      }
       if (IS_NATIVE_APK && typeof window.MandoNative.sendAcGreeFull === 'function') {
         try {
           const ok = !!window.MandoNative.sendAcGreeFull(
