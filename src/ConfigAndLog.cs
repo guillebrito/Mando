@@ -109,9 +109,10 @@ namespace Mando
             return v;
         }
 
-        // Voice commands triggers (Phase 1A)
+        // Voice commands triggers (Phase 1A + PC/BT on-demand)
         public static bool VoiceProximityEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
+        public static bool VoiceBtButtonEnabled = true;
 
         // PlayStation gamepad touchpad horizontal swipe -> switch Mando Hub screens
         public static bool GamepadTouchpadNavEnabled = true;
@@ -581,6 +582,7 @@ namespace Mando
 
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
+                VoiceBtButtonEnabled = ExtractJsonBool(json, "voiceBtButtonEnabled", true);
                 GamepadTouchpadNavEnabled = ExtractJsonBool(json, "gamepadTouchpadNavEnabled", true);
                 WindowX = ExtractJsonInt(json, "windowX", -1);
                 WindowY = ExtractJsonInt(json, "windowY", -1);
@@ -678,6 +680,7 @@ namespace Mando
                     sb.AppendLine("  \"phoneBattTempCritC\": " + safeBattCrit + ",");
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"voiceBtButtonEnabled\": " + (VoiceBtButtonEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"gamepadTouchpadNavEnabled\": " + (GamepadTouchpadNavEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"windowX\": " + WindowX + ",");
                     sb.AppendLine("  \"windowY\": " + WindowY + ",");

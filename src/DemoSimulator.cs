@@ -684,6 +684,7 @@ namespace Mando
             sb.Append("\"pipActive\":false,");
             sb.Append("\"remoteNav\":{\"seq\":0,\"steps\":0,\"ok\":true},");
             sb.Append("\"remoteVoice\":{\"seq\":").Append(Program.GetRemoteVoiceSeq()).Append(",\"enabled\":").Append(AppConfig.VoiceHotkeyEnabled ? "true" : "false").Append(",\"ok\":").Append(Program.VoiceHotkeyOk ? "true" : "false").Append("},");
+            sb.Append("\"pcVoice\":").Append(Program.BuildPcVoiceJson()).Append(",");
             sb.Append("\"activeApp\":\"").Append(gameActive ? "Cyberpunk 2077" : "").Append("\",");
             sb.Append("\"fps\":").Append(gameActive ? Fmt(fps, 0) : "null").Append(",");
             sb.Append("\"fpsAvg\":").Append(gameActive ? Fmt(118.0 + 4.0 * Math.Sin(t * 0.1), 0) : "null").Append(",");

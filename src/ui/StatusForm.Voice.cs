@@ -53,6 +53,9 @@ namespace Mando
         private Panel VoiceTriggersDiv2;
         private FlatToggle VoiceHotkeyToggle;
         private Label VoiceHotkeyDescLbl;
+        private Panel VoiceTriggersDiv3;
+        private FlatToggle VoiceBtButtonToggle;
+        private Label VoiceBtButtonDescLbl;
 
         // Card 2: Guía completa de comandos de voz
         private CardPanel VoiceGuideCard;
@@ -151,7 +154,7 @@ namespace Mando
             VoiceTriggersCard.Controls.Add(VoiceProxToggle);
 
             VoiceProxDescLbl = new Label();
-            VoiceProxDescLbl.Text = "Pasá la mano cerca del celular (< 0.9 s) para activar el micrófono sin tocar la pantalla.";
+            VoiceProxDescLbl.Text = "Pasá la mano cerca del celular (< 0.9 s) para activar el micrófono. Procesa la voz localmente en la PC con respaldo offline en el Mi A1.";
             VoiceProxDescLbl.Font = MetaFont;
             VoiceProxDescLbl.ForeColor = Palette.Muted;
             VoiceProxDescLbl.BackColor = Palette.Card;
@@ -164,7 +167,7 @@ namespace Mando
             VoiceTriggersCard.Controls.Add(VoiceTriggersDiv2);
 
             VoiceHotkeyToggle = new FlatToggle();
-            VoiceHotkeyToggle.LabelText = "Atajo Ctrl + Bloq Despl (PC)";
+            VoiceHotkeyToggle.LabelText = "Ctrl + Bloq Despl (PC · micrófono predeterminado)";
             VoiceHotkeyToggle.Font = BodyBoldFont;
             VoiceHotkeyToggle.ApplyPalette(Palette);
             VoiceHotkeyToggle.CheckedChanged += delegate
@@ -175,12 +178,36 @@ namespace Mando
             VoiceTriggersCard.Controls.Add(VoiceHotkeyToggle);
 
             VoiceHotkeyDescLbl = new Label();
-            VoiceHotkeyDescLbl.Text = "Presioná Ctrl + Bloq Despl en la PC para activar el micrófono del celular al instante.";
+            VoiceHotkeyDescLbl.Text = "Abre el micrófono predeterminado de Windows solo durante el comando (procesamiento local offline en la PC, 0% en reposo).";
             VoiceHotkeyDescLbl.Font = MetaFont;
             VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
             VoiceHotkeyDescLbl.BackColor = Palette.Card;
             VoiceHotkeyDescLbl.AutoSize = false;
             VoiceTriggersCard.Controls.Add(VoiceHotkeyDescLbl);
+
+            VoiceTriggersDiv3 = new Panel();
+            VoiceTriggersDiv3.Height = 1;
+            VoiceTriggersDiv3.BackColor = Palette.Border;
+            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv3);
+
+            VoiceBtButtonToggle = new FlatToggle();
+            VoiceBtButtonToggle.LabelText = "Triple toque en auriculares Bluetooth (Anterior · micrófono BT)";
+            VoiceBtButtonToggle.Font = BodyBoldFont;
+            VoiceBtButtonToggle.ApplyPalette(Palette);
+            VoiceBtButtonToggle.CheckedChanged += delegate
+            {
+                if (SuppressVoiceEvents) return;
+                SetVoiceDirty(true);
+            };
+            VoiceTriggersCard.Controls.Add(VoiceBtButtonToggle);
+
+            VoiceBtButtonDescLbl = new Label();
+            VoiceBtButtonDescLbl.Text = "Intercepta 'Anterior' en auriculares BT conectados y abre su micrófono solo durante el comando para mantener audio HD en reposo.";
+            VoiceBtButtonDescLbl.Font = MetaFont;
+            VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
+            VoiceBtButtonDescLbl.BackColor = Palette.Card;
+            VoiceBtButtonDescLbl.AutoSize = false;
+            VoiceTriggersCard.Controls.Add(VoiceBtButtonDescLbl);
 
             // --- Card 2: Guía completa de comandos de voz ---
             VoiceGuideCard = new CardPanel();
@@ -507,12 +534,13 @@ namespace Mando
 
         private void LoadVoiceUi()
         {
-            if (VoiceProxToggle == null || VoiceHotkeyToggle == null) return;
+            if (VoiceProxToggle == null || VoiceHotkeyToggle == null || VoiceBtButtonToggle == null) return;
             SuppressVoiceEvents = true;
             try
             {
                 VoiceProxToggle.SetCheckedSilent(AppConfig.VoiceProximityEnabled);
                 VoiceHotkeyToggle.SetCheckedSilent(AppConfig.VoiceHotkeyEnabled);
+                VoiceBtButtonToggle.SetCheckedSilent(AppConfig.VoiceBtButtonEnabled);
                 UpdateVoiceFeedbackSummary();
             }
             finally
@@ -528,9 +556,11 @@ namespace Mando
             List<string> active = new List<string>();
             if (AppConfig.VoiceProximityEnabled) active.Add("Proximidad");
             if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+Bloq Despl");
+            if (AppConfig.VoiceBtButtonEnabled) active.Add("Auriculares BT");
             if (active.Count == 0) VoiceFeedbackLbl.Text = "Activación por voz desactivada";
             else if (active.Count == 1) VoiceFeedbackLbl.Text = "Activo: solo " + active[0];
-            else VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
+            else if (active.Count == 2) VoiceFeedbackLbl.Text = "Activos: " + active[0] + " y " + active[1];
+            else VoiceFeedbackLbl.Text = "Activos: " + active[0] + ", " + active[1] + " y " + active[2];
         }
 
         private void DiscardVoiceChanges()
@@ -544,14 +574,16 @@ namespace Mando
 
         private bool SaveVoiceToConfig()
         {
-            if (VoiceProxToggle == null || VoiceHotkeyToggle == null) return true;
+            if (VoiceProxToggle == null || VoiceHotkeyToggle == null || VoiceBtButtonToggle == null) return true;
             AppConfig.VoiceProximityEnabled = VoiceProxToggle.Checked;
             AppConfig.VoiceHotkeyEnabled = VoiceHotkeyToggle.Checked;
+            AppConfig.VoiceBtButtonEnabled = VoiceBtButtonToggle.Checked;
             AppConfig.Save(Program.BaseDir);
             if (MonitorAppContext.ActiveInstance != null)
             {
                 MonitorAppContext.ActiveInstance.SyncVoiceHotkey();
             }
+            PcVoiceOnDemand.NotifyConfigChanged();
             AppConfig.InvalidateClientConfigCache();
             Program.InvalidateStatsCache();
             LoadVoiceUi();
@@ -613,7 +645,15 @@ namespace Mando
                 int hkDescH = MeasureWrappedHeight(VoiceHotkeyDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
                 VoiceHotkeyDescLbl.SetBounds(67, hkY + 27, Math.Max(180, innerW - 47), hkDescH);
 
-                int triggersH = hkY + 27 + hkDescH + 18;
+                int tDiv3Y = hkY + 27 + hkDescH + 12;
+                VoiceTriggersDiv3.SetBounds(20, tDiv3Y, innerW, 1);
+
+                int btY = tDiv3Y + 12;
+                VoiceBtButtonToggle.SetBounds(20, btY, innerW, 26);
+                int btDescH = MeasureWrappedHeight(VoiceBtButtonDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
+                VoiceBtButtonDescLbl.SetBounds(67, btY + 27, Math.Max(180, innerW - 47), btDescH);
+
+                int triggersH = btY + 27 + btDescH + 18;
                 VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
 
                 // Card 2: Guía completa de comandos de voz
@@ -793,6 +833,13 @@ namespace Mando
             {
                 VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
                 VoiceHotkeyDescLbl.BackColor = Palette.Card;
+            }
+            if (VoiceTriggersDiv3 != null) VoiceTriggersDiv3.BackColor = Palette.Border;
+            if (VoiceBtButtonToggle != null) VoiceBtButtonToggle.ApplyPalette(Palette);
+            if (VoiceBtButtonDescLbl != null)
+            {
+                VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
+                VoiceBtButtonDescLbl.BackColor = Palette.Card;
             }
 
             if (VoiceGuideCard != null)

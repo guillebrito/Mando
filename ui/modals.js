@@ -4546,10 +4546,67 @@
       }
     }
 
+    const BT_AUTO_REFRESH_MS = 4000;
     let _btScanOpen = false;
     let _btScanInFlight = false;
     let _btScanAbort = null;
     let _btLoadAbort = null;
+    let _btLoadInFlight = false;
+    let _btLoadSeq = 0;
+    let _btAutoRefreshTimer = null;
+    let _btActionInFlightCount = 0;
+    let _btLastSignature = null;
+
+    function _isBtModalOpen() {
+      const modal = document.getElementById('bluetoothModal');
+      return !!(modal && modal.classList.contains('open'));
+    }
+
+    function _stopBtAutoRefresh() {
+      if (_btAutoRefreshTimer) {
+        clearInterval(_btAutoRefreshTimer);
+        _btAutoRefreshTimer = null;
+      }
+    }
+
+    function _startBtAutoRefresh() {
+      _stopBtAutoRefresh();
+      if (document.hidden) return;
+      _btAutoRefreshTimer = setInterval(() => {
+        if (!_isBtModalOpen()) {
+          _stopBtAutoRefresh();
+          return;
+        }
+        loadBluetoothDevices(true);
+      }, BT_AUTO_REFRESH_MS);
+    }
+
+    function _computeBtSignature(radioOn, devs) {
+      const r = (typeof radioOn === 'boolean') ? (radioOn ? '1' : '0') : 'n';
+      if (!devs.length) return r + '|empty';
+      const parts = devs.map(dev => {
+        const addr = String(dev.address || '');
+        const name = String(dev.name || '');
+        const conn = dev.connected ? '1' : '0';
+        const batt = (typeof dev.battery === 'number' && isFinite(dev.battery))
+          ? Math.max(0, Math.min(100, Math.round(dev.battery)))
+          : '';
+        const chg = dev.charging ? '1' : '0';
+        const cat = String(dev.category || 'device').toLowerCase();
+        return addr + '\x1f' + name + '\x1f' + conn + '\x1f' + batt + '\x1f' + chg + '\x1f' + cat;
+      });
+      return r + '|' + parts.join('\x1e');
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!_isBtModalOpen()) return;
+      if (document.hidden) {
+        _stopBtAutoRefresh();
+      } else {
+        _startBtAutoRefresh();
+        loadBluetoothDevices(true);
+      }
+    });
 
     function _syncBtScanSectionUI() {
       const sec = document.getElementById('btScanSection');
@@ -4660,6 +4717,7 @@
         btnEl.disabled = true;
         btnEl.textContent = 'Vinculando...';
       }
+      _btActionInFlightCount++;
       try {
         const url = '/api/bluetooth/pair?addr=' + encodeURIComponent(addr) + '&kind=' + encodeURIComponent(kind || 'classic');
         const res = await apiFetch(url, { method: 'POST' });
@@ -4689,6 +4747,8 @@
           btnEl.disabled = false;
           btnEl.textContent = 'Vincular';
         }
+      } finally {
+        _btActionInFlightCount = Math.max(0, _btActionInFlightCount - 1);
       }
     }
 
@@ -4696,15 +4756,21 @@
       const modal = document.getElementById('bluetoothModal');
       if (!modal) return;
       _btScanOpen = false;
+      _btLastSignature = null;
       _syncBtScanSectionUI();
       modal.classList.add('open');
-      loadBluetoothDevices();
+      loadBluetoothDevices(false);
+      _startBtAutoRefresh();
     }
 
     function closeBluetoothModal() {
       const modal = document.getElementById('bluetoothModal');
       if (modal) modal.classList.remove('open');
+      _stopBtAutoRefresh();
       _btScanOpen = false;
+      _btLastSignature = null;
+      _btLoadSeq++;
+      _btLoadInFlight = false;
       _syncBtScanSectionUI();
       if (_btScanAbort) {
         try { _btScanAbort.abort(); } catch (e) {}
@@ -4734,30 +4800,52 @@
       }
     }
 
-    async function loadBluetoothDevices() {
+    async function loadBluetoothDevices(silent) {
+      const isSilent = (silent === true);
       const list = document.getElementById('btDeviceList');
       if (!list) return;
-      if (_btReloadTimer) {
-        clearTimeout(_btReloadTimer);
-        _btReloadTimer = null;
+      if (isSilent) {
+        if (!_isBtModalOpen() || document.hidden || _btScanOpen || _btScanInFlight || _btLoadInFlight || _btLoadAbort || _btActionInFlightCount > 0 || _btReloadTimer) {
+          return;
+        }
+      } else {
+        if (_btReloadTimer) {
+          clearTimeout(_btReloadTimer);
+          _btReloadTimer = null;
+        }
+        if (_btLoadAbort) {
+          try { _btLoadAbort.abort(); } catch (e) {}
+          _btLoadAbort = null;
+        }
       }
-      if (_btLoadAbort) {
-        try { _btLoadAbort.abort(); } catch (e) {}
-        _btLoadAbort = null;
-      }
+      const loadToken = ++_btLoadSeq;
+      _btLoadInFlight = true;
       const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       _btLoadAbort = ac;
-      list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>';
+      if (!isSilent) {
+        _btLastSignature = null;
+        list.innerHTML = '<div class="sk-stack"><div class="sk-line lg"></div><div class="sk-line"></div><div class="sk-line sm"></div></div>';
+      }
       try {
         const opts = { cache: 'no-store' };
         if (ac) opts.signal = ac.signal;
         const res = await apiFetch('/api/bluetooth/devices', opts);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
-        const modal = document.getElementById('bluetoothModal');
-        if (modal && !modal.classList.contains('open')) return;
-        _syncBtRadioBtn(!!(d && d.radioOn));
+        if (loadToken !== _btLoadSeq || !_isBtModalOpen()) return;
+        if (isSilent && (document.hidden || _btScanOpen || _btActionInFlightCount > 0)) return;
+        const radioOn = !!(d && d.radioOn);
+        _syncBtRadioBtn(radioOn);
         const devs = (d && Array.isArray(d.devices)) ? d.devices : [];
+        devs.sort((a, b) => {
+          if (!!a.connected !== !!b.connected) return a.connected ? -1 : 1;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
+        });
+        const sig = _computeBtSignature(radioOn, devs);
+        if (isSilent && sig === _btLastSignature) {
+          return;
+        }
+        _btLastSignature = sig;
         if (!devs.length) {
           const msg = (d && d.radioOn === false)
             ? 'Bluetooth apagado en la PC'
@@ -4765,10 +4853,7 @@
           list.innerHTML = `<div class="empty-state">${escMd(msg)}</div>`;
           return;
         }
-        devs.sort((a, b) => {
-          if (!!a.connected !== !!b.connected) return a.connected ? -1 : 1;
-          return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
-        });
+        const prevScrollTop = list.scrollTop;
         list.innerHTML = '';
         devs.forEach(dev => {
           const isConn = !!dev.connected;
@@ -4819,12 +4904,16 @@
           row.appendChild(actBtn);
           list.appendChild(row);
         });
+        if (isSilent) list.scrollTop = prevScrollTop;
       } catch (e) {
         if (e && e.name === 'AbortError') return;
+        if (loadToken !== _btLoadSeq || isSilent) return;
+        _btLastSignature = null;
         _syncBtRadioBtn(null);
         list.innerHTML = '<div class="empty-state">No se pudo leer Bluetooth de la PC</div>';
       } finally {
         if (_btLoadAbort === ac) _btLoadAbort = null;
+        if (loadToken === _btLoadSeq) _btLoadInFlight = false;
       }
     }
 
@@ -4832,6 +4921,7 @@
       const btn = document.getElementById('btRadioToggle');
       const nextOn = (_btRadioOn === null) ? true : !_btRadioOn;
       if (btn) btn.disabled = true;
+      _btActionInFlightCount++;
       try {
         const res = await apiFetch('/api/bluetooth/radio?on=' + (nextOn ? '1' : '0'), { method: 'POST' });
         const d = await res.json().catch(() => null);
@@ -4849,6 +4939,7 @@
       } catch (e) {
         showToast('Sin conexión con la PC', 'error');
       } finally {
+        _btActionInFlightCount = Math.max(0, _btActionInFlightCount - 1);
         if (btn) btn.disabled = false;
       }
     }
@@ -4860,6 +4951,7 @@
         btnEl.disabled = true;
         btnEl.textContent = wantConnect ? 'Conectando...' : 'Quitando...';
       }
+      _btActionInFlightCount++;
       try {
         const url = '/api/bluetooth/toggle?addr=' + encodeURIComponent(addr) + '&connect=' + (wantConnect ? '1' : '0');
         const res = await apiFetch(url, { method: 'POST' });
@@ -4880,6 +4972,8 @@
           btnEl.disabled = false;
           btnEl.textContent = wantConnect ? 'Conectar' : 'Desconectar';
         }
+      } finally {
+        _btActionInFlightCount = Math.max(0, _btActionInFlightCount - 1);
       }
     }
 

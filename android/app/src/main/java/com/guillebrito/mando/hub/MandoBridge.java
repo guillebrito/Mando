@@ -12,6 +12,9 @@ import android.content.pm.PackageManager;
 import android.hardware.ConsumerIrManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -40,8 +43,10 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -143,6 +148,10 @@ public class MandoBridge {
     private SpeechRecognizer speechRecognizer;
     private PhoneMicStreamer phoneMicStreamer;
     private volatile boolean voiceListening = false;
+    private volatile boolean pcOnlineHint = false;
+    private final AtomicBoolean pcVoiceCancel = new AtomicBoolean(false);
+    private final AtomicInteger pcVoiceGen = new AtomicInteger(0);
+    private volatile Thread pcVoiceThread = null;
     private volatile Runnable pendingVoiceStartRunnable = null;
     private volatile String activeVoiceSource = "";
     private volatile boolean resumePhoneMicAfterVoice = false;
@@ -248,6 +257,8 @@ public class MandoBridge {
             activeInstance = null;
         }
         cancelPendingVoiceStart();
+        pcVoiceCancel.set(true);
+        pcVoiceGen.incrementAndGet();
         PhoneMicService.clearStopCallback(phoneMicServiceStopCallback);
         stopPhoneMic();
         voiceListening = false;
@@ -2276,12 +2287,21 @@ public class MandoBridge {
             }
             return false;
         }
-        if (voiceListening) {
+        if (voiceListening || pcVoiceThread != null) {
             final String prevSource = activeVoiceSource;
+            pcVoiceCancel.set(true);
+            pcVoiceGen.incrementAndGet();
+            Thread activePcThread = pcVoiceThread;
+            if (activePcThread != null && activePcThread != Thread.currentThread()) {
+                try {
+                    activePcThread.join(400L);
+                } catch (InterruptedException ignored) {
+                }
+            }
             voiceListening = false;
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 destroySpeechRecognizerInternal();
-                emitVoiceState("idle", "", "[]", prevSource);
+                emitVoiceState("idle", "", "[]", prevSource, false);
             } else {
                 final CountDownLatch latch = new CountDownLatch(1);
                 mainHandler.post(new Runnable() {
@@ -2289,7 +2309,7 @@ public class MandoBridge {
                     public void run() {
                         try {
                             destroySpeechRecognizerInternal();
-                            emitVoiceState("idle", "", "[]", prevSource);
+                            emitVoiceState("idle", "", "[]", prevSource, false);
                         } finally {
                             latch.countDown();
                         }
@@ -2329,14 +2349,414 @@ public class MandoBridge {
         return phoneMicStreamer != null && phoneMicStreamer.isActive();
     }
 
+    @JavascriptInterface
+    public void setPcOnline(boolean online) {
+        this.pcOnlineHint = online;
+    }
+
     private void emitVoiceState(String state, String text, String candidatesJsonArray, String source) {
+        emitVoiceState(state, text, candidatesJsonArray, source, false);
+    }
+
+    private void emitVoiceState(String state, String text, String candidatesJsonArray, String source, boolean pausedMedia) {
         if (destroyed) return;
         String cands = (candidatesJsonArray != null && !candidatesJsonArray.isEmpty()) ? candidatesJsonArray : "[]";
         postJs("if(window.__onVoiceState)window.__onVoiceState("
                 + jsonEscape(state) + ","
                 + jsonEscape(text) + ","
                 + cands + ","
-                + jsonEscape(source) + ");");
+                + jsonEscape(source) + ","
+                + (pausedMedia ? "true" : "false") + ");");
+    }
+
+    private HttpResult executeHttpGetWithTimeouts(String fullUrl, int connectTimeoutMs, int readTimeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(fullUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Connection", "close");
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            int code = conn.getResponseCode();
+            String body = readResponseStream(conn);
+            return new HttpResult(code >= 200 && code < 300, body);
+        } catch (Exception e) {
+            return new HttpResult(false, "");
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private HttpResult executeHttpPostEmpty(String fullUrl, int connectTimeoutMs, int readTimeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(fullUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setUseCaches(false);
+            conn.setDoOutput(false);
+            conn.setRequestProperty("Content-Length", "0");
+            conn.setRequestProperty("Connection", "close");
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            int code = conn.getResponseCode();
+            String body = readResponseStream(conn);
+            return new HttpResult(code >= 200 && code < 300, body);
+        } catch (Exception e) {
+            return new HttpResult(false, "");
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private HttpResult executeHttpPostBytes(String fullUrl, byte[] payload, String contentType, int connectTimeoutMs, int readTimeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(fullUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setUseCaches(false);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(payload.length);
+            conn.setRequestProperty("Content-Type", contentType);
+            conn.setRequestProperty("Connection", "close");
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            OutputStream os = null;
+            try {
+                os = conn.getOutputStream();
+                os.write(payload);
+                os.flush();
+            } finally {
+                if (os != null) {
+                    try {
+                        os.close();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+            int code = conn.getResponseCode();
+            String body = readResponseStream(conn);
+            return new HttpResult(code >= 200 && code < 300, body);
+        } catch (Exception e) {
+            return new HttpResult(false, "");
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private boolean isPcWhisperReady(String baseUrl) {
+        HttpResult res = executeHttpGetWithTimeouts(baseUrl + "/api/voice/pc/status", 350, 450);
+        if (!res.ok || res.body.isEmpty()) return false;
+        try {
+            JSONObject obj = new JSONObject(res.body);
+            return obj.optBoolean("whisperReady", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean postMediaPause(String baseUrl) {
+        HttpResult res = executeHttpPostEmpty(baseUrl + "/api/media/pause", 350, 450);
+        if (!res.ok || res.body.isEmpty()) return false;
+        try {
+            JSONObject obj = new JSONObject(res.body);
+            return obj.optBoolean("paused", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void postMediaPlay(String baseUrl) {
+        executeHttpPostEmpty(baseUrl + "/api/media/play", 400, 600);
+    }
+
+    private AudioRecord tryCreateAudioRecord(int audioSource, int sampleRate, int channelConfig, int audioFormat, int bufSize) {
+        AudioRecord rec = null;
+        try {
+            rec = new AudioRecord(audioSource, sampleRate, channelConfig, audioFormat, bufSize);
+            if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                return rec;
+            }
+            rec.release();
+        } catch (Exception ignored) {
+            if (rec != null) {
+                try {
+                    rec.release();
+                } catch (Exception ignored2) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static double computePcm16Rms(byte[] buf, int len) {
+        int samples = len / 2;
+        if (samples <= 0) return 0.0;
+        double sumSq = 0.0;
+        for (int i = 0; i < samples; i++) {
+            int lo = buf[i * 2] & 0xFF;
+            int hi = buf[i * 2 + 1];
+            short s = (short) ((hi << 8) | lo);
+            double v = s;
+            sumSq += v * v;
+        }
+        return Math.sqrt(sumSq / samples);
+    }
+
+    private static byte[] wrapPcmInWav(byte[] pcm, int sampleRate, int channels, int bitsPerSample) {
+        int dataLen = pcm.length;
+        int byteRate = sampleRate * channels * (bitsPerSample / 8);
+        int blockAlign = channels * (bitsPerSample / 8);
+        int totalLen = 36 + dataLen;
+        byte[] wav = new byte[44 + dataLen];
+        wav[0] = 'R';
+        wav[1] = 'I';
+        wav[2] = 'F';
+        wav[3] = 'F';
+        wav[4] = (byte) (totalLen & 0xFF);
+        wav[5] = (byte) ((totalLen >> 8) & 0xFF);
+        wav[6] = (byte) ((totalLen >> 16) & 0xFF);
+        wav[7] = (byte) ((totalLen >> 24) & 0xFF);
+        wav[8] = 'W';
+        wav[9] = 'A';
+        wav[10] = 'V';
+        wav[11] = 'E';
+        wav[12] = 'f';
+        wav[13] = 'm';
+        wav[14] = 't';
+        wav[15] = ' ';
+        wav[16] = 16;
+        wav[17] = 0;
+        wav[18] = 0;
+        wav[19] = 0;
+        wav[20] = 1;
+        wav[21] = 0;
+        wav[22] = (byte) (channels & 0xFF);
+        wav[23] = 0;
+        wav[24] = (byte) (sampleRate & 0xFF);
+        wav[25] = (byte) ((sampleRate >> 8) & 0xFF);
+        wav[26] = (byte) ((sampleRate >> 16) & 0xFF);
+        wav[27] = (byte) ((sampleRate >> 24) & 0xFF);
+        wav[28] = (byte) (byteRate & 0xFF);
+        wav[29] = (byte) ((byteRate >> 8) & 0xFF);
+        wav[30] = (byte) ((byteRate >> 16) & 0xFF);
+        wav[31] = (byte) ((byteRate >> 24) & 0xFF);
+        wav[32] = (byte) (blockAlign & 0xFF);
+        wav[33] = 0;
+        wav[34] = (byte) (bitsPerSample & 0xFF);
+        wav[35] = 0;
+        wav[36] = 'd';
+        wav[37] = 'a';
+        wav[38] = 't';
+        wav[39] = 'a';
+        wav[40] = (byte) (dataLen & 0xFF);
+        wav[41] = (byte) ((dataLen >> 8) & 0xFF);
+        wav[42] = (byte) ((dataLen >> 16) & 0xFF);
+        wav[43] = (byte) ((dataLen >> 24) & 0xFF);
+        System.arraycopy(pcm, 0, wav, 44, dataLen);
+        return wav;
+    }
+
+    private boolean isPcVoiceCancelled(int myGen) {
+        return destroyed || pcVoiceCancel.get() || pcVoiceGen.get() != myGen;
+    }
+
+    private void runPcWhisperVoiceCapture(String baseUrl, String src, int myGen, Runnable offlineFallback) {
+        if (isPcVoiceCancelled(myGen)) {
+            scheduleResumePhoneMicIfNeeded();
+            return;
+        }
+        boolean pausedMedia = postMediaPause(baseUrl);
+        if (isPcVoiceCancelled(myGen)) {
+            if (pausedMedia) postMediaPlay(baseUrl);
+            emitVoiceState("idle", "", "[]", src, false);
+            scheduleResumePhoneMicIfNeeded();
+            return;
+        }
+
+        voiceListening = true;
+        activeVoiceSource = src;
+        pcVoiceThread = Thread.currentThread();
+        vibrate("voice_soft");
+        emitVoiceState("listening", "", "[]", src, pausedMedia);
+
+        final int sampleRate = 16000;
+        final int channelConfig = AudioFormat.CHANNEL_IN_MONO;
+        final int audioFormat = AudioFormat.ENCODING_PCM_16BIT;
+        int minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat);
+        if (minBuf <= 0) minBuf = 6400;
+        int bufSize = Math.max(minBuf * 2, 6400);
+
+        AudioRecord recorder = tryCreateAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, channelConfig, audioFormat, bufSize);
+        if (recorder == null) {
+            recorder = tryCreateAudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, channelConfig, audioFormat, bufSize);
+        }
+        if (recorder == null) {
+            voiceListening = false;
+            if (pcVoiceThread == Thread.currentThread()) pcVoiceThread = null;
+            if (pausedMedia) postMediaPlay(baseUrl);
+            if (!isPcVoiceCancelled(myGen) && isVoiceAvailable()) {
+                mainHandler.post(offlineFallback);
+            } else {
+                emitVoiceState("error", "No se pudo iniciar el micrófono", "[]", src, false);
+                scheduleResumePhoneMicIfNeeded();
+            }
+            return;
+        }
+
+        ByteArrayOutputStream pcmOut = new ByteArrayOutputStream(16000 * 2 * 4);
+        boolean hasSpeech = false;
+        try {
+            recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("AudioRecord not recording");
+            }
+            byte[] chunk = new byte[3200];
+            ArrayList<byte[]> preRoll = new ArrayList<byte[]>(4);
+            final int preRollMax = 3;
+            double noiseFloor = 220.0;
+            long startMs = SystemClock.elapsedRealtime();
+            long lastSpeechMs = startMs;
+            final long maxMs = 8000L;
+            final long noSpeechMs = 4800L;
+            final long silenceAfterSpeechMs = 1100L;
+
+            while (!isPcVoiceCancelled(myGen)) {
+                int n = recorder.read(chunk, 0, chunk.length);
+                if (n < 0) break;
+                long now = SystemClock.elapsedRealtime();
+                if (n > 0) {
+                    double rms = computePcm16Rms(chunk, n);
+                    double threshold = Math.max(noiseFloor * 2.6, 360.0);
+                    if (rms >= threshold) {
+                        if (!hasSpeech) {
+                            hasSpeech = true;
+                            for (int i = 0; i < preRoll.size(); i++) {
+                                byte[] pr = preRoll.get(i);
+                                pcmOut.write(pr, 0, pr.length);
+                            }
+                            preRoll.clear();
+                        }
+                        lastSpeechMs = now;
+                        pcmOut.write(chunk, 0, n);
+                    } else {
+                        if (!hasSpeech) {
+                            noiseFloor = noiseFloor * 0.85 + rms * 0.15;
+                            byte[] copy = new byte[n];
+                            System.arraycopy(chunk, 0, copy, 0, n);
+                            if (preRoll.size() >= preRollMax) {
+                                preRoll.remove(0);
+                            }
+                            preRoll.add(copy);
+                        } else {
+                            pcmOut.write(chunk, 0, n);
+                        }
+                    }
+                }
+                if (now - startMs >= maxMs) break;
+                if (!hasSpeech && (now - startMs >= noSpeechMs)) break;
+                if (hasSpeech && (now - lastSpeechMs >= silenceAfterSpeechMs)) break;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try {
+                recorder.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                recorder.release();
+            } catch (Exception ignored) {
+            }
+            if (pcVoiceThread == Thread.currentThread()) {
+                pcVoiceThread = null;
+            }
+            scheduleResumePhoneMicIfNeeded();
+        }
+
+        if (isPcVoiceCancelled(myGen)) {
+            voiceListening = false;
+            if (pausedMedia) postMediaPlay(baseUrl);
+            emitVoiceState("idle", "", "[]", src, false);
+            scheduleResumePhoneMicIfNeeded();
+            return;
+        }
+
+        byte[] pcmBytes = pcmOut.toByteArray();
+        if (!hasSpeech || pcmBytes.length < 3200) {
+            voiceListening = false;
+            if (pausedMedia) postMediaPlay(baseUrl);
+            emitVoiceState("error", "No se escuchó voz", "[]", src, false);
+            scheduleResumePhoneMicIfNeeded();
+            return;
+        }
+
+        emitVoiceState("partial", "Procesando en PC...", "[]", src, pausedMedia);
+        try {
+            byte[] wavBytes = wrapPcmInWav(pcmBytes, sampleRate, 1, 16);
+            String encodedSrc = URLEncoder.encode(src, "UTF-8");
+            HttpResult resp = executeHttpPostBytes(
+                    baseUrl + "/api/voice/audio?source=" + encodedSrc,
+                    wavBytes,
+                    "audio/wav",
+                    1500,
+                    15000);
+            if (isPcVoiceCancelled(myGen)) {
+                voiceListening = false;
+                if (pausedMedia) postMediaPlay(baseUrl);
+                emitVoiceState("idle", "", "[]", src, false);
+                return;
+            }
+            if (resp.body.isEmpty()) {
+                if (pausedMedia) postMediaPlay(baseUrl);
+                voiceListening = false;
+                emitVoiceState("error", "Error de conexión con la PC", "[]", src, false);
+                return;
+            }
+            JSONObject json = new JSONObject(resp.body);
+            boolean ok = json.optBoolean("ok", false);
+            String text = json.optString("text", "").trim();
+            if (resp.ok && ok && !text.isEmpty()) {
+                JSONArray candsArr = json.optJSONArray("candidates");
+                String candsJson = (candsArr != null)
+                        ? candsArr.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+                        : "[]";
+                voiceListening = false;
+                emitVoiceState("result", text, candsJson, src, pausedMedia);
+            } else {
+                if (pausedMedia) postMediaPlay(baseUrl);
+                voiceListening = false;
+                String errMsg = json.optString("error", "").trim();
+                if (errMsg.isEmpty()) errMsg = "No se entendió el comando";
+                emitVoiceState("error", errMsg, "[]", src, false);
+            }
+        } catch (Exception e) {
+            if (pausedMedia) postMediaPlay(baseUrl);
+            voiceListening = false;
+            emitVoiceState("error", "Error de conexión con la PC", "[]", src, false);
+        } finally {
+            scheduleResumePhoneMicIfNeeded();
+        }
     }
 
     private void destroySpeechRecognizerInternal() {
@@ -2414,19 +2834,21 @@ public class MandoBridge {
     public boolean startVoiceCommand(String source) {
         final String src = (source != null && !source.trim().isEmpty()) ? source.trim() : "manual";
         if (destroyed) return false;
-        if (!isVoiceAvailable()) {
-            emitVoiceState("error", "Reconocimiento de voz no disponible", "[]", src);
-            return false;
-        }
         if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (activity instanceof MainActivity) {
                 ((MainActivity) activity).requestRecordAudioPermission(src);
             } else {
-                emitVoiceState("error", "Falta permiso de micrófono", "[]", src);
+                emitVoiceState("error", "Falta permiso de micrófono", "[]", src, false);
             }
             return false;
         }
+        if (!pcOnlineHint && !isVoiceAvailable()) {
+            emitVoiceState("error", "Reconocimiento de voz no disponible", "[]", src, false);
+            return false;
+        }
         cancelPendingVoiceStart();
+        final int myGen = pcVoiceGen.incrementAndGet();
+        pcVoiceCancel.set(false);
         final boolean pausedPhoneMic = isPhoneMicActive() || resumePhoneMicAfterVoice;
         if (pausedPhoneMic) {
             mainHandler.removeCallbacks(resumePhoneMicRunnable);
@@ -2437,13 +2859,22 @@ public class MandoBridge {
             }
         }
 
-        final Runnable startTask = new Runnable() {
+        final Runnable offlineStartTask = new Runnable() {
             @Override
             public void run() {
                 if (pendingVoiceStartRunnable == this) {
                     pendingVoiceStartRunnable = null;
                 }
-                if (destroyed) return;
+                if (isPcVoiceCancelled(myGen)) {
+                    scheduleResumePhoneMicIfNeeded();
+                    return;
+                }
+                if (!isVoiceAvailable()) {
+                    voiceListening = false;
+                    emitVoiceState("error", "Reconocimiento de voz no disponible", "[]", src, false);
+                    scheduleResumePhoneMicIfNeeded();
+                    return;
+                }
                 destroySpeechRecognizerInternal();
                 activeVoiceSource = src;
                 voiceListening = true;
@@ -2452,7 +2883,7 @@ public class MandoBridge {
                     sr = SpeechRecognizer.createSpeechRecognizer(appContext);
                 } catch (Exception e) {
                     voiceListening = false;
-                    emitVoiceState("error", "No se pudo iniciar el micrófono", "[]", src);
+                    emitVoiceState("error", "No se pudo iniciar el micrófono", "[]", src, false);
                     scheduleResumePhoneMicIfNeeded();
                     return;
                 }
@@ -2461,7 +2892,7 @@ public class MandoBridge {
                     @Override
                     public void onReadyForSpeech(Bundle params) {
                         if (destroyed || sr != speechRecognizer) return;
-                        emitVoiceState("listening", "", "[]", activeVoiceSource);
+                        emitVoiceState("listening", "", "[]", activeVoiceSource, false);
                     }
 
                     @Override
@@ -2486,7 +2917,7 @@ public class MandoBridge {
                         String s = activeVoiceSource;
                         voiceListening = false;
                         destroySpeechRecognizerInternal();
-                        emitVoiceState("error", mapVoiceError(error), "[]", s);
+                        emitVoiceState("error", mapVoiceError(error), "[]", s, false);
                         scheduleResumePhoneMicIfNeeded();
                     }
 
@@ -2512,12 +2943,12 @@ public class MandoBridge {
                         voiceListening = false;
                         destroySpeechRecognizerInternal();
                         if (top.isEmpty()) {
-                            emitVoiceState("error", "No se entendió el comando", "[]", s);
+                            emitVoiceState("error", "No se entendió el comando", "[]", s, false);
                         } else {
                             String arrJson = arr.toString()
                                     .replace("\u2028", "\\u2028")
                                     .replace("\u2029", "\\u2029");
-                            emitVoiceState("result", top, arrJson, s);
+                            emitVoiceState("result", top, arrJson, s, false);
                         }
                         scheduleResumePhoneMicIfNeeded();
                     }
@@ -2531,7 +2962,7 @@ public class MandoBridge {
                         if (matches != null && !matches.isEmpty()) {
                             String first = matches.get(0);
                             if (first != null && !first.trim().isEmpty()) {
-                                emitVoiceState("partial", first.trim(), "[]", activeVoiceSource);
+                                emitVoiceState("partial", first.trim(), "[]", activeVoiceSource, false);
                             }
                         }
                     }
@@ -2557,20 +2988,66 @@ public class MandoBridge {
                 } catch (Exception e) {
                     voiceListening = false;
                     destroySpeechRecognizerInternal();
-                    emitVoiceState("error", "Error al iniciar reconocimiento de voz", "[]", src);
+                    emitVoiceState("error", "Error al iniciar reconocimiento de voz", "[]", src, false);
                     scheduleResumePhoneMicIfNeeded();
                 }
             }
         };
 
+        final Runnable dispatchTask = new Runnable() {
+            @Override
+            public void run() {
+                if (pendingVoiceStartRunnable == this) {
+                    pendingVoiceStartRunnable = null;
+                }
+                if (isPcVoiceCancelled(myGen)) {
+                    scheduleResumePhoneMicIfNeeded();
+                    return;
+                }
+                final String baseUrl = getServerUrl();
+                if (pcOnlineHint && baseUrl != null && !baseUrl.isEmpty()) {
+                    try {
+                        httpPool.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isPcVoiceCancelled(myGen)) {
+                                    scheduleResumePhoneMicIfNeeded();
+                                    return;
+                                }
+                                if (isPcWhisperReady(baseUrl)) {
+                                    if (isPcVoiceCancelled(myGen)) {
+                                        scheduleResumePhoneMicIfNeeded();
+                                        return;
+                                    }
+                                    runPcWhisperVoiceCapture(baseUrl, src, myGen, offlineStartTask);
+                                } else if (!isPcVoiceCancelled(myGen)) {
+                                    mainHandler.post(offlineStartTask);
+                                } else {
+                                    scheduleResumePhoneMicIfNeeded();
+                                }
+                            }
+                        });
+                    } catch (RejectedExecutionException e) {
+                        mainHandler.post(offlineStartTask);
+                    }
+                } else if (Looper.myLooper() == Looper.getMainLooper()) {
+                    offlineStartTask.run();
+                } else {
+                    mainHandler.post(offlineStartTask);
+                }
+            }
+        };
+
         if (pausedPhoneMic) {
-            pendingVoiceStartRunnable = startTask;
-            mainHandler.postDelayed(startTask, 220L);
+            pendingVoiceStartRunnable = dispatchTask;
+            mainHandler.postDelayed(dispatchTask, 220L);
+        } else if (pcOnlineHint) {
+            dispatchTask.run();
         } else if (Looper.myLooper() == Looper.getMainLooper()) {
-            startTask.run();
+            offlineStartTask.run();
         } else {
-            pendingVoiceStartRunnable = startTask;
-            mainHandler.post(startTask);
+            pendingVoiceStartRunnable = offlineStartTask;
+            mainHandler.post(offlineStartTask);
         }
         return true;
     }
@@ -2578,18 +3055,23 @@ public class MandoBridge {
     @JavascriptInterface
     public void stopVoiceCommand() {
         final boolean hadPending = (pendingVoiceStartRunnable != null);
+        final boolean hadPcVoice = (pcVoiceThread != null);
+        pcVoiceCancel.set(true);
+        pcVoiceGen.incrementAndGet();
         cancelPendingVoiceStart();
         Runnable stopTask = new Runnable() {
             @Override
             public void run() {
-                boolean wasActive = voiceListening || hadPending || speechRecognizer != null;
+                boolean wasActive = voiceListening || hadPending || hadPcVoice || speechRecognizer != null;
                 String s = activeVoiceSource;
                 voiceListening = false;
                 destroySpeechRecognizerInternal();
-                if (!destroyed && wasActive) {
-                    emitVoiceState("idle", "", "[]", s);
+                if (!destroyed && wasActive && !hadPcVoice) {
+                    emitVoiceState("idle", "", "[]", s, false);
                 }
-                scheduleResumePhoneMicIfNeeded();
+                if (!hadPcVoice) {
+                    scheduleResumePhoneMicIfNeeded();
+                }
             }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {

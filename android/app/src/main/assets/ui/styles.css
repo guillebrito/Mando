@@ -292,17 +292,6 @@
       gap: 8px;
       min-height: 0;
     }
-    .hdr-clock {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      line-height: 1;
-      color: var(--text-secondary);
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.02em;
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
     .hdr-icon-btn {
       display: inline-flex;
       align-items: center;
@@ -367,10 +356,10 @@
       align-items: center;
       gap: 3px;
       height: 18px;
-      padding: 0 5px;
-      border-radius: var(--radius-pill);
-      background: var(--accent-dim);
-      border: 1px solid var(--accent);
+      padding: 0 2px;
+      border-radius: 6px;
+      background: transparent;
+      border: none;
       color: var(--accent-text);
       font-family: var(--font-mono);
       font-size: 10px;
@@ -1687,18 +1676,89 @@
       flex-shrink: 0;
       white-space: nowrap;
       cursor: pointer;
-      padding: 3px 6px;
-      margin: -3px -4px;
-      border-radius: var(--radius-pill);
+      padding: 2px 3px;
+      margin: -2px -1px;
+      border: none;
+      background: transparent;
+      border-radius: 6px;
       -webkit-tap-highlight-color: transparent;
-      transition: color 200ms var(--ease-out), background-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+      transition: color 200ms var(--ease-out), opacity 150ms var(--ease-out), transform 120ms var(--ease-out);
     }
 
     .batt-pill:active {
       transform: scale(0.93);
-      background: rgba(255, 255, 255, 0.08);
+      opacity: 0.72;
     }
 
+    /* Hub phone battery states (clean icon+text, no capsule) */
+    @keyframes battPulseSoft {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.58; }
+    }
+    @keyframes battPulseClear {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.44; }
+    }
+    @keyframes battPulseFast {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.38; transform: scale(1.04); }
+    }
+
+    .batt-pill.is-full,
+    #batt4.is-full {
+      color: #ffffff;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: none;
+    }
+
+    .batt-pill.is-charging,
+    #batt4.is-charging {
+      color: var(--status-ok);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: none;
+    }
+
+    .batt-pill.is-unplugged,
+    #batt4.is-unplugged {
+      color: #f5b942;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: none;
+    }
+
+    .batt-pill.is-low50,
+    #batt4.is-low50 {
+      color: #fb923c;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: battPulseSoft 2.4s ease-in-out infinite;
+    }
+
+    .batt-pill.is-low30,
+    #batt4.is-low30 {
+      color: #f87171;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: battPulseClear 1.4s ease-in-out infinite;
+    }
+
+    .batt-pill.is-crit15,
+    #batt4.is-crit15 {
+      color: #ef4444;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      animation: battPulseFast 0.72s ease-in-out infinite;
+    }
+
+    /* Bluetooth accessory battery pill states (unchanged) */
     .batt-pill.charging {
       color: var(--status-ok);
     }
@@ -7079,9 +7139,6 @@
   .hdr-right-group {
     gap: 4px;
   }
-  .hdr-clock {
-    font-size: 10.5px;
-  }
   .hdr-icon-btn {
     width: 18px;
     height: 17px;
@@ -7089,7 +7146,7 @@
   .hdr-discord-btn,
   .hdr-timer-btn {
     height: 17px;
-    padding: 0 4px;
+    padding: 0 2px;
     font-size: 9.5px;
   }
   .futbol-card {

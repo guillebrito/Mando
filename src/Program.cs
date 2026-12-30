@@ -121,6 +121,13 @@ namespace Mando
         private static long RemoteVoiceSeq = 0;
         private static long LastRemoteVoiceMs = 0;
         public static volatile bool VoiceHotkeyOk = false;
+        private static readonly object PcVoiceLock = new object();
+        private static long PcVoiceSeq = 0;
+        private static string PcVoiceState = "idle";
+        private static string PcVoiceText = "";
+        private static string PcVoiceSource = "pc_mic";
+        private static bool PcVoicePausedMedia = false;
+        private static List<string> PcVoiceCandidates = new List<string>();
         private static long RemoteHwTestSeq = 0;
         private static string RemoteHwTestMsg = "";
 
@@ -465,6 +472,47 @@ namespace Mando
             }
         }
 
+        public static void QueuePcVoiceEvent(string state, string text, List<string> candidates, string source)
+        {
+            QueuePcVoiceEvent(state, text, candidates, source, false);
+        }
+
+        public static void QueuePcVoiceEvent(string state, string text, List<string> candidates, string source, bool pausedMedia)
+        {
+            lock (PcVoiceLock)
+            {
+                PcVoiceSeq++;
+                PcVoiceState = string.IsNullOrEmpty(state) ? "idle" : state;
+                PcVoiceText = text ?? "";
+                PcVoiceSource = string.IsNullOrEmpty(source) ? "pc_mic" : source;
+                PcVoicePausedMedia = pausedMedia;
+                PcVoiceCandidates = candidates != null ? new List<string>(candidates) : new List<string>();
+            }
+            InvalidateStatsCache();
+            TouchClient();
+        }
+
+        internal static string BuildPcVoiceJson()
+        {
+            lock (PcVoiceLock)
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("{\"seq\":").Append(PcVoiceSeq)
+                  .Append(",\"state\":\"").Append(Esc(PcVoiceState))
+                  .Append("\",\"text\":\"").Append(Esc(PcVoiceText))
+                  .Append("\",\"source\":\"").Append(Esc(PcVoiceSource))
+                  .Append("\",\"pausedMedia\":").Append(PcVoicePausedMedia ? "true" : "false")
+                  .Append(",\"candidates\":[");
+                for (int i = 0; i < PcVoiceCandidates.Count; i++)
+                {
+                    if (i > 0) sb.Append(",");
+                    sb.Append("\"").Append(Esc(PcVoiceCandidates[i] ?? "")).Append("\"");
+                }
+                sb.Append("]}");
+                return sb.ToString();
+            }
+        }
+
         public static void TriggerRemoteHwTestAlert(string msg)
         {
             lock (RemoteNavLock)
@@ -637,6 +685,7 @@ namespace Mando
             try { if (UiWatcher != null) { UiWatcher.EnableRaisingEvents = false; UiWatcher.Dispose(); UiWatcher = null; } } catch { }
             try { PipManager.RestoreHiddenWindow(); } catch { }
             try { PhoneMicManager.StopActiveStream(); } catch { }
+            try { PcVoiceOnDemand.Shutdown(); } catch { }
             try { DiscordRpcManager.Shutdown(); } catch { }
             try { DisplayBrightnessManager.Shutdown(); } catch { }
             try { if (Listener != null) Listener.Stop(); } catch { }
@@ -814,6 +863,8 @@ namespace Mando
             Thread gamepadThread = new Thread(GamepadTouchpadWatcher.RunLoop);
             gamepadThread.IsBackground = true;
             gamepadThread.Start();
+
+            PcVoiceOnDemand.Start();
         }
 
         private static void HttpAcceptLoop()
@@ -2281,10 +2332,11 @@ namespace Mando
             return "";
         }
 
-        private static bool ReadHttpRequest(NetworkStream stream, out string headers, out string body)
+        private static bool ReadHttpRequest(NetworkStream stream, out string headers, out string body, out byte[] rawBody)
         {
             headers = null;
             body = "";
+            rawBody = null;
             byte[] chunk = new byte[2048];
             using (MemoryStream ms = new MemoryStream(4096))
             {
@@ -2324,14 +2376,25 @@ namespace Mando
                 int totalRead = (int)ms.Length;
                 headers = Encoding.ASCII.GetString(allBuf, 0, headerEnd);
 
+                string reqPathOnly = "";
                 int contentLength = 0;
                 string[] hLines = headers.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                if (hLines.Length > 0)
+                {
+                    string[] firstParts = hLines[0].Split(' ');
+                    if (firstParts.Length >= 2)
+                    {
+                        string rp = firstParts[1];
+                        int qi = rp.IndexOf('?');
+                        reqPathOnly = qi >= 0 ? rp.Substring(0, qi) : rp;
+                    }
+                }
                 for (int i = 0; i < hLines.Length; i++)
                 {
                     if (hLines[i].StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                     {
                         int cl;
-                        if (!int.TryParse(hLines[i].Substring("Content-Length:".Length).Trim(), out cl) || cl < 0 || cl > 262144)
+                        if (!int.TryParse(hLines[i].Substring("Content-Length:".Length).Trim(), out cl) || cl < 0 || cl > 524288)
                         {
                             return false;
                         }
@@ -2367,7 +2430,11 @@ namespace Mando
                         if (bodyMs.Length < contentLength) return false;
                         if (bodyMs.Length > 0)
                         {
-                            body = Encoding.UTF8.GetString(bodyMs.GetBuffer(), 0, (int)bodyMs.Length);
+                            rawBody = bodyMs.ToArray();
+                            if (!string.Equals(reqPathOnly, "/api/voice/audio", StringComparison.OrdinalIgnoreCase))
+                            {
+                                body = Encoding.UTF8.GetString(rawBody, 0, rawBody.Length);
+                            }
                         }
                     }
                 }
@@ -2574,7 +2641,8 @@ namespace Mando
         private static bool IsExclusiveWriteRoute(string path)
         {
             return path == "/api/pip/hide" || path == "/api/pip/stop" ||
-                   path == "/api/media/playpause" || path == "/api/media/next" ||
+                   path == "/api/media/playpause" || path == "/api/media/pause" ||
+                   path == "/api/media/play" || path == "/api/media/next" ||
                    path == "/api/media/prev" || path == "/api/media/seek" ||
                    path == "/api/volume" || path == "/api/volume/step" ||
                    path == "/api/volume/mute" || path == "/api/audio/select" ||
@@ -2588,6 +2656,8 @@ namespace Mando
                    path == "/api/temps/sample" || path == "/api/temps/clear" ||
                    path == "/api/display/lux" || path == "/api/display/apply" ||
                    path == "/api/agents/demo" ||
+                   path == "/api/voice/pc/cancel" || path == "/api/voice/pc/trigger" ||
+                   path == "/api/voice/audio" ||
                    path == "/api/bluetooth/toggle" || path == "/api/bluetooth/radio" || path == "/api/bluetooth/pair";
         }
 
@@ -2608,7 +2678,8 @@ namespace Mando
                         client.ReceiveTimeout = (reqCount == 0) ? 3000 : 15000;
                         string request;
                         string reqBody;
-                        if (!ReadHttpRequest(stream, out request, out reqBody) || string.IsNullOrEmpty(request)) break;
+                        byte[] rawBody;
+                        if (!ReadHttpRequest(stream, out request, out reqBody, out rawBody) || string.IsNullOrEmpty(request)) break;
 
                         string[] lines = request.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                         if (lines.Length == 0) break;
@@ -2626,7 +2697,7 @@ namespace Mando
 
                         bool acceptGzip = false;
                         bool hasConnClose = false;
-                        bool hasBody = !string.IsNullOrEmpty(reqBody);
+                        bool hasBody = (rawBody != null && rawBody.Length > 0);
                         string origin = "";
                         string ifNoneMatch = "";
                         for (int i = 1; i < lines.Length; i++)
@@ -2925,6 +2996,11 @@ namespace Mando
                             string json = DisplayBrightnessManager.GetStatusJson();
                             SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
                         }
+                        else if (path == "/api/voice/pc/status" && method == "GET")
+                        {
+                            string json = PcVoiceOnDemand.BuildStatusJson();
+                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), acceptGzip, keepAlive, 0, allowedOrigin);
+                        }
                         else if (IsExclusiveWriteRoute(path) ||
                                  ((path == "/api/prefs/backup" || path == "/api/sessions") && method == "POST"))
                         {
@@ -2960,6 +3036,16 @@ namespace Mando
                                 if (!MediaManager.Control("playpause")) SendMediaKey(VK_MEDIA_PLAY_PAUSE);
                                 InvalidateStatsCache();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/media/pause")
+                            {
+                                bool paused = MediaManager.PauseIfPlaying();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true,\"paused\":" + (paused ? "true" : "false") + "}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/media/play")
+                            {
+                                bool resumed = MediaManager.ResumeIfPaused();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true,\"resumed\":" + (resumed ? "true" : "false") + "}"), acceptGzip, keepAlive, 0, allowedOrigin);
                             }
                             else if (path == "/api/media/next")
                             {
@@ -3046,6 +3132,71 @@ namespace Mando
                             {
                                 PhoneMicManager.StopActiveStream();
                                 SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/voice/pc/cancel")
+                            {
+                                PcVoiceOnDemand.CancelActiveCapture();
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/voice/pc/trigger")
+                            {
+                                string micMode = GetQueryParam(query, "mic");
+                                if (string.IsNullOrEmpty(micMode) && !string.IsNullOrEmpty(reqBody))
+                                {
+                                    micMode = JsonMini.ExtractString(reqBody, "mic") ?? "";
+                                }
+                                bool useBt = string.Equals((micMode ?? "").Trim(), "bt", StringComparison.OrdinalIgnoreCase);
+                                if (useBt) PcVoiceOnDemand.TriggerBluetoothMic();
+                                else PcVoiceOnDemand.TriggerDefaultMic();
+                                string src = useBt ? "bt_mic" : "pc_mic";
+                                SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true,\"source\":\"" + src + "\"}"), acceptGzip, keepAlive, 0, allowedOrigin);
+                            }
+                            else if (path == "/api/voice/audio")
+                            {
+                                int prevSendTimeout = client.SendTimeout;
+                                try
+                                {
+                                    client.SendTimeout = 15000;
+                                    string srcParam = GetQueryParam(query, "source");
+                                    if (string.IsNullOrEmpty(srcParam)) srcParam = "proximity";
+                                    if (rawBody == null || rawBody.Length < 100)
+                                    {
+                                        string badJson = "{\"ok\":false,\"error\":\"Audio vacío o demasiado corto\",\"engine\":\"none\",\"elapsedMs\":0}";
+                                        SendResponse(stream, "400 Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(badJson), acceptGzip, keepAlive, 0, allowedOrigin);
+                                    }
+                                    else
+                                    {
+                                        PcVoiceOnDemand.VoiceTranscriptionResult tr = PcVoiceOnDemand.TranscribeExternalAudio(rawBody, srcParam);
+                                        if (tr != null && tr.Ok)
+                                        {
+                                            StringBuilder sbTr = new StringBuilder();
+                                            sbTr.Append("{\"ok\":true,\"text\":\"").Append(Esc(tr.Text ?? "")).Append("\",\"candidates\":[");
+                                            if (tr.Candidates != null)
+                                            {
+                                                for (int ci = 0; ci < tr.Candidates.Count; ci++)
+                                                {
+                                                    if (ci > 0) sbTr.Append(",");
+                                                    sbTr.Append("\"").Append(Esc(tr.Candidates[ci] ?? "")).Append("\"");
+                                                }
+                                            }
+                                            sbTr.Append("],\"engine\":\"").Append(Esc(tr.Engine ?? "none"))
+                                                .Append("\",\"elapsedMs\":").Append(tr.ElapsedMs).Append("}");
+                                            SendResponse(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(sbTr.ToString()), acceptGzip, keepAlive, 0, allowedOrigin);
+                                        }
+                                        else
+                                        {
+                                            string errMsg = (tr != null && !string.IsNullOrEmpty(tr.Error)) ? tr.Error : "No se pudo transcribir";
+                                            string eng = (tr != null && !string.IsNullOrEmpty(tr.Engine)) ? tr.Engine : "none";
+                                            long msEl = (tr != null) ? tr.ElapsedMs : 0;
+                                            string errJson = "{\"ok\":false,\"error\":\"" + Esc(errMsg) + "\",\"engine\":\"" + Esc(eng) + "\",\"elapsedMs\":" + msEl + "}";
+                                            SendResponse(stream, "503 Service Unavailable", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(errJson), acceptGzip, keepAlive, 0, allowedOrigin);
+                                        }
+                                    }
+                                }
+                                finally
+                                {
+                                    try { client.SendTimeout = prevSendTimeout; } catch { }
+                                }
                             }
                             else if (path == "/api/audio/phonemic/stream")
                             {

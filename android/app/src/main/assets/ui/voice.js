@@ -31,6 +31,60 @@
     let voiceWebRec = null;
     let voiceLastSource = '';
     let voiceIsListening = false;
+    let voiceAutoPausedMedia = false;
+    let voiceResumeMediaTimer = null;
+
+    function pauseMediaForVoiceIfPlaying() {
+      if (voiceResumeMediaTimer) {
+        clearTimeout(voiceResumeMediaTimer);
+        voiceResumeMediaTimer = null;
+      }
+      if (voiceAutoPausedMedia) return;
+      if (typeof isPcOfflineNow === 'function' && isPcOfflineNow()) return;
+      try {
+        apiFetch('/api/media/pause', { method: 'POST', cache: 'no-store' })
+          .then(function (r) { return r && r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data && data.paused) {
+              voiceAutoPausedMedia = true;
+            }
+          })
+          .catch(function () {});
+      } catch (e) {}
+    }
+
+    function shouldSkipMediaResumeForText(executedText) {
+      const n = normalizeVoiceText(executedText || '');
+      if (!n) return false;
+      if (/\b(pausa|pausar|para|parar|detene|detener|reanuda|reanudar|play|reproduci|reproducir|siguiente|anterior|silencia|silenciar|mutea|mutear)\b/.test(n)) {
+        return true;
+      }
+      if (/\b(apaga|apagar|suspende|suspender|reinicia|reiniciar)\b.*\b(pc|compu|computadora|equipo)\b/.test(n)) {
+        return true;
+      }
+      if (/\b(cerra|cerrar)\b.*\b(chrome|youtube|stremio|spotify)\b/.test(n)) {
+        return true;
+      }
+      return false;
+    }
+
+    function resumeMediaAfterVoiceIfNeeded(executedText) {
+      if (!voiceAutoPausedMedia) return;
+      voiceAutoPausedMedia = false;
+      if (voiceResumeMediaTimer) {
+        clearTimeout(voiceResumeMediaTimer);
+        voiceResumeMediaTimer = null;
+      }
+      if (typeof isPcOfflineNow === 'function' && isPcOfflineNow()) return;
+      if (shouldSkipMediaResumeForText(executedText)) return;
+      voiceResumeMediaTimer = setTimeout(function () {
+        voiceResumeMediaTimer = null;
+        if (voiceIsListening || voiceDangerTimer) return;
+        try {
+          apiFetch('/api/media/play', { method: 'POST', cache: 'no-store' }).catch(function () {});
+        } catch (e) {}
+      }, 350);
+    }
 
     function pushVoiceTriggersToNative() {
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.setVoiceTriggers === 'function') {
@@ -180,6 +234,9 @@
         for (let ci = 0; ci < voiceChainTimers.length; ci++) clearTimeout(voiceChainTimers[ci]);
         voiceChainTimers = [];
       }
+      if (voiceLastSource === 'pc_mic' || voiceLastSource === 'bt_mic') {
+        apiFetch('/api/voice/pc/cancel', { method: 'POST' }).catch(function () {});
+      }
       if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.stopVoiceCommand === 'function') {
         try { window.MandoNative.stopVoiceCommand(); } catch (e) {}
       }
@@ -187,6 +244,7 @@
         try { voiceWebRec.abort(); } catch (e) {}
         voiceWebRec = null;
       }
+      resumeMediaAfterVoiceIfNeeded('');
       setVoiceOverlayState('idle', '', '', '', 0);
     }
 
@@ -2095,26 +2153,37 @@
       }
     }
 
-    window.__onVoiceState = function (state, text, candidates, source) {
+    window.__onVoiceState = function (state, text, candidates, source, pausedMedia) {
       const st = String(state || 'idle');
       const txt = String(text || '').trim();
       const srcStr = source ? String(source) : '';
       if (srcStr) voiceLastSource = srcStr;
+      if (pausedMedia === true) {
+        voiceAutoPausedMedia = true;
+      } else if (pausedMedia === false) {
+        voiceAutoPausedMedia = false;
+      }
+
+      const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
+        : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC'
+          : (voiceLastSource === 'pc_mic' ? 'Escuchando · Micrófono PC'
+            : (voiceLastSource === 'bt_mic' ? 'Escuchando · Auriculares BT' : 'Escuchando...')));
 
       if (st === 'listening') {
         voicePendingGamesSeq++;
         clearVoiceDangerCountdown();
         clearVoiceChainTimers();
         voiceIsListening = true;
-        const srcTag = voiceLastSource === 'proximity' ? 'Escuchando · Proximidad'
-          : (voiceLastSource === 'pc_hotkey' ? 'Escuchando · Teclado PC' : 'Escuchando...');
+        if (pausedMedia === undefined) {
+          pauseMediaForVoiceIfPlaying();
+        }
         setVoiceOverlayState('listening', srcTag, txt, 'Cancelar', 0);
         return;
       }
 
       if (st === 'partial') {
         voiceIsListening = true;
-        setVoiceOverlayState('listening', 'Escuchando...', txt, 'Cancelar', 0);
+        setVoiceOverlayState('listening', srcTag, txt, 'Cancelar', 0);
         return;
       }
 
@@ -2130,6 +2199,7 @@
           }
         }
         if (!list.length) {
+          if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded('');
           setVoiceOverlayState('error', 'Sin resultado', 'No se escuchó voz', 'Cerrar', 2200);
           return;
         }
@@ -2137,6 +2207,7 @@
         const dedupNorm = normalizeVoiceText(list[0]);
         const nowExec = Date.now();
         if (dedupNorm && dedupNorm === lastVoiceExecNorm && (nowExec - lastVoiceExecTs) < 2000) {
+          if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded(list[0]);
           return;
         }
 
@@ -2147,6 +2218,7 @@
             lastVoiceExecNorm = dedupNorm;
             lastVoiceExecTs = nowExec;
             executeChainedVoiceCommands(chain);
+            resumeMediaAfterVoiceIfNeeded(list[i]);
             return;
           }
         }
@@ -2174,6 +2246,7 @@
           lastVoiceExecNorm = dedupNorm;
           lastVoiceExecTs = nowExec;
           executeVoiceCommandResult(resolvedCmd, resolvedText);
+          resumeMediaAfterVoiceIfNeeded(resolvedText);
           return;
         }
 
@@ -2193,21 +2266,26 @@
             }
             if (retryCmd) {
               executeVoiceCommandResult(retryCmd, retryText);
+              resumeMediaAfterVoiceIfNeeded(retryText);
             } else {
               executeVoiceCommandResult(fallbackCmd, fallbackText);
+              resumeMediaAfterVoiceIfNeeded(fallbackText);
             }
           }).catch(function () {
             if (mySeq !== voicePendingGamesSeq || voiceIsListening || voiceDangerTimer) return;
             executeVoiceCommandResult(fallbackCmd, fallbackText);
+            resumeMediaAfterVoiceIfNeeded(fallbackText);
           });
           return;
         }
 
         if (fallbackCmd) {
           executeVoiceCommandResult(fallbackCmd, fallbackText);
+          resumeMediaAfterVoiceIfNeeded(fallbackText);
           return;
         }
 
+        resumeMediaAfterVoiceIfNeeded('');
         setVoiceOverlayState('error', 'No entendí', list[0], 'Cerrar', 2800);
         return;
       }
@@ -2215,6 +2293,7 @@
       if (st === 'error') {
         voicePendingGamesSeq++;
         voiceIsListening = false;
+        if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded('');
         setVoiceOverlayState('error', 'Voz', txt || 'No se entendió el comando', 'Cerrar', 2600);
         return;
       }
@@ -2222,6 +2301,7 @@
       // 'idle'
       voicePendingGamesSeq++;
       voiceIsListening = false;
+      if (pausedMedia !== false) resumeMediaAfterVoiceIfNeeded('');
       if (!voiceDangerTimer) {
         setVoiceOverlayState('idle', '', '', '', 0);
       }

@@ -223,6 +223,21 @@ namespace Mando
             }
         }
 
+        private static bool IsOwnSmtcProxySession(GlobalSystemMediaTransportControlsSession s)
+        {
+            if (s == null) return true;
+            try
+            {
+                string appId = s.SourceAppUserModelId;
+                if (!string.IsNullOrEmpty(appId) && appId.IndexOf("mando", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private static GlobalSystemMediaTransportControlsSession PickSession()
         {
             GlobalSystemMediaTransportControlsSessionManager mgr;
@@ -242,9 +257,28 @@ namespace Mando
             try
             {
                 GlobalSystemMediaTransportControlsSession cur = mgr.GetCurrentSession();
-                if (cur != null) return cur;
+                if (cur != null && !IsOwnSmtcProxySession(cur)) return cur;
                 var sessions = mgr.GetSessions();
-                if (sessions != null && sessions.Count > 0) return sessions[0];
+                if (sessions != null && sessions.Count > 0)
+                {
+                    GlobalSystemMediaTransportControlsSession firstValid = null;
+                    for (int i = 0; i < sessions.Count; i++)
+                    {
+                        GlobalSystemMediaTransportControlsSession s = sessions[i];
+                        if (IsOwnSmtcProxySession(s)) continue;
+                        if (firstValid == null) firstValid = s;
+                        try
+                        {
+                            var pb = s.GetPlaybackInfo();
+                            if (pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                            {
+                                return s;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (firstValid != null) return firstValid;
+                }
             }
             catch
             {
@@ -728,6 +762,71 @@ namespace Mando
             }
         }
 
+        public static bool SendMediaCommand(string cmd)
+        {
+            return Control(cmd);
+        }
+
+        public static bool PauseIfPlaying()
+        {
+            try
+            {
+                GlobalSystemMediaTransportControlsSession session = PickSession();
+                if (session == null) return false;
+                var pb = session.GetPlaybackInfo();
+                if (pb == null || pb.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                {
+                    return false;
+                }
+                bool ok = AwaitOp(session.TryPauseAsync());
+                if (!ok)
+                {
+                    ok = AwaitOp(session.TryTogglePlayPauseAsync());
+                }
+                if (ok)
+                {
+                    lock (LockObj)
+                    {
+                        Playing = false;
+                    }
+                    Program.InvalidateStatsCache();
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool ResumeIfPaused()
+        {
+            try
+            {
+                GlobalSystemMediaTransportControlsSession session = PickSession();
+                if (session == null) return false;
+                var pb = session.GetPlaybackInfo();
+                if (pb == null || pb.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
+                {
+                    return false;
+                }
+                bool ok = AwaitOp(session.TryPlayAsync());
+                if (!ok)
+                {
+                    ok = AwaitOp(session.TryTogglePlayPauseAsync());
+                }
+                if (ok)
+                {
+                    lock (LockObj)
+                    {
+                        Playing = true;
+                    }
+                    Program.InvalidateStatsCache();
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static bool Control(string cmd)
         {
             try
@@ -735,6 +834,8 @@ namespace Mando
                 GlobalSystemMediaTransportControlsSession session = PickSession();
                 if (session == null) return false;
                 if (cmd == "playpause") return AwaitOp(session.TryTogglePlayPauseAsync());
+                if (cmd == "pause") return AwaitOp(session.TryPauseAsync());
+                if (cmd == "play") return AwaitOp(session.TryPlayAsync());
                 if (cmd == "next") return AwaitOp(session.TrySkipNextAsync());
                 if (cmd == "prev") return AwaitOp(session.TrySkipPreviousAsync());
             }

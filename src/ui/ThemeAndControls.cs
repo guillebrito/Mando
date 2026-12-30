@@ -84,7 +84,7 @@ namespace Mando
                     bool isScrollOrBreak = (info.vkCode == VK_SCROLL) || (info.vkCode == VK_CANCEL) || (info.scanCode == 0x46);
                     if (isScrollOrBreak && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0))
                     {
-                        Program.QueueRemoteVoiceTrigger();
+                        PcVoiceOnDemand.TriggerDefaultMic();
                         return (IntPtr)1;
                     }
                 }
@@ -144,7 +144,7 @@ namespace Mando
                 int id = m.WParam.ToInt32();
                 if (id == HOTKEY_PREV) Program.QueueRemotePageStep(-1);
                 else if (id == HOTKEY_NEXT) Program.QueueRemotePageStep(1);
-                else if ((id == HOTKEY_VOICE || id == HOTKEY_VOICE_CANCEL) && AppConfig.VoiceHotkeyEnabled) Program.QueueRemoteVoiceTrigger();
+                else if ((id == HOTKEY_VOICE || id == HOTKEY_VOICE_CANCEL) && AppConfig.VoiceHotkeyEnabled) PcVoiceOnDemand.TriggerDefaultMic();
             }
             base.WndProc(ref m);
         }

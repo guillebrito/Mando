@@ -27,6 +27,18 @@
     }
 
     let pcOfflineMode = false;
+    let lastNotifiedPcOnline = null;
+
+    function notifyNativePcOnline(online) {
+      const val = !!online;
+      if (lastNotifiedPcOnline === val) return;
+      lastNotifiedPcOnline = val;
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.setPcOnline === 'function') {
+        try {
+          window.MandoNative.setPcOnline(val);
+        } catch (e) {}
+      }
+    }
     let pcConsecutiveFailures = 0;
     let pcOfflineInitialJumpDone = false;
     let pcSuccessOnce = false;
@@ -814,6 +826,7 @@
     let lastRemoteNavSeq = null;
     let lastRemoteNavSteps = 0;
     let lastRemoteVoiceSeq = null;
+    let lastPcVoiceSeq = null;
 
     function updatePageDots(idx) {
       for (let i = 0; i < 4; i++) {
@@ -1034,15 +1047,13 @@
       volDragClearTimer = setTimeout(() => { volDragging = false; }, 350);
     }
 
-    // ==================== BATTERY INDICATOR & 4-TIER ALERTS ====================
+    // ==================== BATTERY INDICATOR & FAST-DRAIN ALERTS ====================
     const battAlertState = {
       prevPct: null,
       prevCharging: null,
-      fired90Up: false,
-      fired90Down: false,
       fired50: false,
-      fired20: false,
-      fired10: false,
+      fired30: false,
+      fired15: false,
       currentTier: '',
       timer: null
     };
@@ -1055,6 +1066,15 @@
       device: '<svg class="bt-pill-cat" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>'
     };
     let lastBtBattGroupSig = '';
+
+    function getPhoneBatteryPillStateClass(pct, charging) {
+      const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (charging) return (p >= 100) ? ' is-full' : ' is-charging';
+      if (p <= 15) return ' is-crit15';
+      if (p <= 30) return ' is-low30';
+      if (p <= 50) return ' is-low50';
+      return ' is-unplugged';
+    }
 
     function getBatteryPillStateClass(pct, charging) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
@@ -1076,8 +1096,9 @@
     function renderBatteryPills(pct, charging) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       const chg = !!charging;
-      const cls = 'batt-pill' + getBatteryPillStateClass(p, chg);
-      const html = buildBatteryPillInnerHtml(p, chg, '');
+      const cls = 'batt-pill' + getPhoneBatteryPillStateClass(p, chg);
+      const showBolt = chg && p < 100;
+      const html = buildBatteryPillInnerHtml(p, showBolt, '');
       ['batt1', 'batt2', 'batt3', 'batt4'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -1147,7 +1168,6 @@
     let lastHdrMicMuted = null;
     let lastHdrSpkMuted = null;
     let lastHdrDiscordSig = '';
-    let lastHdrClockHM = '';
     let lastHdrAlertSig = '';
     let hdrAlertTarget = '';
 
@@ -1248,18 +1268,6 @@
       });
     }
 
-    function updateHeaderMiniClock(force) {
-      if (!force && (appHidden || document.hidden || standbyBlackoutActive)) return;
-      const now = new Date();
-      const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-      if (!force && hm === lastHdrClockHM) return;
-      lastHdrClockHM = hm;
-      const c1 = document.getElementById('hdrClock1');
-      if (c1) c1.textContent = hm;
-      const c2 = document.getElementById('hdrClock2');
-      if (c2) c2.textContent = hm;
-    }
-
     function getEffectiveHwAlertCfg() {
       if (typeof hwAlertCfg !== 'undefined' && hwAlertCfg && typeof hwAlertCfg === 'object') {
         return hwAlertCfg;
@@ -1329,8 +1337,8 @@
       const charging = (typeof bd.pct === 'number' && bd.pct >= 0)
         ? !!bd.charging
         : !!(typeof battAlertState === 'object' && battAlertState && battAlertState.prevCharging);
-      if (pct >= 0 && !charging && pct <= 20) {
-        if (pct <= 10) {
+      if (pct >= 0 && !charging && pct <= 50) {
+        if (pct <= 30) {
           battSeverity = 'crit';
           battReasons.push('Batería ' + pct + '%');
         } else {
@@ -1427,10 +1435,6 @@
       renderRemoteClientIndicator(initial);
     })();
 
-    (function initHeaderMiniClock() {
-      updateHeaderMiniClock(true);
-      setInterval(function () { updateHeaderMiniClock(false); }, 10000);
-    })();
     function showBatteryAlert(tier, msg, autoDismissMs) {
       const banner = document.getElementById('battAlertBanner');
       const msgEl = document.getElementById('battAlertMsg');
@@ -1458,62 +1462,55 @@
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       const chg = !!charging;
       const prevP = battAlertState.prevPct;
+      const prevChg = battAlertState.prevCharging;
 
-      // Hysteresis resets
-      if (!chg || p <= 87) battAlertState.fired90Up = false;
-      if (chg || p >= 93) battAlertState.fired90Down = false;
-      if (p >= 54) battAlertState.fired50 = false;
-      if (p >= 24) battAlertState.fired20 = false;
-      if (p >= 14) battAlertState.fired10 = false;
+      // Hysteresis resets: reset when charging or +4% above threshold
+      if (chg || p >= 54) battAlertState.fired50 = false;
+      if (chg || p >= 34) battAlertState.fired30 = false;
+      if (chg || p >= 19) battAlertState.fired15 = false;
 
       if (chg) {
-        // Auto-dismiss any 20% / 10% alert banner when charger connects
-        if (battAlertState.currentTier === 'low20' || battAlertState.currentTier === 'crit10') {
+        // Auto-dismiss any active discharging / low / critical alert banner when charger connects
+        if (battAlertState.currentTier === 'mild' || battAlertState.currentTier === 'low20' || battAlertState.currentTier === 'crit10') {
           dismissBatteryAlert();
         }
-        if (prevP !== null && prevP < 90 && p >= 90 && !battAlertState.fired90Up) {
-          battAlertState.fired90Up = true;
-          showBatteryAlert('mild', '🔋 Batería al 90% · Podés desconectar', 6000);
-        } else if (prevP === null && p >= 90) {
-          battAlertState.fired90Up = true;
+      } else if (prevP === null) {
+        // Startup check: fire highest applicable tier once if already unplugged at <= 50%
+        if (p <= 15) {
+          battAlertState.fired15 = true;
+          battAlertState.fired30 = true;
+          battAlertState.fired50 = true;
+          showBatteryAlert('crit10', '🚨 ¡Batería crítica (' + p + '%)! Conectá el cargador YA', 0);
+          nativeVibrate('critical10', [400, 100, 400, 100, 500, 120, 500]);
+        } else if (p <= 30) {
+          battAlertState.fired30 = true;
+          battAlertState.fired50 = true;
+          showBatteryAlert('low20', '⚠️ ¡Batería baja (' + p + '%)! Se descarga rápido, conectalo', 14000);
+          nativeVibrate('low20', [280, 100, 280, 100, 340]);
+        } else if (p <= 50) {
+          battAlertState.fired50 = true;
+          showBatteryAlert('low20', '⚠️ Batería al ' + p + '% · Conectá el Mi A1 pronto', 10000);
+          nativeVibrate('low20', [200, 90, 200]);
         }
       } else {
-        if (prevP === null) {
-          // Startup check: trigger once if already <= 20% or <= 10% and discharging; mark higher mild thresholds as passed
-          if (p <= 10) {
-            battAlertState.fired10 = true;
-            battAlertState.fired20 = true;
-            battAlertState.fired50 = true;
-            battAlertState.fired90Down = true;
-            showBatteryAlert('crit10', '🚨 ¡Batería crítica (10%)! Conectá el cargador ya', 0);
-            nativeVibrate('critical10', [400, 100, 400, 100, 500, 120, 500]);
-          } else if (p <= 20) {
-            battAlertState.fired20 = true;
-            battAlertState.fired50 = true;
-            battAlertState.fired90Down = true;
-            showBatteryAlert('low20', '⚠️ ¡Batería baja (20%)! Conectá el cargador', 12000);
-            nativeVibrate('low20', [260, 120, 260, 120, 360]);
-          } else {
-            if (p <= 50) battAlertState.fired50 = true;
-            if (p <= 90) battAlertState.fired90Down = true;
-          }
-        } else {
-          if (p <= 10 && !battAlertState.fired10) {
-            battAlertState.fired10 = true;
-            battAlertState.fired20 = true;
-            showBatteryAlert('crit10', '🚨 ¡Batería crítica (10%)! Conectá el cargador ya', 0);
-            nativeVibrate('critical10', [400, 100, 400, 100, 500, 120, 500]);
-          } else if (p <= 20 && !battAlertState.fired20) {
-            battAlertState.fired20 = true;
-            showBatteryAlert('low20', '⚠️ ¡Batería baja (20%)! Conectá el cargador', 12000);
-            nativeVibrate('low20', [260, 120, 260, 120, 360]);
-          } else if (prevP > 50 && p <= 50 && !battAlertState.fired50) {
-            battAlertState.fired50 = true;
-            showBatteryAlert('mild', '🔋 Batería al 50%', 6000);
-          } else if (prevP > 90 && p <= 90 && !battAlertState.fired90Down) {
-            battAlertState.fired90Down = true;
-            showBatteryAlert('mild', '🔋 Batería al 90%', 6000);
-          }
+        if (p <= 15 && !battAlertState.fired15) {
+          battAlertState.fired15 = true;
+          battAlertState.fired30 = true;
+          battAlertState.fired50 = true;
+          showBatteryAlert('crit10', '🚨 ¡Batería crítica (' + p + '%)! Conectá el cargador YA', 0);
+          nativeVibrate('critical10', [400, 100, 400, 100, 500, 120, 500]);
+        } else if (p <= 30 && !battAlertState.fired30) {
+          battAlertState.fired30 = true;
+          battAlertState.fired50 = true;
+          showBatteryAlert('low20', '⚠️ ¡Batería baja (' + p + '%)! Se descarga rápido, conectalo', 14000);
+          nativeVibrate('low20', [280, 100, 280, 100, 340]);
+        } else if (p <= 50 && !battAlertState.fired50) {
+          battAlertState.fired50 = true;
+          showBatteryAlert('low20', '⚠️ Batería al ' + p + '% · Conectá el Mi A1 pronto', 10000);
+          nativeVibrate('low20', [200, 90, 200]);
+        } else if (prevChg === true) {
+          showBatteryAlert('mild', '⚡ Celular desconectado · Batería descargándose (' + p + '%)', 6000);
+          nativeVibrate('voice_soft', [55]);
         }
       }
 
@@ -2600,7 +2597,6 @@
         if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
         if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
         if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
-        updateHeaderMiniClock(true);
       }
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
@@ -2908,7 +2904,6 @@
     document.addEventListener('visibilitychange', () => {
       syncWeatherAnimState();
       if (document.visibilityState === 'visible') {
-        updateHeaderMiniClock(true);
         enterFullscreenAndWakeLock();
       }
     });
@@ -3783,6 +3778,7 @@
       pcConsecutiveFailures = 0;
       pcSuccessOnce = true;
       pcOfflineMode = false;
+      notifyNativePcOnline(true);
       lastStatsData = d;
       lastFpsActive = (d.fps !== null && d.fps > 0);
 
@@ -3943,6 +3939,24 @@
           }
         }
       }
+      if (d.pcVoice && typeof d.pcVoice.seq === 'number') {
+        if (lastPcVoiceSeq === null) {
+          lastPcVoiceSeq = d.pcVoice.seq;
+        } else if (d.pcVoice.seq < lastPcVoiceSeq) {
+          lastPcVoiceSeq = d.pcVoice.seq;
+        } else if (d.pcVoice.seq > lastPcVoiceSeq) {
+          lastPcVoiceSeq = d.pcVoice.seq;
+          if (typeof window.__onVoiceState === 'function') {
+            window.__onVoiceState(
+              d.pcVoice.state || 'idle',
+              d.pcVoice.text || '',
+              Array.isArray(d.pcVoice.candidates) ? d.pcVoice.candidates : [],
+              d.pcVoice.source || 'pc_mic',
+              !!d.pcVoice.pausedMedia
+            );
+          }
+        }
+      }
     }
 
     async function poll() {
@@ -3975,6 +3989,7 @@
           if (pcConsecutiveFailures >= 2) {
             const enteringOffline = !pcOfflineMode;
             pcOfflineMode = true;
+            notifyNativePcOnline(false);
             lastMediaPlaying = false;
             lastMediaPlaybackRate = 1;
             stopMediaClockLoop();

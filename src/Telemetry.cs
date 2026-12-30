@@ -1650,6 +1650,7 @@ namespace Mando
             sb.Append("\"pipActive\":").Append(PipManager.HasActivePipCached() ? "true" : "false").Append(",");
             sb.Append("\"remoteNav\":{\"seq\":").Append(navSeq).Append(",\"steps\":").Append(navSteps).Append(",\"ok\":").Append(RemoteHotkeysOk ? "true" : "false").Append("},");
             sb.Append("\"remoteVoice\":{\"seq\":").Append(voiceSeq).Append(",\"enabled\":").Append(AppConfig.VoiceHotkeyEnabled ? "true" : "false").Append(",\"ok\":").Append(VoiceHotkeyOk ? "true" : "false").Append("},");
+            sb.Append("\"pcVoice\":").Append(BuildPcVoiceJson()).Append(",");
             sb.Append("\"remoteHwTestAlert\":{\"seq\":").Append(hwTestSeq).Append(",\"msg\":\"").Append(Esc(hwTestMsg)).Append("\"},");
             sb.Append("\"activeApp\":\"").Append(Esc(activeApp)).Append("\",");
             sb.Append("\"fps\":").Append(Fmt(fps, 0)).Append(",");
