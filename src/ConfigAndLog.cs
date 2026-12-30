@@ -114,6 +114,9 @@ namespace Mando
         public static bool VoiceDoubleTapEnabled = true;
         public static bool VoiceHotkeyEnabled = true;
 
+        // PlayStation gamepad touchpad horizontal swipe -> switch Mando Hub screens
+        public static bool GamepadTouchpadNavEnabled = true;
+
         // Desktop StatusForm window geometry & last tab persistence
         public static int WindowX = -1;
         public static int WindowY = -1;
@@ -580,6 +583,7 @@ namespace Mando
                 VoiceProximityEnabled = ExtractJsonBool(json, "voiceProximityEnabled", true);
                 VoiceDoubleTapEnabled = ExtractJsonBool(json, "voiceDoubleTapEnabled", true);
                 VoiceHotkeyEnabled = ExtractJsonBool(json, "voiceHotkeyEnabled", true);
+                GamepadTouchpadNavEnabled = ExtractJsonBool(json, "gamepadTouchpadNavEnabled", true);
                 WindowX = ExtractJsonInt(json, "windowX", -1);
                 WindowY = ExtractJsonInt(json, "windowY", -1);
                 int wW = ExtractJsonInt(json, "windowWidth", 1020);
@@ -677,6 +681,7 @@ namespace Mando
                     sb.AppendLine("  \"voiceProximityEnabled\": " + (VoiceProximityEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceDoubleTapEnabled\": " + (VoiceDoubleTapEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"voiceHotkeyEnabled\": " + (VoiceHotkeyEnabled ? "true" : "false") + ",");
+                    sb.AppendLine("  \"gamepadTouchpadNavEnabled\": " + (GamepadTouchpadNavEnabled ? "true" : "false") + ",");
                     sb.AppendLine("  \"windowX\": " + WindowX + ",");
                     sb.AppendLine("  \"windowY\": " + WindowY + ",");
                     sb.AppendLine("  \"windowWidth\": " + Math.Max(800, WindowWidth) + ",");

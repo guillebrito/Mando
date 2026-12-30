@@ -1394,6 +1394,36 @@ public class MandoBridge {
         return sendAcGreeFullStatic(appContext, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
     }
 
+    public static boolean sendAcGreePingStatic(Context ctx, boolean keepPowerOn) {
+        if (ctx == null) return false;
+        Context appCtx = ctx.getApplicationContext();
+        JSONObject cur = getAcStateStatic(appCtx);
+        int mode = Math.max(0, Math.min(4, cur.optInt("mode", 1)));
+        int tempC = Math.max(16, Math.min(30, cur.optInt("temp", 24)));
+        int fan = Math.max(0, Math.min(3, cur.optInt("fan", 0)));
+        boolean swing = cur.optBoolean("swing", false);
+        boolean turbo = cur.optBoolean("turbo", false);
+        boolean sleep = cur.optBoolean("sleep", false);
+        boolean light = cur.optBoolean("light", true);
+        boolean xfan = cur.optBoolean("xfan", false);
+        synchronized (irTransmitLock) {
+            try {
+                ConsumerIrManager ir = (ConsumerIrManager) appCtx.getSystemService(Context.CONSUMER_IR_SERVICE);
+                if (ir == null || !ir.hasIrEmitter()) return false;
+                int[] pattern = buildKelvinator128Pattern(keepPowerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                ir.transmit(38000, pattern);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public boolean sendAcGreePing(boolean keepPowerOn) {
+        return sendAcGreePingStatic(appContext, keepPowerOn);
+    }
+
     private static PendingIntent buildAcTimerPendingIntentStatic(
             Context ctx, int reqCode, String timerId) {
         Intent intent = new Intent(ctx, AcTimerReceiver.class);

@@ -609,6 +609,10 @@ public class HubServerService extends Service {
             handleIrAc(req, out);
             return;
         }
+        if ("/hub/ir/ac/ping".equals(path) && "POST".equals(method)) {
+            handleIrAcPing(req, out);
+            return;
+        }
         if ("/hub/ir/ac/timer/add".equals(path) && "POST".equals(method)) {
             handleIrAcTimerAdd(req, out);
             return;
@@ -872,6 +876,26 @@ public class HubServerService extends Service {
             resp.put("ok", ok);
             resp.put("hasIr", hasIr);
             resp.put("ac", saved);
+            if (!ok) {
+                resp.put("message", hasIr ? "Error al transmitir señal IR" : "Sin emisor IR disponible");
+            }
+        } catch (Exception ignored) {
+        }
+        writeJsonResponse(out, 200, "OK", resp.toString());
+    }
+
+    private void handleIrAcPing(HttpRequest req, OutputStream out) throws IOException {
+        Context appCtx = getApplicationContext();
+        boolean hasIr = MandoBridge.hasIrEmitterStatic(appCtx);
+        JSONObject cur = MandoBridge.getAcStateStatic(appCtx);
+        boolean power = getParamBoolean(req, "power", "powerOn", cur.optBoolean("power", false));
+        boolean ok = MandoBridge.sendAcGreePingStatic(appCtx, power);
+
+        JSONObject resp = new JSONObject();
+        try {
+            resp.put("ok", ok);
+            resp.put("hasIr", hasIr);
+            resp.put("power", power);
             if (!ok) {
                 resp.put("message", hasIr ? "Error al transmitir señal IR" : "Sin emisor IR disponible");
             }

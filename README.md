@@ -24,7 +24,7 @@ Funciona incluso con la PC apagada: reloj, pronóstico animado, torneos, seguimi
 ![Clima y fútbol en tiempo real](docs/screenshots/phone-weather-futbol.png)
 
 ### Control Remoto IR, Voz y Audio
-- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con múltiples temporizadores programables de encendido y apagado.
+- **TV y Aire Acondicionado** por infrarrojos sin depender de la PC, con múltiples temporizadores programables de encendido y apagado, prueba rápida de señal y modo de calibración de puntería IR para el aire.
 - **Bluetooth de la PC:** controlá el adaptador, conectá o desconectá equipos emparejados y buscá dispositivos nuevos para vincularlos desde el celular.
 - **Audio y micrófono del celular:** mezclador por aplicación, cambio de salida y opción para usar tu celular como micrófono de la PC, incluso en segundo plano.
 - **Comandos de voz** activables por gesto o doble toque para controlar tu equipo, apps, juegos, búsquedas web y dispositivos del hogar.
@@ -40,7 +40,7 @@ Seguí en tiempo real la actividad de tus agentes de Antigravity en una vista su
 Controlá todo a distancia desde tu teléfono de uso diario en una interfaz vertical compacta de una sola pantalla, sin desplazamientos, y con tema visual sincronizado con **Mando Hub**. Se descubre automáticamente por Wi-Fi a través del hub —sin exponer tu PC a la red— y te permite manejar música, volumen y salidas de audio, **TV y Aire Acondicionado con temporizadores (incluso con la PC apagada)**, estado rápido del equipo y acciones de energía.
 
 ### Mando Desktop (panel de control para Windows)
-Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz o el modo Demo desde un solo lugar.
+Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz, cambio de pantalla con el touchpad del joystick PlayStation o el modo Demo desde un solo lugar.
 
 ![Panel de control de Mando Desktop](docs/screenshots/pc-dashboard.png)
 

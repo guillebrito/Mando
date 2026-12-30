@@ -810,6 +810,10 @@ namespace Mando
             Thread tempHistThread = new Thread(TempHistoryManager.RunLoop);
             tempHistThread.IsBackground = true;
             tempHistThread.Start();
+
+            Thread gamepadThread = new Thread(GamepadTouchpadWatcher.RunLoop);
+            gamepadThread.IsBackground = true;
+            gamepadThread.Start();
         }
 
         private static void HttpAcceptLoop()

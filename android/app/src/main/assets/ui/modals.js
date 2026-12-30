@@ -981,13 +981,14 @@
     const AC_FAN_NAMES = { 0: 'Auto', 1: 'Bajo', 2: 'Medio', 3: 'Alto' };
 
     function loadAcState() {
-      const def = { temp: 24, mode: 1, fan: 0, swing: false, turbo: false, sleep: false, light: true, xfan: false };
+      const def = { power: false, temp: 24, mode: 1, fan: 0, swing: false, turbo: false, sleep: false, light: true, xfan: false };
       try {
         const raw = localStorage.getItem(AC_STATE_KEY);
         if (!raw) return def;
         const p = JSON.parse(raw);
         if (!p || typeof p !== 'object') return def;
         return {
+          power: !!p.power,
           temp: Math.max(16, Math.min(30, parseInt(p.temp, 10) || 24)),
           mode: [0, 1, 2, 3, 4].includes(Number(p.mode)) ? Number(p.mode) : 1,
           fan: [0, 1, 2, 3].includes(Number(p.fan)) ? Number(p.fan) : 0,
@@ -1470,6 +1471,12 @@
 
     function openIrRemoteModal() {
       acState = loadAcState();
+      if (IS_NATIVE_APK && window.MandoNative && typeof window.MandoNative.getAcStateJson === 'function') {
+        try {
+          const nst = JSON.parse(window.MandoNative.getAcStateJson() || '{}');
+          if (nst && typeof nst.power === 'boolean') acState.power = nst.power;
+        } catch (e) {}
+      }
       renderAcRemoteUI();
       refreshAcTimerBadge();
       const modal = document.getElementById('irRemoteModal');
@@ -1478,6 +1485,7 @@
     }
 
     function closeIrRemoteModal() {
+      closeAcCalibrateModal();
       closeAcTimerModal();
       const modal = document.getElementById('irRemoteModal');
       if (modal) modal.classList.remove('open');
@@ -1529,6 +1537,8 @@
             !!acState.swing, !!acState.turbo, !!acState.sleep, !!acState.light, !!acState.xfan
           );
           if (ok) {
+            acState.power = !!powerOn;
+            saveAcState();
             nativeVibrate('default', [30]);
             pulseIrBtn(btnEl);
             if (toastText) showToast(toastText);
@@ -1583,6 +1593,187 @@
       renderAcRemoteUI();
       const labels = { swing: 'Swing', turbo: 'Turbo', sleep: 'Sleep', light: 'Luz' };
       transmitAcState(true, btnEl, 'Aire ' + (labels[flag] || flag) + ': ' + (next ? 'ON' : 'OFF'));
+    }
+
+    const AC_CAL_INTERVAL_MS = 1200;
+    const AC_CAL_MAX_MS = 45000;
+    let acCalActive = false;
+    let acCalTimer = null;
+    let acCalCountdownTimer = null;
+    let acCalCount = 0;
+    let acCalEndsAt = 0;
+    let acCalPowerOn = false;
+
+    function triggerAcCalRadarPulse() {
+      const radar = document.getElementById('acCalRadar');
+      if (!radar) return;
+      radar.classList.remove('is-pulsing');
+      void radar.offsetWidth;
+      radar.classList.add('is-pulsing');
+      clearTimeout(radar._calPulseTimer);
+      radar._calPulseTimer = setTimeout(function () {
+        radar.classList.remove('is-pulsing');
+      }, 760);
+    }
+
+    function renderAcCalibrateUI() {
+      const btnMini = document.getElementById('acCalibrateBtn');
+      const radar = document.getElementById('acCalRadar');
+      const titleEl = document.getElementById('acCalStatusTitle');
+      const subEl = document.getElementById('acCalStatusSub');
+      const toggleBtn = document.getElementById('acCalToggleBtn');
+
+      if (btnMini) btnMini.classList.toggle('is-running', acCalActive);
+      if (radar) radar.classList.toggle('is-running', acCalActive);
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('is-running', acCalActive);
+        toggleBtn.textContent = acCalActive ? 'Detener · Listo' : 'Iniciar';
+      }
+      document.querySelectorAll('#acCalibrateModal [data-cal-power]').forEach(function (el) {
+        const isOn = el.getAttribute('data-cal-power') === 'on';
+        el.classList.toggle('active', isOn === !!acCalPowerOn);
+      });
+
+      if (acCalActive) {
+        const remSec = Math.max(0, Math.ceil((acCalEndsAt - Date.now()) / 1000));
+        if (titleEl) titleEl.textContent = 'Enviando señal #' + acCalCount;
+        if (subEl) subEl.textContent = 'Mové el celular hasta oír el pitido · ' + fmtAcTimerCountdown(remSec);
+      } else {
+        if (titleEl) titleEl.textContent = acCalCount > 0 ? ('Detenido (' + acCalCount + ' pulsos)') : 'Listo para calibrar';
+        if (subEl) subEl.textContent = 'Elegí cómo está el aire ahora para no prenderlo ni apagarlo';
+      }
+    }
+
+    function transmitAcNeutralPing(keepPowerOn, btnEl, silentToast) {
+      if (!IS_NATIVE_APK || !window.MandoNative) {
+        showToast('Disponible solo en la App Android (IR)');
+        return false;
+      }
+      try {
+        let ok = false;
+        if (typeof window.MandoNative.sendAcGreePing === 'function') {
+          ok = !!window.MandoNative.sendAcGreePing(!!keepPowerOn);
+        } else if (typeof window.MandoNative.sendAcGreeFull === 'function') {
+          ok = !!window.MandoNative.sendAcGreeFull(
+            !!keepPowerOn, acState.mode, acState.temp, acState.fan,
+            !!acState.swing, !!acState.turbo, !!acState.sleep, !!acState.light, !!acState.xfan
+          );
+        } else {
+          showToast('Actualizá la app para usar prueba IR');
+          return false;
+        }
+        if (ok) {
+          nativeVibrate('default', [18]);
+          pulseIrBtn(btnEl);
+          if (!silentToast) {
+            showToast(keepPowerOn ? 'Señal de prueba IR · Aire encendido' : 'Señal de prueba IR · Aire apagado');
+          }
+          return true;
+        }
+        showToast('Sin emisor IR disponible en este celular');
+        return false;
+      } catch (e) {
+        showToast('No se pudo enviar la señal IR de prueba');
+        return false;
+      }
+    }
+
+    function sendIrAcPing(btnEl, overridePower) {
+      const targetPower = (typeof overridePower === 'boolean') ? overridePower : !!acState.power;
+      const ok = transmitAcNeutralPing(targetPower, btnEl, false);
+      if (ok) {
+        const calModal = document.getElementById('acCalibrateModal');
+        if (calModal && calModal.classList.contains('open')) {
+          triggerAcCalRadarPulse();
+        }
+      }
+      return ok;
+    }
+
+    function setAcCalPower(isOn) {
+      acCalPowerOn = !!isOn;
+      renderAcCalibrateUI();
+    }
+
+    function stopAcCalibrateLoop(quiet) {
+      if (acCalTimer) {
+        clearInterval(acCalTimer);
+        acCalTimer = null;
+      }
+      if (acCalCountdownTimer) {
+        clearInterval(acCalCountdownTimer);
+        acCalCountdownTimer = null;
+      }
+      const wasActive = acCalActive;
+      acCalActive = false;
+      renderAcCalibrateUI();
+      if (wasActive && !quiet) {
+        showToast('Calibración detenida');
+      }
+    }
+
+    function emitAcCalibrateStep() {
+      if (!acCalActive) return;
+      if (Date.now() >= acCalEndsAt) {
+        stopAcCalibrateLoop(true);
+        showToast('Calibración finalizada');
+        return;
+      }
+      acCalCount++;
+      const ok = transmitAcNeutralPing(acCalPowerOn, null, true);
+      if (!ok) {
+        stopAcCalibrateLoop(true);
+        return;
+      }
+      triggerAcCalRadarPulse();
+      renderAcCalibrateUI();
+    }
+
+    function startAcCalibrateLoop() {
+      stopAcCalibrateLoop(true);
+      acCalActive = true;
+      acCalCount = 0;
+      acCalEndsAt = Date.now() + AC_CAL_MAX_MS;
+      renderAcCalibrateUI();
+      emitAcCalibrateStep();
+      if (!acCalActive) return;
+      acCalTimer = setInterval(emitAcCalibrateStep, AC_CAL_INTERVAL_MS);
+      acCalCountdownTimer = setInterval(function () {
+        if (!acCalActive) return;
+        if (Date.now() >= acCalEndsAt) {
+          stopAcCalibrateLoop(true);
+          showToast('Calibración finalizada');
+          return;
+        }
+        renderAcCalibrateUI();
+      }, 250);
+    }
+
+    function toggleAcCalibrateLoop() {
+      if (acCalActive) stopAcCalibrateLoop(false);
+      else startAcCalibrateLoop();
+    }
+
+    function openAcCalibrateModal() {
+      acCalPowerOn = !!acState.power;
+      acCalCount = 0;
+      const modal = document.getElementById('acCalibrateModal');
+      if (modal) modal.classList.add('open');
+      startAcCalibrateLoop();
+    }
+
+    function closeAcCalibrateModal() {
+      stopAcCalibrateLoop(true);
+      const modal = document.getElementById('acCalibrateModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden && acCalActive) {
+          stopAcCalibrateLoop(true);
+        }
+      });
     }
 
     async function handlePhoneDeckAction(key, btnEl) {

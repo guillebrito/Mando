@@ -269,7 +269,13 @@
           </div>
         </div>
         <div class="ir-col">
-          <div class="ir-col-head">Aire Philco</div>
+          <div class="ir-col-head-row">
+            <span class="ir-col-head">Aire Philco</span>
+            <div class="ir-ac-test-actions">
+              <button type="button" class="ir-mini-pill" id="acPingBtn" onclick="sendIrAcPing(this)" title="Enviar señal neutra para comprobar alcance sin cambiar encendido/apagado">Probar</button>
+              <button type="button" class="ir-mini-pill is-cal" id="acCalibrateBtn" onclick="openAcCalibrateModal()" title="Enviar pulsos repetidos para calibrar la posición del celular">Calibrar</button>
+            </div>
+          </div>
           <div class="ir-ac-power-row">
             <button class="ir-ac-btn is-on" onclick="sendIrAcPower(true, this)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
@@ -351,6 +357,37 @@
         <button class="ir-chip-btn" data-timer-min="240" onclick="setAcTimerMinutes(240)">4h</button>
       </div>
       <button class="ac-timer-confirm" id="acTimerConfirmBtn" onclick="confirmAcTimer()">Programar apagado (1h 00m)</button>
+    </div>
+  </div>
+
+  <div class="modal-bg ac-cal-modal-bg" id="acCalibrateModal" onclick="if(event.target===this) closeAcCalibrateModal()">
+    <div class="power-modal-box ac-cal-box">
+      <div class="ir-remote-head">
+        <span class="tag">Calibrar puntería · Aire IR</span>
+        <button class="m-btn cancel" style="flex:0;" onclick="closeAcCalibrateModal()" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="ac-cal-stage">
+        <div class="ac-cal-radar" id="acCalRadar">
+          <span class="ac-cal-wave" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+            <circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <div class="ac-cal-info">
+          <span class="ac-cal-title" id="acCalStatusTitle">Listo para calibrar</span>
+          <span class="ac-cal-sub" id="acCalStatusSub">Mové el celular despacio hasta oír el pitido</span>
+        </div>
+      </div>
+      <div class="ir-timer-target-row">
+        <button type="button" class="ir-timer-target-btn active" data-cal-power="off" onclick="setAcCalPower(false)">Aire apagado</button>
+        <button type="button" class="ir-timer-target-btn" data-cal-power="on" onclick="setAcCalPower(true)">Aire encendido</button>
+      </div>
+      <div class="ac-cal-actions">
+        <button type="button" class="ir-util-btn" id="acCalSingleBtn" onclick="sendIrAcPing(this, acCalPowerOn)">1 pulso</button>
+        <button type="button" class="ac-cal-toggle-btn" id="acCalToggleBtn" onclick="toggleAcCalibrateLoop()">Iniciar</button>
+      </div>
     </div>
   </div>
 

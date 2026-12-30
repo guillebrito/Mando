@@ -59,6 +59,7 @@ namespace Mando
         private FlatToggle StartupToggle;
         private bool SuppressStartupEvent = false;
         private FlatToggle AutoUsbToggle;
+        private FlatToggle GamepadTouchpadToggle;
         private Label SleepSecLbl;
         private FlatInputHost SleepSecHost;
         private NumericUpDown SleepSecInput;
@@ -859,7 +860,7 @@ namespace Mando
             MutedLabels.Add(StatusLabel);
 
             // System card
-            SysCard = MakeCard(tab, 28, 264, 720, 198, "Sistema y conexión USB", false);
+            SysCard = MakeCard(tab, 28, 264, 720, 236, "Sistema y conexión USB", false);
 
             StartupToggle = MakeFlatToggle(SysCard, "Iniciar con Windows (minimizado en iconos ocultos)", 20, 48, 660, 28);
             StartupToggle.SetCheckedSilent(Program.IsStartupEnabled());
@@ -881,7 +882,15 @@ namespace Mando
                 RefreshInfo();
             };
 
-            SleepSecLbl = MakeBodyLabel(SysCard, "Apagar pantalla al desconectar USB (seg):", 20, 134);
+            GamepadTouchpadToggle = MakeFlatToggle(SysCard, "Cambiar pantallas deslizando el touchpad del joystick (PlayStation)", 20, 124, 660, 28);
+            GamepadTouchpadToggle.SetCheckedSilent(AppConfig.GamepadTouchpadNavEnabled);
+            GamepadTouchpadToggle.CheckedChanged += delegate
+            {
+                AppConfig.GamepadTouchpadNavEnabled = GamepadTouchpadToggle.Checked;
+                AppConfig.Save(Program.BaseDir);
+            };
+
+            SleepSecLbl = MakeBodyLabel(SysCard, "Apagar pantalla al desconectar USB (seg):", 20, 172);
 
             SleepSecInput = new NumericUpDown();
             SleepSecInput.Minimum = 5;
@@ -905,9 +914,9 @@ namespace Mando
                     SleepSaveTimer.Start();
                 }
             };
-            SleepSecHost = MakeInputHost(SysCard, SleepSecInput, 294, 130, 96, 30);
+            SleepSecHost = MakeInputHost(SysCard, SleepSecInput, 294, 168, 96, 30);
 
-            ReapplyUsbBtn = MakeFlatButton(SysCard, "Reconectar USB ADB", 406, 128, 180, 34, "secondary");
+            ReapplyUsbBtn = MakeFlatButton(SysCard, "Reconectar USB ADB", 406, 166, 180, 34, "secondary");
             ReapplyUsbBtn.Enabled = AutoUsbToggle.Checked;
             ReapplyUsbBtn.Click += delegate
             {
@@ -916,7 +925,7 @@ namespace Mando
             };
 
             // Theme card
-            ThemeCard = MakeCard(tab, 28, 478, 720, 122, "Apariencia — Tema", false);
+            ThemeCard = MakeCard(tab, 28, 516, 720, 122, "Apariencia — Tema", false);
             ThemeCardSubLbl = MakeMutedLabel(
                 ThemeCard,
                 "Cambia paleta y formas en la PC y el celular al instante.",
@@ -934,7 +943,7 @@ namespace Mando
 
             StatusBottomSpacer = new Panel();
             StatusBottomSpacer.BackColor = Color.Transparent;
-            StatusBottomSpacer.SetBounds(28, 614, 10, 20);
+            StatusBottomSpacer.SetBounds(28, 652, 10, 20);
             tab.Controls.Add(StatusBottomSpacer);
 
             tab.Resize += delegate { LayoutStatusView(tab); };
@@ -963,16 +972,17 @@ namespace Mando
                 CopyBtn.SetBounds(20 + urlW + gap, 64, copyW, 38);
                 StatusLabel.SetBounds(34, 116, innerW - 14, 20);
 
-                SysCard.SetBounds(pad + sx, 264 + sy, contentW, 198);
+                SysCard.SetBounds(pad + sx, 264 + sy, contentW, 236);
                 StartupToggle.SetBounds(20, 48, innerW, 28);
                 AutoUsbToggle.SetBounds(20, 86, innerW, 28);
-                SleepSecLbl.Location = new Point(20, 135);
-                SleepSecHost.SetBounds(294, 130, 96, 30);
-                ReapplyUsbBtn.SetBounds(406, 128, 180, 34);
+                if (GamepadTouchpadToggle != null) GamepadTouchpadToggle.SetBounds(20, 124, innerW, 28);
+                SleepSecLbl.Location = new Point(20, 173);
+                SleepSecHost.SetBounds(294, 168, 96, 30);
+                ReapplyUsbBtn.SetBounds(406, 166, 180, 34);
 
                 if (ThemeCard != null)
                 {
-                    ThemeCard.SetBounds(pad + sx, 478 + sy, contentW, 122);
+                    ThemeCard.SetBounds(pad + sx, 516 + sy, contentW, 122);
                     ThemeCardSubLbl.Size = new Size(innerW, 18);
                     int tGap = 10;
                     int tBtnW = Math.Max(140, (innerW - tGap * 2) / 3);
@@ -980,7 +990,7 @@ namespace Mando
                     ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 66, tBtnW, 38);
                     ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 66, innerW - (tBtnW + tGap) * 2, 38);
                 }
-                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 614 + sy, 10, 20);
+                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 652 + sy, 10, 20);
             }
             finally
             {
