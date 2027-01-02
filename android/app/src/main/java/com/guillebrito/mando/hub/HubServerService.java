@@ -8,10 +8,16 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,8 +45,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -88,10 +96,13 @@ public class HubServerService extends Service {
     private NsdManager nsdManager = null;
     private NsdManager.RegistrationListener nsdRegistrationListener = null;
     private volatile boolean mdnsRegistered = false;
+    private final Object wifiCallbackLock = new Object();
+    private ConnectivityManager.NetworkCallback wifiNetworkCallback = null;
+    private volatile String lastNotifiedIp = "";
 
     public static boolean isRemoteClientActive() {
         long last = lastRemoteSeenMs;
-        return last > 0L && (System.currentTimeMillis() - last) <= REMOTE_ACTIVE_TTL_MS;
+        return last > 0L && (SystemClock.elapsedRealtime() - last) <= REMOTE_ACTIVE_TTL_MS;
     }
 
     public static void start(Context ctx) {
@@ -131,6 +142,7 @@ public class HubServerService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = (intent != null && intent.getAction() != null) ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
+            unregisterWifiNetworkCallback();
             stopHubServer();
             unregisterMdns();
             stopForegroundCompat();
@@ -141,6 +153,7 @@ public class HubServerService extends Service {
         ensureNotificationChannel();
         startForegroundCompat(buildNotification());
         startHubServerIfNeeded();
+        registerWifiNetworkCallback();
         if (!mdnsRegistered) {
             registerMdnsAsync();
         }
@@ -149,9 +162,91 @@ public class HubServerService extends Service {
 
     @Override
     public void onDestroy() {
+        unregisterWifiNetworkCallback();
         stopHubServer();
         unregisterMdns();
         super.onDestroy();
+    }
+
+    private void registerWifiNetworkCallback() {
+        synchronized (wifiCallbackLock) {
+            if (wifiNetworkCallback != null) return;
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getApplicationContext()
+                        .getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm == null) return;
+                NetworkRequest req = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .build();
+                ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(Network network) {
+                        onWifiStateChanged(true);
+                    }
+
+                    @Override
+                    public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+                        onWifiStateChanged(true);
+                    }
+
+                    @Override
+                    public void onLost(Network network) {
+                        onWifiStateChanged(false);
+                    }
+                };
+                cm.registerNetworkCallback(req, cb);
+                wifiNetworkCallback = cb;
+            } catch (Throwable ignored) {
+                wifiNetworkCallback = null;
+            }
+        }
+    }
+
+    private void unregisterWifiNetworkCallback() {
+        synchronized (wifiCallbackLock) {
+            ConnectivityManager.NetworkCallback cb = wifiNetworkCallback;
+            wifiNetworkCallback = null;
+            if (cb != null) {
+                try {
+                    ConnectivityManager cm = (ConnectivityManager) getApplicationContext()
+                            .getSystemService(Context.CONNECTIVITY_SERVICE);
+                    if (cm != null) {
+                        cm.unregisterNetworkCallback(cb);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void onWifiStateChanged(boolean wifiAvailable) {
+        if (!running) return;
+        if (wifiAvailable) {
+            String ip = getLocalWifiIp();
+            boolean ipChanged = !ip.equals(lastNotifiedIp);
+            if (ipChanged) {
+                updateForegroundNotification();
+            }
+            if (!mdnsRegistered || (ipChanged && !ip.isEmpty())) {
+                unregisterMdns();
+                registerMdnsAsync();
+            }
+        } else {
+            unregisterMdns();
+            if (!lastNotifiedIp.isEmpty()) {
+                updateForegroundNotification();
+            }
+        }
+    }
+
+    private void updateForegroundNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIF_ID, buildNotification());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void startForegroundCompat(Notification notif) {
@@ -215,6 +310,7 @@ public class HubServerService extends Service {
         }
 
         String ip = getLocalWifiIp();
+        lastNotifiedIp = ip;
         String subText = !ip.isEmpty()
                 ? ("Escuchando en " + ip + ":" + HUB_PORT)
                 : "Esperando red Wi-Fi";
@@ -234,17 +330,27 @@ public class HubServerService extends Service {
 
     private void startHubServerIfNeeded() {
         synchronized (serverLifecycleLock) {
-            if (running && serverSocket != null && !serverSocket.isClosed()) {
+            if (running && ((serverSocket != null && !serverSocket.isClosed())
+                    || (acceptThread != null && acceptThread.isAlive()))) {
                 return;
             }
             running = true;
             if (workerPool == null || workerPool.isShutdown()) {
+                final AtomicInteger workerSeq = new AtomicInteger(1);
                 workerPool = new ThreadPoolExecutor(
                         WORKER_THREADS,
                         WORKER_THREADS,
                         30L,
                         TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<Runnable>(WORKER_QUEUE_CAPACITY));
+                        new LinkedBlockingQueue<Runnable>(WORKER_QUEUE_CAPACITY),
+                        new ThreadFactory() {
+                            @Override
+                            public Thread newThread(Runnable r) {
+                                Thread t = new Thread(r, "HubWorker-" + workerSeq.getAndIncrement());
+                                t.setDaemon(true);
+                                return t;
+                            }
+                        });
                 workerPool.allowCoreThreadTimeOut(true);
             }
             acceptThread = new Thread(new Runnable() {
@@ -271,6 +377,11 @@ public class HubServerService extends Service {
                 } catch (IOException ignored) {
                 }
             }
+            Thread at = acceptThread;
+            acceptThread = null;
+            if (at != null) {
+                at.interrupt();
+            }
             ThreadPoolExecutor pool = workerPool;
             workerPool = null;
             if (pool != null) {
@@ -279,7 +390,6 @@ public class HubServerService extends Service {
                 } catch (Throwable ignored) {
                 }
             }
-            acceptThread = null;
         }
     }
 
@@ -372,22 +482,41 @@ public class HubServerService extends Service {
                 NsdManager.RegistrationListener listener = new NsdManager.RegistrationListener() {
                     @Override
                     public void onServiceRegistered(NsdServiceInfo serviceInfo) {
-                        mdnsRegistered = true;
+                        synchronized (mdnsLock) {
+                            if (nsdRegistrationListener == this) {
+                                mdnsRegistered = true;
+                            }
+                        }
                     }
 
                     @Override
                     public void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                        mdnsRegistered = false;
+                        synchronized (mdnsLock) {
+                            if (nsdRegistrationListener == this) {
+                                nsdRegistrationListener = null;
+                                mdnsRegistered = false;
+                            }
+                        }
                     }
 
                     @Override
                     public void onServiceUnregistered(NsdServiceInfo serviceInfo) {
-                        mdnsRegistered = false;
+                        synchronized (mdnsLock) {
+                            if (nsdRegistrationListener == this) {
+                                nsdRegistrationListener = null;
+                                mdnsRegistered = false;
+                            }
+                        }
                     }
 
                     @Override
                     public void onUnregistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                        mdnsRegistered = false;
+                        synchronized (mdnsLock) {
+                            if (nsdRegistrationListener == this) {
+                                nsdRegistrationListener = null;
+                                mdnsRegistered = false;
+                            }
+                        }
                     }
                 };
                 nsdRegistrationListener = listener;
@@ -463,7 +592,7 @@ public class HubServerService extends Service {
             if (req.path != null && req.path.startsWith("/hub/")) {
                 InetAddress remoteAddr = socket.getInetAddress();
                 if (remoteAddr != null && !remoteAddr.isLoopbackAddress()) {
-                    long nowMs = System.currentTimeMillis();
+                    long nowMs = SystemClock.elapsedRealtime();
                     lastRemoteSeenMs = nowMs;
                     MandoBridge.onRemoteClientHeartbeatStatic(nowMs);
                 }
@@ -479,6 +608,7 @@ public class HubServerService extends Service {
     private HttpRequest readHttpRequest(BufferedInputStream in) throws IOException {
         ByteArrayOutputStream headerBuf = new ByteArrayOutputStream(1024);
         int state = 0;
+        boolean headersComplete = false;
         int b;
         while ((b = in.read()) != -1) {
             headerBuf.write(b);
@@ -488,10 +618,14 @@ public class HubServerService extends Service {
             if (state == 0 && b == '\r') state = 1;
             else if (state == 1 && b == '\n') state = 2;
             else if (state == 2 && b == '\r') state = 3;
-            else if (state == 3 && b == '\n') break;
-            else state = (b == '\r') ? 1 : 0;
+            else if (state == 3 && b == '\n') {
+                headersComplete = true;
+                break;
+            } else {
+                state = (b == '\r') ? 1 : 0;
+            }
         }
-        if (headerBuf.size() == 0) {
+        if (!headersComplete || headerBuf.size() == 0) {
             return null;
         }
 

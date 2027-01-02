@@ -225,14 +225,14 @@ namespace Mando
                 {
                     if (!IsWatcherNeeded())
                     {
-                        Thread.Sleep(400);
+                        if (Program.ShutdownEvent.WaitOne(1000)) break;
                         continue;
                     }
 
                     DeviceInfo dev = FindPlayStationGamepad();
                     if (dev == null)
                     {
-                        SleepInterruptible(2000);
+                        SleepInterruptible(2500);
                         continue;
                     }
 
@@ -241,7 +241,7 @@ namespace Mando
                 catch (Exception ex)
                 {
                     AppLogger.LogError("GamepadTouchpadWatcher.RunLoop", ex);
-                    SleepInterruptible(2000);
+                    SleepInterruptible(2500);
                 }
             }
         }
@@ -251,8 +251,8 @@ namespace Mando
             int elapsed = 0;
             while (elapsed < totalMs && Program.Running && IsWatcherNeeded())
             {
-                int chunk = Math.Min(250, totalMs - elapsed);
-                Thread.Sleep(chunk);
+                int chunk = Math.Min(500, totalMs - elapsed);
+                if (Program.ShutdownEvent.WaitOne(chunk)) break;
                 elapsed += chunk;
             }
         }
@@ -304,6 +304,8 @@ namespace Mando
 
                     string path = Marshal.PtrToStringUni(new IntPtr(detailBuf.ToInt64() + 4));
                     if (string.IsNullOrEmpty(path)) continue;
+                    // Fast pre-filter: Sony VID 0x054C always appears in USB/BT HID interface paths
+                    if (path.IndexOf("054c", StringComparison.OrdinalIgnoreCase) < 0) continue;
 
                     IntPtr hQuery = CreateFile(
                         path,
@@ -460,7 +462,7 @@ namespace Mando
                         ioPending = true;
                     }
 
-                    uint waitRes = WaitForSingleObject(hEvent, 250);
+                    uint waitRes = WaitForSingleObject(hEvent, 500);
                     if (waitRes == WAIT_TIMEOUT)
                     {
                         continue;

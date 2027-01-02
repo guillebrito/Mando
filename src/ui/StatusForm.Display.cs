@@ -10,324 +10,6 @@ namespace Mando
     // ==================== TAB 6: BRILLO PC (AUTO-BRIGHTNESS OVERLAYS) ====================
     partial class StatusForm : Form
     {
-        private class RoundedSlider : Control
-        {
-            private int _min = 0;
-            private int _max = 100;
-            private int _val = 50;
-            private bool _dragging = false;
-            private bool _hover = false;
-            private UiPalette _pal;
-            private bool _hasPal = false;
-
-            public event EventHandler ValueChanged;
-
-            public RoundedSlider()
-            {
-                this.SetStyle(
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.UserPaint |
-                    ControlStyles.OptimizedDoubleBuffer |
-                    ControlStyles.ResizeRedraw |
-                    ControlStyles.SupportsTransparentBackColor,
-                    true
-                );
-                this.Height = 24;
-                this.Cursor = Cursors.Hand;
-                this.TabStop = true;
-            }
-
-            public int Minimum
-            {
-                get { return _min; }
-                set
-                {
-                    _min = value;
-                    if (_max < _min) _max = _min;
-                    if (_val < _min) _val = _min;
-                    Invalidate();
-                }
-            }
-
-            public int Maximum
-            {
-                get { return _max; }
-                set
-                {
-                    _max = value;
-                    if (_min > _max) _min = _max;
-                    if (_val > _max) _val = _max;
-                    Invalidate();
-                }
-            }
-
-            public int Value
-            {
-                get { return _val; }
-                set
-                {
-                    int clamped = Math.Max(_min, Math.Min(_max, value));
-                    if (_val != clamped)
-                    {
-                        _val = clamped;
-                        Invalidate();
-                        EventHandler h = ValueChanged;
-                        if (h != null) h(this, EventArgs.Empty);
-                    }
-                }
-            }
-
-            public void SetValueSilent(int value)
-            {
-                int clamped = Math.Max(_min, Math.Min(_max, value));
-                if (_val != clamped)
-                {
-                    _val = clamped;
-                    Invalidate();
-                }
-            }
-
-            public void ApplyPalette(UiPalette pal)
-            {
-                _pal = pal;
-                _hasPal = true;
-                if (this.Parent != null) this.BackColor = this.Parent.BackColor;
-                Invalidate();
-            }
-
-            private void SetFromMouseX(int x)
-            {
-                int pad = 9;
-                int usable = Math.Max(1, this.Width - pad * 2);
-                double frac = (double)(x - pad) / (double)usable;
-                if (frac < 0.0) frac = 0.0;
-                if (frac > 1.0) frac = 1.0;
-                int next = _min + (int)Math.Round(frac * (_max - _min));
-                this.Value = next;
-            }
-
-            protected override void OnMouseDown(MouseEventArgs e)
-            {
-                base.OnMouseDown(e);
-                if (e.Button == MouseButtons.Left && this.Enabled)
-                {
-                    this.Focus();
-                    _dragging = true;
-                    SetFromMouseX(e.X);
-                }
-            }
-
-            protected override void OnMouseMove(MouseEventArgs e)
-            {
-                base.OnMouseMove(e);
-                if (_dragging && this.Enabled)
-                {
-                    SetFromMouseX(e.X);
-                }
-            }
-
-            protected override void OnMouseUp(MouseEventArgs e)
-            {
-                base.OnMouseUp(e);
-                if (_dragging)
-                {
-                    _dragging = false;
-                    Invalidate();
-                }
-            }
-
-            protected override void OnMouseCaptureChanged(EventArgs e)
-            {
-                base.OnMouseCaptureChanged(e);
-                if (!this.Capture && _dragging)
-                {
-                    _dragging = false;
-                    Invalidate();
-                }
-            }
-
-            protected override void OnMouseEnter(EventArgs e)
-            {
-                base.OnMouseEnter(e);
-                _hover = true;
-                Invalidate();
-            }
-
-            protected override void OnMouseLeave(EventArgs e)
-            {
-                base.OnMouseLeave(e);
-                _hover = false;
-                Invalidate();
-            }
-
-            protected override void OnMouseWheel(MouseEventArgs e)
-            {
-                base.OnMouseWheel(e);
-                if (!this.Enabled) return;
-                int step = Math.Max(1, (_max - _min) / 25);
-                this.Value = _val + (e.Delta > 0 ? step : -step);
-            }
-
-            protected override bool IsInputKey(Keys keyData)
-            {
-                if (keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Up || keyData == Keys.Down) return true;
-                return base.IsInputKey(keyData);
-            }
-
-            protected override void OnKeyDown(KeyEventArgs e)
-            {
-                base.OnKeyDown(e);
-                if (!this.Enabled) return;
-                if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { this.Value = _val - 1; e.Handled = true; }
-                else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { this.Value = _val + 1; e.Handled = true; }
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                UiPalette p = _hasPal ? _pal : UiPalette.FromTheme(Program.CurrentTheme);
-                Graphics g = e.Graphics;
-                SmoothingMode prev = g.SmoothingMode;
-                try
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    int pad = 9;
-                    int trackH = 6;
-                    int cy = this.Height / 2;
-                    int trackW = Math.Max(8, this.Width - pad * 2);
-                    Rectangle trackRect = new Rectangle(pad, cy - trackH / 2, trackW, trackH);
-
-                    using (GraphicsPath trackPath = ThemeHelper.CreateRoundedRect(trackRect, 3))
-                    using (SolidBrush trackBr = new SolidBrush(p.Input))
-                    using (Pen trackPen = new Pen(p.BorderControl, 1f))
-                    {
-                        g.FillPath(trackBr, trackPath);
-                        g.DrawPath(trackPen, trackPath);
-                    }
-
-                    double frac = (_max > _min) ? ((double)(_val - _min) / (double)(_max - _min)) : 0.0;
-                    if (frac < 0.0) frac = 0.0;
-                    if (frac > 1.0) frac = 1.0;
-                    int fillW = (int)Math.Round(frac * trackW);
-                    Color activeCol = this.Enabled ? p.Accent : p.BorderStrong;
-                    if (fillW > 2)
-                    {
-                        Rectangle fillRect = new Rectangle(pad, cy - trackH / 2, fillW, trackH);
-                        using (GraphicsPath fillPath = ThemeHelper.CreateRoundedRect(fillRect, 3))
-                        using (SolidBrush fillBr = new SolidBrush(activeCol))
-                        {
-                            g.FillPath(fillBr, fillPath);
-                        }
-                    }
-
-                    int thumbX = pad + fillW;
-                    int thumbR = (_dragging || _hover) ? 8 : 7;
-                    if (_dragging || this.Focused)
-                    {
-                        using (SolidBrush halo = new SolidBrush(Color.FromArgb(65, p.Accent)))
-                        {
-                            g.FillEllipse(halo, thumbX - thumbR - 3, cy - thumbR - 3, (thumbR + 3) * 2, (thumbR + 3) * 2);
-                        }
-                    }
-                    using (SolidBrush thumbBr = new SolidBrush(this.Enabled ? p.Text : p.TextDisabled))
-                    using (Pen thumbPen = new Pen(activeCol, 2f))
-                    {
-                        g.FillEllipse(thumbBr, thumbX - thumbR, cy - thumbR, thumbR * 2, thumbR * 2);
-                        g.DrawEllipse(thumbPen, thumbX - thumbR, cy - thumbR, thumbR * 2, thumbR * 2);
-                    }
-                }
-                finally
-                {
-                    g.SmoothingMode = prev;
-                }
-            }
-        }
-
-        private class RoundedDimBar : Control
-        {
-            private double _currentPct = 0.0;
-            private double _targetPct = 0.0;
-            private UiPalette _pal;
-            private bool _hasPal = false;
-
-            public RoundedDimBar()
-            {
-                this.SetStyle(
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.UserPaint |
-                    ControlStyles.OptimizedDoubleBuffer |
-                    ControlStyles.ResizeRedraw,
-                    true
-                );
-                this.Height = 8;
-            }
-
-            public void SetValues(double currentPct, double targetPct)
-            {
-                double nextCur = Math.Max(0.0, Math.Min(100.0, currentPct));
-                double nextTgt = Math.Max(0.0, Math.Min(100.0, targetPct));
-                if (Math.Abs(_currentPct - nextCur) < 0.05 && Math.Abs(_targetPct - nextTgt) < 0.05)
-                {
-                    return;
-                }
-                _currentPct = nextCur;
-                _targetPct = nextTgt;
-                Invalidate();
-            }
-
-            public void ApplyPalette(UiPalette pal)
-            {
-                _pal = pal;
-                _hasPal = true;
-                if (this.Parent != null) this.BackColor = this.Parent.BackColor;
-                Invalidate();
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                UiPalette p = _hasPal ? _pal : UiPalette.FromTheme(Program.CurrentTheme);
-                Graphics g = e.Graphics;
-                SmoothingMode prev = g.SmoothingMode;
-                try
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    Rectangle r = new Rectangle(0, 0, Math.Max(4, this.Width - 1), Math.Max(4, this.Height - 1));
-                    using (GraphicsPath bgPath = ThemeHelper.CreateRoundedRect(r, r.Height / 2))
-                    using (SolidBrush bgBr = new SolidBrush(p.Input))
-                    {
-                        g.FillPath(bgBr, bgPath);
-                    }
-
-                    double curFrac = Math.Max(0.0, Math.Min(1.0, _currentPct / 75.0));
-                    int fw = (int)Math.Round(curFrac * r.Width);
-                    if (fw > 2)
-                    {
-                        Rectangle fr = new Rectangle(0, 0, fw, r.Height);
-                        using (GraphicsPath fp = ThemeHelper.CreateRoundedRect(fr, r.Height / 2))
-                        using (SolidBrush fBr = new SolidBrush(p.Accent))
-                        {
-                            g.FillPath(fBr, fp);
-                        }
-                    }
-
-                    double tgtFrac = Math.Max(0.0, Math.Min(1.0, _targetPct / 75.0));
-                    int tx = (int)Math.Round(tgtFrac * r.Width);
-                    if (Math.Abs(_targetPct - _currentPct) >= 0.5 && tx >= 1 && tx < r.Width)
-                    {
-                        using (Pen marker = new Pen(p.Warn, 2f))
-                        {
-                            g.DrawLine(marker, tx, 0, tx, r.Height);
-                        }
-                    }
-                }
-                finally
-                {
-                    g.SmoothingMode = prev;
-                }
-            }
-        }
-
         private class DisplayScreenCardRefs
         {
             public string Key;
@@ -356,7 +38,6 @@ namespace Mando
         private Panel DisplayPageDivider;
 
         private CardPanel DisplayGeneralCard;
-        private Label DisplayGeneralHeadingLbl;
         private FlatToggle DisplayGlobalToggle;
         private FlatToggle DisplayIgnoreGamesToggle;
         private Label DisplayIgnoreGamesDescLbl;
@@ -381,7 +62,6 @@ namespace Mando
         private Label DisplayScreensSubLbl;
         private Label DisplayNoScreensLbl;
         private List<DisplayScreenCardRefs> DisplayScreenCards = new List<DisplayScreenCardRefs>();
-        private Panel DisplayBottomSpacer;
 
         private System.Windows.Forms.Timer DisplaySaveTimer;
         private System.Windows.Forms.Timer DisplayLiveTimer;
@@ -439,7 +119,7 @@ namespace Mando
         private void SyncDisplayLiveTimerState()
         {
             if (DisplayLiveTimer == null) return;
-            bool shouldRun = (this.Visible && ActiveTopTab == 6 && !this.IsDisposed && !this.Disposing);
+            bool shouldRun = (IsUiActiveForPolling() && ActiveTopTab == 6);
             if (shouldRun && !DisplayLiveTimer.Enabled)
             {
                 DisplayLiveTimer.Start();
@@ -460,7 +140,7 @@ namespace Mando
 
             DisplayColumn = new Panel();
             DisplayColumn.Location = new Point(0, 0);
-            DisplayColumn.Size = new Size(840, 820);
+            DisplayColumn.Size = new Size(820, 560);
             DisplayColumn.BackColor = Palette.Bg;
             DisplayRootTab.Controls.Add(DisplayColumn);
 
@@ -469,39 +149,17 @@ namespace Mando
             DisplayPageTitleLbl.Font = DisplayFont;
             DisplayPageTitleLbl.ForeColor = Palette.Text;
             DisplayPageTitleLbl.BackColor = Palette.Bg;
-            DisplayPageTitleLbl.Location = new Point(28, 18);
+            DisplayPageTitleLbl.Location = new Point(20, 14);
             DisplayPageTitleLbl.AutoSize = true;
             DisplayColumn.Controls.Add(DisplayPageTitleLbl);
 
             DisplayPageSubLbl = new Label();
             DisplayPageSubLbl.Text = "Atenuación automática por pantalla usando el sensor de luz del Xiaomi Mi A1 (capas click-through).";
-            DisplayPageSubLbl.Font = BodyFont;
+            DisplayPageSubLbl.Font = MetaFont;
             DisplayPageSubLbl.ForeColor = Palette.Muted;
             DisplayPageSubLbl.BackColor = Palette.Bg;
             DisplayPageSubLbl.AutoSize = false;
             DisplayColumn.Controls.Add(DisplayPageSubLbl);
-
-            DisplayPageDivider = new Panel();
-            DisplayPageDivider.Height = 1;
-            DisplayPageDivider.BackColor = Palette.Border;
-            DisplayColumn.Controls.Add(DisplayPageDivider);
-
-            // Card 1: Configuración general
-            DisplayGeneralCard = new CardPanel();
-            DisplayGeneralCard.CornerRadius = Palette.CardRadius;
-            DisplayGeneralCard.BorderThickness = 1;
-            DisplayGeneralCard.BackColor = Palette.Card;
-            DisplayGeneralCard.FillColor = Palette.Card;
-            DisplayGeneralCard.BorderColor = Palette.Border;
-            DisplayColumn.Controls.Add(DisplayGeneralCard);
-
-            DisplayGeneralHeadingLbl = new Label();
-            DisplayGeneralHeadingLbl.Text = "Control automático";
-            DisplayGeneralHeadingLbl.Font = TitleFont;
-            DisplayGeneralHeadingLbl.ForeColor = Palette.Text;
-            DisplayGeneralHeadingLbl.BackColor = Palette.Card;
-            DisplayGeneralHeadingLbl.AutoSize = true;
-            DisplayGeneralCard.Controls.Add(DisplayGeneralHeadingLbl);
 
             DisplayRefreshScreensBtn = new FlatButton();
             DisplayRefreshScreensBtn.Text = "Actualizar pantallas";
@@ -513,7 +171,21 @@ namespace Mando
                 DisplayBrightnessManager.ForceApplyNow(true);
                 LoadDisplayUi();
             };
-            DisplayGeneralCard.Controls.Add(DisplayRefreshScreensBtn);
+            DisplayColumn.Controls.Add(DisplayRefreshScreensBtn);
+
+            DisplayPageDivider = new Panel();
+            DisplayPageDivider.Height = 1;
+            DisplayPageDivider.BackColor = Palette.Border;
+            DisplayColumn.Controls.Add(DisplayPageDivider);
+
+            // Card 1: Configuración general (2-column compact layout)
+            DisplayGeneralCard = new CardPanel();
+            DisplayGeneralCard.CornerRadius = Palette.CardRadius;
+            DisplayGeneralCard.BorderThickness = 1;
+            DisplayGeneralCard.BackColor = Palette.Card;
+            DisplayGeneralCard.FillColor = Palette.Card;
+            DisplayGeneralCard.BorderColor = Palette.Border;
+            DisplayColumn.Controls.Add(DisplayGeneralCard);
 
             DisplayGlobalToggle = new FlatToggle();
             DisplayGlobalToggle.LabelText = "Activar brillo automático en PC";
@@ -661,15 +333,11 @@ namespace Mando
             DisplayNoScreensLbl.Visible = false;
             DisplayScreensCard.Controls.Add(DisplayNoScreensLbl);
 
-            DisplayBottomSpacer = new Panel();
-            DisplayBottomSpacer.BackColor = Palette.Bg;
-            DisplayColumn.Controls.Add(DisplayBottomSpacer);
-
             DisplayLiveTimer = new System.Windows.Forms.Timer();
             DisplayLiveTimer.Interval = 400;
             DisplayLiveTimer.Tick += delegate
             {
-                if (!this.Visible || ActiveTopTab != 6)
+                if (!IsUiActiveForPolling() || ActiveTopTab != 6)
                 {
                     DisplayLiveTimer.Stop();
                     return;
@@ -745,7 +413,8 @@ namespace Mando
                 nameLbl.Font = BodyBoldFont;
                 nameLbl.ForeColor = Palette.Text;
                 nameLbl.BackColor = Palette.Elevated;
-                nameLbl.AutoSize = true;
+                nameLbl.AutoSize = false;
+                nameLbl.AutoEllipsis = true;
                 card.Controls.Add(nameLbl);
                 r.NameLbl = nameLbl;
 
@@ -1118,124 +787,139 @@ namespace Mando
         {
             if (DisplayRootTab == null || DisplayColumn == null || DisplayGeneralCard == null || DisplayScreensCard == null) return;
 
-            int pad = 28;
+            int pad = 20;
             int availW = DisplayRootTab.ClientSize.Width;
-            int contentW = Math.Max(600, Math.Min(820, availW - pad * 2));
+            int contentW = Math.Max(640, Math.Min(860, availW - pad * 2));
             int colW = Math.Max(availW, pad * 2 + contentW);
-            int innerW = contentW - 40;
+            int innerW = contentW - 36;
 
             DisplayColumn.SuspendLayout();
             try
             {
-                DisplayPageTitleLbl.Location = new Point(pad, 18);
-                int subH = MeasureWrappedHeight(DisplayPageSubLbl.Text, BodyFont, contentW);
-                DisplayPageSubLbl.SetBounds(pad, 48, contentW, subH);
-
-                int divY = Math.Max(74, 48 + subH + 10);
+                DisplayPageTitleLbl.Location = new Point(pad, 8);
+                int refreshW = 156;
+                DisplayRefreshScreensBtn.SetBounds(pad + contentW - refreshW, 14, refreshW, 30);
+                int subY = Math.Max(42, 8 + DisplayPageTitleLbl.PreferredHeight + 1);
+                DisplayPageSubLbl.SetBounds(pad, subY, Math.Max(220, contentW - refreshW - 12), 18);
+                int divY = subY + 21;
                 DisplayPageDivider.SetBounds(pad, divY, contentW, 1);
 
-                // Card 1: Control automático
-                int genY = divY + 18;
-                DisplayGeneralHeadingLbl.Location = new Point(20, 14);
-                DisplayRefreshScreensBtn.SetBounds(contentW - 20 - 166, 12, 166, 30);
+                // Card 1: Control automático (2-column balanced top + lux bar bottom -> 186px total)
+                int genY = divY + 10;
+                int leftColW = (int)Math.Round((innerW - 18) * 0.56);
+                int rightColX = 18 + leftColW + 18;
+                int rightColW = Math.Max(180, innerW - leftColW - 18);
 
-                DisplayGlobalToggle.SetBounds(20, 50, innerW, 28);
-                DisplayIgnoreGamesToggle.SetBounds(20, 86, innerW, 28);
-                int descH = MeasureWrappedHeight(DisplayIgnoreGamesDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                DisplayIgnoreGamesDescLbl.SetBounds(67, 114, Math.Max(180, innerW - 47), descH);
+                DisplayGlobalToggle.SetBounds(18, 12, leftColW, 24);
+                DisplayIgnoreGamesToggle.SetBounds(18, 40, leftColW, 24);
+                DisplayIgnoreGamesDescLbl.SetBounds(64, 65, Math.Max(140, leftColW - 46), 34);
 
-                int speedRowY = 114 + descH + 12;
-                DisplaySpeedLbl.SetBounds(20, speedRowY + 5, 190, 22);
-                int btnW = 96;
-                int btnH = 30;
-                int btnGap = 8;
-                int btnX = 216;
-                DisplaySpeedSlowBtn.SetBounds(btnX, speedRowY, btnW, btnH);
-                DisplaySpeedMediumBtn.SetBounds(btnX + btnW + btnGap, speedRowY, btnW, btnH);
-                DisplaySpeedFastBtn.SetBounds(btnX + (btnW + btnGap) * 2, speedRowY, btnW, btnH);
+                DisplaySpeedLbl.SetBounds(rightColX, 12, rightColW, 18);
+                int sGap = 6;
+                int sBtnW = Math.Max(54, (rightColW - sGap * 2) / 3);
+                DisplaySpeedSlowBtn.SetBounds(rightColX, 34, sBtnW, 28);
+                DisplaySpeedMediumBtn.SetBounds(rightColX + sBtnW + sGap, 34, sBtnW, 28);
+                DisplaySpeedFastBtn.SetBounds(rightColX + (sBtnW + sGap) * 2, 34, rightColW - (sBtnW + sGap) * 2, 28);
+                DisplaySpeedHintLbl.SetBounds(rightColX, 66, rightColW, 34);
 
-                int speedHintY = speedRowY + 36;
-                int speedHintH = MeasureWrappedHeight(DisplaySpeedHintLbl.Text, MetaFont, Math.Max(180, innerW));
-                DisplaySpeedHintLbl.SetBounds(20, speedHintY, innerW, speedHintH);
+                DisplayGenDiv.SetBounds(18, 106, innerW, 1);
 
-                int genDivY = speedHintY + speedHintH + 12;
-                DisplayGenDiv.SetBounds(20, genDivY, innerW, 1);
-
-                int luxBoxY = genDivY + 14;
-                int luxBoxH = 58;
-                DisplayLuxBox.SetBounds(20, luxBoxY, innerW, luxBoxH);
-                DisplayLuxDot.Location = new Point(16, 18);
-                int badgeW = 166;
-                int readoutW = Math.Max(180, innerW - 36 - badgeW - 24);
-                DisplayLuxReadoutLbl.SetBounds(32, 12, readoutW, 20);
-                DisplayLuxAgeLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
-                DisplayGameOverrideBadge.SetBounds(innerW - 14 - badgeW, 16, badgeW, 26);
+                int luxBoxY = 116;
+                int luxBoxH = 54;
+                DisplayLuxBox.SetBounds(18, luxBoxY, innerW, luxBoxH);
+                DisplayLuxDot.Location = new Point(14, 16);
+                int badgeW = 160;
+                int readoutW = Math.Max(160, innerW - 34 - badgeW - 20);
+                DisplayLuxReadoutLbl.SetBounds(30, 10, readoutW, 19);
+                DisplayLuxAgeLbl.SetBounds(30, 30, Math.Max(160, innerW - 44), 17);
+                DisplayGameOverrideBadge.SetBounds(innerW - 12 - badgeW, 14, badgeW, 26);
                 DisplayGameOverrideLbl.SetBounds(4, 2, badgeW - 8, 22);
 
-                int genH = luxBoxY + luxBoxH + 18;
+                int genH = luxBoxY + luxBoxH + 14;
                 DisplayGeneralCard.SetBounds(pad, genY, contentW, genH);
 
-                // Card 2: Pantallas detectadas
-                int scrCardY = genY + genH + 16;
-                DisplayScreensHeadingLbl.Location = new Point(20, 14);
-                int scrSubH = MeasureWrappedHeight(DisplayScreensSubLbl.Text, MetaFont, innerW);
-                DisplayScreensSubLbl.SetBounds(20, 40, innerW, scrSubH);
+                // Card 2: Pantallas detectadas (2-column side-by-side when >= 2 screens!)
+                int scrCardY = genY + genH + 12;
+                DisplayScreensHeadingLbl.Location = new Point(18, 10);
+                int subX = 18 + DisplayScreensHeadingLbl.PreferredWidth + 12;
+                DisplayScreensSubLbl.SetBounds(subX, 14, Math.Max(140, contentW - 18 - subX), 18);
 
-                int cy = 40 + scrSubH + 14;
+                int cy = 42;
                 if (DisplayScreenCards.Count == 0)
                 {
-                    DisplayNoScreensLbl.Location = new Point(20, cy + 4);
+                    DisplayNoScreensLbl.Location = new Point(18, cy + 4);
                     cy += 34;
                 }
                 else
                 {
+                    bool twoCol = (DisplayScreenCards.Count >= 2 && innerW >= 580);
+                    int cardGap = 12;
+                    int cardW = twoCol ? ((innerW - cardGap) / 2) : innerW;
+                    int cardH = twoCol ? 196 : 142;
+
                     for (int i = 0; i < DisplayScreenCards.Count; i++)
                     {
                         DisplayScreenCardRefs r = DisplayScreenCards[i];
-                        int cardH = 148;
-                        r.Card.SetBounds(20, cy, innerW, cardH);
+                        int col = twoCol ? (i % 2) : 0;
+                        int row = twoCol ? (i / 2) : i;
+                        int cx = 18 + col * (cardW + cardGap);
+                        int ry = cy + row * (cardH + cardGap);
+                        int thisW = (twoCol && col == 1) ? (innerW - cardW - cardGap) : cardW;
+
+                        r.Card.SetBounds(cx, ry, thisW, cardH);
                         r.AccentBar.SetBounds(1, 1, 3, cardH - 2);
 
-                        int leftX = 18;
-                        int rightPad = 16;
-                        r.NameLbl.Location = new Point(leftX, 12);
-                        int nameRight = r.NameLbl.Left + r.NameLbl.PreferredWidth + 10;
+                        int leftX = 14;
+                        int rightPad = 12;
+                        int toggleW = 86;
+                        int toggleX = thisW - rightPad - toggleW;
+                        r.EnabledToggle.SetBounds(toggleX, 9, toggleW, 24);
 
-                        r.PrimaryBadge.SetBounds(nameRight, 11, 74, 21);
-                        r.PrimaryBadgeLbl.SetBounds(4, 1, 66, 18);
-                        if (r.Primary)
+                        int primReserve = r.Primary ? 74 : 0;
+                        int nameMaxW = Math.Max(80, toggleX - leftX - primReserve - 8);
+                        r.NameLbl.SetBounds(leftX, 11, nameMaxW, 20);
+
+                        Size measuredName = TextRenderer.MeasureText(r.NameLbl.Text ?? "", BodyBoldFont);
+                        int badgeX = leftX + Math.Min(nameMaxW, measuredName.Width + 6);
+                        r.PrimaryBadge.SetBounds(badgeX, 10, 68, 20);
+                        r.PrimaryBadgeLbl.SetBounds(3, 1, 62, 18);
+
+                        int devY = 32;
+                        int gameReserve = r.GameBadge.Visible ? 124 : 0;
+                        r.DeviceLbl.SetBounds(leftX, devY, Math.Max(90, thisW - leftX - rightPad - gameReserve - 4), 16);
+                        r.GameBadge.SetBounds(thisW - rightPad - 120, devY - 2, 120, 19);
+                        r.GameBadgeLbl.SetBounds(3, 1, 114, 17);
+
+                        r.LiveDimLbl.SetBounds(leftX, 54, thisW - leftX - rightPad, 17);
+                        r.DimBar.SetBounds(leftX, 74, thisW - leftX - rightPad, 8);
+
+                        if (twoCol)
                         {
-                            nameRight += 82;
+                            int sW = Math.Max(120, thisW - leftX - rightPad);
+                            r.CurveLbl.SetBounds(leftX, 90, sW, 18);
+                            r.CurveSlider.SetBounds(leftX, 109, sW, 22);
+                            r.MaxDimLbl.SetBounds(leftX, 139, sW, 18);
+                            r.MaxDimSlider.SetBounds(leftX, 158, sW, 22);
                         }
-                        r.GameBadge.SetBounds(nameRight, 11, 128, 21);
-                        r.GameBadgeLbl.SetBounds(4, 1, 120, 18);
-
-                        r.EnabledToggle.SetBounds(innerW - rightPad - 104, 10, 104, 26);
-                        r.DeviceLbl.SetBounds(leftX, 33, Math.Max(180, innerW - leftX - rightPad - 110), 17);
-
-                        r.LiveDimLbl.SetBounds(leftX, 58, innerW - leftX - rightPad, 18);
-                        r.DimBar.SetBounds(leftX, 78, innerW - leftX - rightPad, 8);
-
-                        int colGap = 24;
-                        int halfW = Math.Max(160, (innerW - leftX - rightPad - colGap) / 2);
-                        r.CurveLbl.SetBounds(leftX, 95, halfW, 18);
-                        r.CurveSlider.SetBounds(leftX, 114, halfW, 24);
-
-                        int rightColX = leftX + halfW + colGap;
-                        r.MaxDimLbl.SetBounds(rightColX, 95, halfW, 18);
-                        r.MaxDimSlider.SetBounds(rightColX, 114, halfW, 24);
-
-                        cy += cardH + 12;
+                        else
+                        {
+                            int cGap = 20;
+                            int halfW = Math.Max(160, (thisW - leftX - rightPad - cGap) / 2);
+                            r.CurveLbl.SetBounds(leftX, 90, halfW, 18);
+                            r.CurveSlider.SetBounds(leftX, 110, halfW, 22);
+                            int rColX = leftX + halfW + cGap;
+                            r.MaxDimLbl.SetBounds(rColX, 90, halfW, 18);
+                            r.MaxDimSlider.SetBounds(rColX, 110, halfW, 22);
+                        }
                     }
+
+                    int rows = twoCol ? ((DisplayScreenCards.Count + 1) / 2) : DisplayScreenCards.Count;
+                    cy += rows * cardH + Math.Max(0, rows - 1) * cardGap + 12;
                 }
 
-                int scrCardH = cy + 6;
-                DisplayScreensCard.SetBounds(pad, scrCardY, contentW, scrCardH);
+                DisplayScreensCard.SetBounds(pad, scrCardY, contentW, cy);
 
-                int bottomY = scrCardY + scrCardH + 16;
-                DisplayBottomSpacer.SetBounds(pad, bottomY, 10, 12);
-
-                int totalH = bottomY + 20;
+                int totalH = scrCardY + cy + 12;
                 if (DisplayColumn.Width != colW || DisplayColumn.Height != totalH)
                 {
                     DisplayColumn.Size = new Size(colW, totalH);
@@ -1243,8 +927,9 @@ namespace Mando
             }
             finally
             {
-                DisplayColumn.ResumeLayout(false);
+                DisplayColumn.ResumeLayout(true);
             }
+            SyncTabScrollReset(DisplayRootTab, DisplayColumn.Height);
         }
 
         private void ApplyDisplayTheme()
@@ -1264,7 +949,6 @@ namespace Mando
                 DisplayPageSubLbl.BackColor = Palette.Bg;
             }
             if (DisplayPageDivider != null) DisplayPageDivider.BackColor = Palette.Border;
-            if (DisplayBottomSpacer != null) DisplayBottomSpacer.BackColor = Palette.Bg;
 
             if (DisplayGeneralCard != null)
             {
@@ -1273,11 +957,6 @@ namespace Mando
                 DisplayGeneralCard.BorderColor = Palette.Border;
                 DisplayGeneralCard.CornerRadius = Palette.CardRadius;
                 DisplayGeneralCard.Invalidate();
-            }
-            if (DisplayGeneralHeadingLbl != null)
-            {
-                DisplayGeneralHeadingLbl.ForeColor = Palette.Text;
-                DisplayGeneralHeadingLbl.BackColor = Palette.Card;
             }
             if (DisplayRefreshScreensBtn != null) DisplayRefreshScreensBtn.ApplyPalette(Palette);
             if (DisplayGlobalToggle != null) DisplayGlobalToggle.ApplyPalette(Palette);

@@ -367,13 +367,6 @@ button:active {
   color: var(--text-muted);
 }
 
-.card-title {
-  margin: 2px 0 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
 .card-head-row {
   display: flex;
   align-items: center;
@@ -414,7 +407,6 @@ button:active {
 
 .fill-accent { background: var(--accent); }
 .fill-green { background: var(--status-ok); }
-.fill-purple { background: var(--accent); }
 .fill-warn { background: var(--status-warn); }
 .fill-danger { background: var(--status-error); }
 
@@ -548,10 +540,6 @@ body[data-theme="stealth"] .disk-bar-track {
   min-height: 0;
 }
 
-.media-cover-glow {
-  display: none;
-}
-
 .media-cover-frame {
   position: relative;
   width: 100%;
@@ -660,7 +648,7 @@ body[data-theme="stealth"] .disk-bar-track {
   width: 0%;
   border-radius: 3px;
   background: var(--accent);
-  will-change: width;
+  transition: width 240ms linear;
 }
 
 .scrub-thumb {
@@ -673,13 +661,19 @@ body[data-theme="stealth"] .disk-bar-track {
   background: var(--text-primary);
   border: 2px solid var(--accent);
   transform: translate(-50%, -50%) scale(0.92);
-  transition: transform 120ms var(--ease-out);
+  transition: left 240ms linear, transform 120ms var(--ease-out);
   pointer-events: none;
-  will-change: left;
+}
+
+.scrub-track.is-scrubbing .scrub-fill {
+  transition: none;
+  will-change: width;
 }
 
 .scrub-track.is-scrubbing .scrub-thumb {
+  transition: transform 120ms var(--ease-out);
   transform: translate(-50%, -50%) scale(1.25);
+  will-change: left;
 }
 
 .scrub-track.is-disabled {

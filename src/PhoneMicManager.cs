@@ -96,6 +96,10 @@ namespace Mando
         private static volatile int CurrentSampleRate = 48000;
         private static volatile string ActiveDeviceName = "Mi A1";
         private static double SmoothedLevel = 0.0;
+        private static readonly object CableCacheLock = new object();
+        private static bool CachedCableInstalled = false;
+        private static DateTime CachedCableCheckUtc = DateTime.MinValue;
+        private const double CableCacheTtlSeconds = 15.0;
 
         public static bool IsActiveOrStreaming
         {
@@ -193,14 +197,36 @@ namespace Mando
             WriteRawHttpResponse(stream, "503 Service Unavailable", "application/json; charset=utf-8", "", json);
         }
 
-        public static string GetStatusJson()
+        private static bool CheckCableInstalledCached(bool forceRefresh)
         {
+            DateTime now = DateTime.UtcNow;
+            if (!forceRefresh)
+            {
+                lock (CableCacheLock)
+                {
+                    if (CachedCableCheckUtc != DateTime.MinValue &&
+                        (now - CachedCableCheckUtc).TotalSeconds < CableCacheTtlSeconds)
+                    {
+                        return CachedCableInstalled;
+                    }
+                }
+            }
+
             int waveOutId = FindCableInputWaveOutDeviceId();
             string cableOutputId = AudioManager.FindVirtualCableCaptureDeviceId();
-            string cableOutputName = !string.IsNullOrEmpty(cableOutputId)
-                ? GetDisplayName()
-                : "";
-            bool cableInstalled = (waveOutId >= 0) && !string.IsNullOrEmpty(cableOutputId);
+            bool installed = (waveOutId >= 0) && !string.IsNullOrEmpty(cableOutputId);
+            lock (CableCacheLock)
+            {
+                CachedCableInstalled = installed;
+                CachedCableCheckUtc = DateTime.UtcNow;
+            }
+            return installed;
+        }
+
+        public static string GetStatusJson()
+        {
+            bool cableInstalled = CheckCableInstalledCached(false);
+            string cableOutputName = cableInstalled ? GetDisplayName() : "";
 
             bool active;
             bool streaming;
@@ -303,6 +329,7 @@ namespace Mando
 
             try
             {
+                lock (CableCacheLock) { CachedCableCheckUtc = DateTime.MinValue; }
                 int deviceId = FindCableInputWaveOutDeviceId();
                 if (deviceId < 0)
                 {

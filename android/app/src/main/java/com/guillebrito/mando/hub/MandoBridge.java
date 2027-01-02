@@ -59,10 +59,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -115,6 +114,7 @@ public class MandoBridge {
     private static final long REMOTE_EXPIRY_CHECK_DELAY_MS = HubServerService.REMOTE_ACTIVE_TTL_MS + 500L;
 
     private static volatile MandoBridge activeInstance = null;
+    private static volatile Boolean cachedHasIrEmitter = null;
 
     private static final long[] PATTERN_LOW20 = new long[]{0, 260, 120, 260, 120, 360};
     private static final long[] PATTERN_CRITICAL10 = new long[]{0, 400, 100, 400, 100, 500, 120, 500};
@@ -143,7 +143,9 @@ public class MandoBridge {
     private final SharedPreferences prefs;
     private final ThreadPoolExecutor httpPool;
     private final AtomicBoolean luxPushInFlight = new AtomicBoolean(false);
-    private final ExecutorService irPool = Executors.newSingleThreadExecutor();
+    private final ThreadPoolExecutor irPool;
+    private final ThreadPoolExecutor acConfirmPool;
+    private final ThreadPoolExecutor tonePool;
     private final AtomicInteger irBurstGen = new AtomicInteger(0);
     private final Object irAutoLock = new Object();
     private String lastAutoIrAction = "";
@@ -156,6 +158,8 @@ public class MandoBridge {
     private final AtomicBoolean pcVoiceCancel = new AtomicBoolean(false);
     private final AtomicInteger pcVoiceGen = new AtomicInteger(0);
     private volatile Thread pcVoiceThread = null;
+    private volatile AudioRecord pcVoiceRecorder = null;
+    private volatile HttpURLConnection pcVoiceConn = null;
     private volatile Runnable pendingVoiceStartRunnable = null;
     private volatile String activeVoiceSource = "";
     private volatile boolean resumePhoneMicAfterVoice = false;
@@ -226,8 +230,11 @@ public class MandoBridge {
         activeInstance = this;
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.httpPool = new ThreadPoolExecutor(
-                4, 4, 25L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
+                4, 4, 25L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(64));
         this.httpPool.allowCoreThreadTimeOut(true);
+        this.irPool = createBoundedSinglePool("MandoIr", 30L, 32);
+        this.acConfirmPool = createBoundedSinglePool("AcBeepConfirm", 15L, 16);
+        this.tonePool = createBoundedSinglePool("VoiceTone", 15L, 8);
         this.phoneMicStreamer = new PhoneMicStreamer(new PhoneMicStreamer.Listener() {
             @Override
             public void onState(String state, String message) {
@@ -287,6 +294,62 @@ public class MandoBridge {
         httpPool.shutdownNow();
         irBurstGen.incrementAndGet();
         irPool.shutdownNow();
+        acSendGen.incrementAndGet();
+        acConfirmPool.shutdownNow();
+        tonePool.shutdownNow();
+        abortActivePcVoiceCapture();
+    }
+
+    private static ThreadPoolExecutor createBoundedSinglePool(final String name, long keepAliveSec, int capacity) {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                1, 1, keepAliveSec, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(capacity),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, name);
+                        t.setDaemon(true);
+                        return t;
+                    }
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    private void abortActivePcVoiceCapture() {
+        final AudioRecord rec = pcVoiceRecorder;
+        final HttpURLConnection conn = pcVoiceConn;
+        final Thread t = pcVoiceThread;
+        if (t != null) {
+            t.interrupt();
+        }
+        if (rec == null && conn == null) return;
+        Runnable aborter = new Runnable() {
+            @Override
+            public void run() {
+                if (rec != null) {
+                    try {
+                        if (rec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                            rec.stop();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Thread aborterThread = new Thread(aborter, "VoiceAbort");
+            aborterThread.setDaemon(true);
+            aborterThread.start();
+        } else {
+            aborter.run();
+        }
     }
 
     @JavascriptInterface
@@ -801,6 +864,15 @@ public class MandoBridge {
     }
 
     private HttpResult executeHttpGet(String rawUrl, int timeoutMs) {
+        return executeHttpGetInternal(rawUrl, timeoutMs, timeoutMs, true, true);
+    }
+
+    private HttpResult executeHttpGetInternal(
+            String rawUrl,
+            int connectTimeoutMs,
+            int readTimeoutMs,
+            boolean followRedirects,
+            boolean acceptGzip) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) {
             return new HttpResult(false, "");
         }
@@ -816,26 +888,34 @@ public class MandoBridge {
             URL url = new URL(resolvedUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.setRequestProperty("Accept-Encoding", "gzip");
+            conn.setInstanceFollowRedirects(followRedirects);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Connection", "close");
+            if (acceptGzip) {
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+            }
             conn.setRequestProperty("User-Agent", USER_AGENT);
 
             int code = conn.getResponseCode();
-            String body = readResponseStream(conn);
+            String body = readResponseStream(conn, code);
             return new HttpResult(code >= 200 && code < 300, body);
         } catch (Exception e) {
             return new HttpResult(false, "");
         } finally {
-            if (conn != null) conn.disconnect();
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
-    private String readResponseStream(HttpURLConnection conn) throws IOException {
+    private String readResponseStream(HttpURLConnection conn, int code) throws IOException {
         InputStream stream = null;
         try {
-            int code = conn.getResponseCode();
             InputStream rawStream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
             if (rawStream == null) return "";
 
@@ -895,6 +975,20 @@ public class MandoBridge {
         if (destroyed) return;
         postJs("if(window.__onStandbyBlackout){window.__onStandbyBlackout("
                 + (active ? "true" : "false") + ");}");
+    }
+
+    public void notifyStandbyBlackoutImmediate(boolean active) {
+        if (destroyed || webView == null) return;
+        final String script = "if(window.__onStandbyBlackout){window.__onStandbyBlackout("
+                + (active ? "true" : "false") + ");}";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                webView.evaluateJavascript(script, null);
+            } catch (Exception ignored) {
+            }
+        } else {
+            postJs(script);
+        }
     }
 
     public void pushBatteryToWebView(Intent batteryIntent) {
@@ -971,10 +1065,14 @@ public class MandoBridge {
     }
 
     public static boolean hasIrEmitterStatic(Context ctx) {
+        Boolean cached = cachedHasIrEmitter;
+        if (cached != null) return cached.booleanValue();
         if (ctx == null) return false;
         try {
             ConsumerIrManager ir = (ConsumerIrManager) ctx.getApplicationContext().getSystemService(Context.CONSUMER_IR_SERVICE);
-            return ir != null && ir.hasIrEmitter();
+            boolean has = ir != null && ir.hasIrEmitter();
+            cachedHasIrEmitter = Boolean.valueOf(has);
+            return has;
         } catch (Exception ignored) {
             return false;
         }
@@ -1447,9 +1545,10 @@ public class MandoBridge {
     private static final double AC_CONFIRM_COEFF_HI = 2.0 * Math.cos(2.0 * Math.PI * 4600.0 / AC_CONFIRM_SAMPLE_RATE);
     private static final AtomicLong acSendGen = new AtomicLong(0L);
     private static final AtomicBoolean acSendCancel = new AtomicBoolean(false);
+    private static final Object acConfirmExecLock = new Object();
 
     public static class AcSendResult {
-        public boolean irSent;
+        public volatile boolean irSent;
         public boolean confirmed;
         public boolean cancelled;
         public boolean noMic;
@@ -1515,6 +1614,7 @@ public class MandoBridge {
         if (ctx == null) return res;
         final Context appCtx = ctx.getApplicationContext();
         final int tries = Math.max(1, Math.min(6, maxAttempts));
+        // Signal any in-flight confirmation to exit promptly before waiting on acConfirmExecLock.
         final long myGen = acSendGen.incrementAndGet();
         acSendCancel.set(false);
 
@@ -1524,7 +1624,7 @@ public class MandoBridge {
         } catch (Exception ignored) {
             return res;
         }
-        if (ir == null || !ir.hasIrEmitter()) {
+        if (ir == null || !hasIrEmitterStatic(appCtx)) {
             return res;
         }
 
@@ -1533,185 +1633,191 @@ public class MandoBridge {
                 ? label.trim()
                 : (powerOn ? "Encender aire" : "Apagar aire");
 
-        boolean hasMicPerm = appCtx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        AudioRecord recorder = null;
-        if (hasMicPerm && !isActiveMicBusyStatic()) {
-            int minBuf = AudioRecord.getMinBufferSize(
-                    AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuf <= 0) minBuf = 8820;
-            int bufSize = Math.max(minBuf * 2, 17640);
-            int[] sources = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-                    ? new int[]{ MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC }
-                    : new int[]{ MediaRecorder.AudioSource.MIC };
-            for (int s : sources) {
-                try {
-                    AudioRecord candidate = new AudioRecord(
-                            s, AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
-                    if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
-                        recorder = candidate;
-                        break;
-                    }
-                    candidate.release();
-                } catch (Exception ignored) {
-                }
-            }
-        }
-
-        if (recorder == null) {
-            synchronized (irTransmitLock) {
-                try {
-                    ir.transmit(38000, pattern);
-                    saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
-                    res.irSent = true;
-                    res.noMic = true;
-                    res.attempts = 1;
-                } catch (Exception ignored) {
-                }
-            }
-            if (notifyUi && res.irSent) {
-                emitAcSendStateStatic("sent_no_mic", 1, tries, safeLabel, powerOn);
-            }
-            return res;
-        }
-
-        short[] hopBuf = new short[AC_CONFIRM_HOP_SAMPLES];
-        short[] winBuf = new short[AC_CONFIRM_WIN_SAMPLES];
-        boolean winFilled = false;
-        int samplesReadTotal = 0;
-
-        try {
-            recorder.startRecording();
-
-            // 1) Measure ~250 ms baseline (ignore first 80 ms settle)
-            List<Double> baseAmps = new ArrayList<Double>(24);
-            double baseMax4k = 0.0;
-            long baseStartMs = System.currentTimeMillis();
-            while (System.currentTimeMillis() - baseStartMs < 260L) {
-                if (acSendCancel.get() || acSendGen.get() != myGen) {
-                    res.cancelled = true;
-                    break;
-                }
-                int n = recorder.read(hopBuf, 0, hopBuf.length);
-                if (n <= 0) break;
-                samplesReadTotal += n;
-                if (n >= AC_CONFIRM_HOP_SAMPLES) {
-                    System.arraycopy(winBuf, AC_CONFIRM_HOP_SAMPLES, winBuf, 0, AC_CONFIRM_HOP_SAMPLES);
-                    System.arraycopy(hopBuf, 0, winBuf, AC_CONFIRM_HOP_SAMPLES, AC_CONFIRM_HOP_SAMPLES);
-                    if (samplesReadTotal >= AC_CONFIRM_WIN_SAMPLES) winFilled = true;
-                }
-                long elapsedMs = (samplesReadTotal * 1000L) / AC_CONFIRM_SAMPLE_RATE;
-                if (winFilled && elapsedMs >= 80L) {
-                    double a4k = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_4K);
-                    baseAmps.add(a4k);
-                    if (a4k > baseMax4k) baseMax4k = a4k;
-                }
+        synchronized (acConfirmExecLock) {
+            if (acSendCancel.get() || acSendGen.get() != myGen) {
+                res.cancelled = true;
+                return res;
             }
 
-            double baseMed4k = 600.0;
-            if (!baseAmps.isEmpty()) {
-                Collections.sort(baseAmps);
-                baseMed4k = baseAmps.get(baseAmps.size() / 2);
-            }
-            double minAmpThresh = Math.max(baseMed4k * 4.0, 2200.0);
-            double maxFloorThresh = baseMax4k * 1.9;
-
-            // 2) Attempt IR transmit + Goertzel 3998 Hz confirmation loop
-            for (int attempt = 1; attempt <= tries && !res.cancelled; attempt++) {
-                if (acSendCancel.get() || acSendGen.get() != myGen) {
-                    res.cancelled = true;
-                    break;
-                }
-                res.attempts = attempt;
-                if (notifyUi) {
-                    emitAcSendStateStatic("sending", attempt, tries, safeLabel, powerOn);
-                }
-
-                final boolean[] txDone = new boolean[]{ false };
-                Thread txThread = new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            synchronized (irTransmitLock) {
-                                ir.transmit(38000, pattern);
-                            }
-                            res.irSent = true;
-                        } catch (Exception ignored) {
-                        } finally {
-                            txDone[0] = true;
+            boolean hasMicPerm = appCtx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            AudioRecord recorder = null;
+            if (hasMicPerm && !isActiveMicBusyStatic()) {
+                int minBuf = AudioRecord.getMinBufferSize(
+                        AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                if (minBuf <= 0) minBuf = 8820;
+                int bufSize = Math.max(minBuf * 2, 17640);
+                int[] sources = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                        ? new int[]{ MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC }
+                        : new int[]{ MediaRecorder.AudioSource.MIC };
+                for (int s : sources) {
+                    try {
+                        AudioRecord candidate = new AudioRecord(
+                                s, AC_CONFIRM_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                        if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                            recorder = candidate;
+                            break;
                         }
+                        candidate.release();
+                    } catch (Exception ignored) {
                     }
-                }, "AcConfirmTx");
-                txThread.start();
+                }
+            }
 
-                int consecutiveHits = 0;
-                long listenStartMs = System.currentTimeMillis();
-                while ((System.currentTimeMillis() - listenStartMs) < 650L) {
+            if (recorder == null) {
+                synchronized (irTransmitLock) {
+                    try {
+                        ir.transmit(38000, pattern);
+                        saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                        res.irSent = true;
+                        res.noMic = true;
+                        res.attempts = 1;
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (notifyUi && res.irSent) {
+                    emitAcSendStateStatic("sent_no_mic", 1, tries, safeLabel, powerOn);
+                }
+                return res;
+            }
+
+            short[] hopBuf = new short[AC_CONFIRM_HOP_SAMPLES];
+            short[] winBuf = new short[AC_CONFIRM_WIN_SAMPLES];
+            boolean winFilled = false;
+            int samplesReadTotal = 0;
+
+            try {
+                recorder.startRecording();
+
+                // 1) Measure ~250 ms baseline (ignore first 80 ms settle)
+                List<Double> baseAmps = new ArrayList<Double>(24);
+                double baseMax4k = 0.0;
+                long baseStartMs = SystemClock.elapsedRealtime();
+                while (SystemClock.elapsedRealtime() - baseStartMs < 260L) {
                     if (acSendCancel.get() || acSendGen.get() != myGen) {
                         res.cancelled = true;
                         break;
                     }
                     int n = recorder.read(hopBuf, 0, hopBuf.length);
                     if (n <= 0) break;
+                    samplesReadTotal += n;
                     if (n >= AC_CONFIRM_HOP_SAMPLES) {
                         System.arraycopy(winBuf, AC_CONFIRM_HOP_SAMPLES, winBuf, 0, AC_CONFIRM_HOP_SAMPLES);
                         System.arraycopy(hopBuf, 0, winBuf, AC_CONFIRM_HOP_SAMPLES, AC_CONFIRM_HOP_SAMPLES);
-                        winFilled = true;
+                        if (samplesReadTotal >= AC_CONFIRM_WIN_SAMPLES) winFilled = true;
                     }
-                    long postMs = System.currentTimeMillis() - listenStartMs;
-                    if (winFilled && postMs >= 100L) {
+                    long elapsedMs = (samplesReadTotal * 1000L) / AC_CONFIRM_SAMPLE_RATE;
+                    if (winFilled && elapsedMs >= 80L) {
                         double a4k = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_4K);
-                        double aLo = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_LO);
-                        double aHi = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_HI);
-                        double sideMax = Math.max(aLo, aHi);
-                        boolean hit = (a4k >= minAmpThresh)
-                                && (a4k >= maxFloorThresh)
-                                && (a4k >= sideMax * 2.6);
-                        if (hit) {
-                            consecutiveHits++;
-                            if (consecutiveHits >= 3) {
-                                res.confirmed = true;
-                                break;
-                            }
-                        } else {
-                            consecutiveHits = 0;
-                        }
+                        baseAmps.add(a4k);
+                        if (a4k > baseMax4k) baseMax4k = a4k;
                     }
                 }
 
-                try {
-                    txThread.join(400L);
-                } catch (InterruptedException ignored) {
+                double baseMed4k = 600.0;
+                if (!baseAmps.isEmpty()) {
+                    Collections.sort(baseAmps);
+                    baseMed4k = baseAmps.get(baseAmps.size() / 2);
                 }
+                double minAmpThresh = Math.max(baseMed4k * 4.0, 2200.0);
+                double maxFloorThresh = baseMax4k * 1.9;
 
-                if (res.cancelled) {
-                    break;
-                }
-                if (res.confirmed) {
-                    saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
-                    break;
-                }
+                // 2) Attempt IR transmit + Goertzel 3998 Hz confirmation loop
+                for (int attempt = 1; attempt <= tries && !res.cancelled; attempt++) {
+                    if (acSendCancel.get() || acSendGen.get() != myGen) {
+                        res.cancelled = true;
+                        break;
+                    }
+                    res.attempts = attempt;
+                    if (notifyUi) {
+                        emitAcSendStateStatic("sending", attempt, tries, safeLabel, powerOn);
+                    }
 
-                if (attempt < tries) {
-                    long pauseStart = System.currentTimeMillis();
-                    while ((System.currentTimeMillis() - pauseStart) < 320L) {
+                    Thread txThread = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                synchronized (irTransmitLock) {
+                                    ir.transmit(38000, pattern);
+                                }
+                                res.irSent = true;
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }, "AcConfirmTx");
+                    txThread.setDaemon(true);
+                    txThread.start();
+
+                    int consecutiveHits = 0;
+                    long listenStartMs = SystemClock.elapsedRealtime();
+                    while ((SystemClock.elapsedRealtime() - listenStartMs) < 650L) {
                         if (acSendCancel.get() || acSendGen.get() != myGen) {
                             res.cancelled = true;
                             break;
                         }
-                        // Drain stale audio chunks during retry gap so next attempt starts fresh.
-                        recorder.read(hopBuf, 0, hopBuf.length);
+                        int n = recorder.read(hopBuf, 0, hopBuf.length);
+                        if (n <= 0) break;
+                        if (n >= AC_CONFIRM_HOP_SAMPLES) {
+                            System.arraycopy(winBuf, AC_CONFIRM_HOP_SAMPLES, winBuf, 0, AC_CONFIRM_HOP_SAMPLES);
+                            System.arraycopy(hopBuf, 0, winBuf, AC_CONFIRM_HOP_SAMPLES, AC_CONFIRM_HOP_SAMPLES);
+                            winFilled = true;
+                        }
+                        long postMs = SystemClock.elapsedRealtime() - listenStartMs;
+                        if (winFilled && postMs >= 100L) {
+                            double a4k = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_4K);
+                            double aLo = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_LO);
+                            double aHi = goertzelAmp(winBuf, 0, AC_CONFIRM_WIN_SAMPLES, AC_CONFIRM_COEFF_HI);
+                            double sideMax = Math.max(aLo, aHi);
+                            boolean hit = (a4k >= minAmpThresh)
+                                    && (a4k >= maxFloorThresh)
+                                    && (a4k >= sideMax * 2.6);
+                            if (hit) {
+                                consecutiveHits++;
+                                if (consecutiveHits >= 3) {
+                                    res.confirmed = true;
+                                    break;
+                                }
+                            } else {
+                                consecutiveHits = 0;
+                            }
+                        }
+                    }
+
+                    try {
+                        txThread.join(400L);
+                    } catch (InterruptedException ignored) {
+                    }
+
+                    if (res.cancelled) {
+                        break;
+                    }
+                    if (res.confirmed) {
+                        saveAcStateStatic(appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan);
+                        break;
+                    }
+
+                    if (attempt < tries) {
+                        long pauseStart = SystemClock.elapsedRealtime();
+                        while ((SystemClock.elapsedRealtime() - pauseStart) < 320L) {
+                            if (acSendCancel.get() || acSendGen.get() != myGen) {
+                                res.cancelled = true;
+                                break;
+                            }
+                            // Drain stale audio chunks during retry gap so next attempt starts fresh.
+                            int drained = recorder.read(hopBuf, 0, hopBuf.length);
+                            if (drained <= 0) break;
+                        }
                     }
                 }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            try {
-                recorder.stop();
             } catch (Exception ignored) {
-            }
-            try {
-                recorder.release();
-            } catch (Exception ignored) {
+            } finally {
+                try {
+                    recorder.stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    recorder.release();
+                } catch (Exception ignored) {
+                }
             }
         }
 
@@ -1722,11 +1828,7 @@ public class MandoBridge {
                 if (inst != null && !inst.destroyed) {
                     inst.vibrate("voice_soft");
                 }
-            } else if (res.cancelled) {
-                if (acSendCancel.get()) {
-                    emitAcSendStateStatic("cancelled", res.attempts, tries, safeLabel, powerOn);
-                }
-            } else {
+            } else if (!res.cancelled) {
                 emitAcSendStateStatic("failed", res.attempts, tries, safeLabel, powerOn);
                 MandoBridge inst = activeInstance;
                 if (inst != null && !inst.destroyed) {
@@ -1749,17 +1851,26 @@ public class MandoBridge {
             final boolean light,
             final boolean xfan,
             final String label) {
-        if (!hasIrEmitterStatic(appContext)) return false;
+        if (destroyed || !hasIrEmitterStatic(appContext)) return false;
         final Context appCtx = appContext;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                sendAcGreeWithBeepRetrySync(
-                        appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan,
-                        AC_CONFIRM_MAX_ATTEMPTS, label, true);
-            }
-        }, "AcBeepConfirm").start();
-        return true;
+        // Bump generation immediately so any running confirmation exits right away
+        // and superseded queued taps are skipped before touching AudioRecord.
+        final long queuedGen = acSendGen.incrementAndGet();
+        acSendCancel.set(false);
+        try {
+            acConfirmPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (destroyed || acSendCancel.get() || acSendGen.get() != queuedGen) return;
+                    sendAcGreeWithBeepRetrySync(
+                            appCtx, powerOn, mode, tempC, fan, swing, turbo, sleep, light, xfan,
+                            AC_CONFIRM_MAX_ATTEMPTS, label, true);
+                }
+            });
+            return true;
+        } catch (RejectedExecutionException ignored) {
+            return false;
+        }
     }
 
     private static PendingIntent buildAcTimerPendingIntentStatic(
@@ -1988,26 +2099,26 @@ public class MandoBridge {
         return buildIrTimersStateJsonLocked(stored, now, "ac");
     }
 
-    public static String setAcTimerAtStatic(
+    private static String scheduleIrTimerInternal(
             Context ctx,
+            boolean isTv,
             String action,
-            long triggerAtMs,
+            long triggerAtOverrideMs,
+            int minutes,
             int mode,
             int tempC,
             int fan,
             boolean swing,
             boolean turbo,
             boolean light,
-            boolean xfan) {
+            boolean xfan,
+            String responseFilterTarget) {
         if (ctx == null) {
             return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
         }
         Context appCtx = ctx.getApplicationContext();
         try {
             String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            int clampedMode = Math.max(0, Math.min(4, mode));
-            int clampedTemp = Math.max(16, Math.min(30, tempC));
-            int clampedFan = Math.max(0, Math.min(3, fan));
             if (!hasIrEmitterStatic(appCtx)) {
                 return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
             }
@@ -2021,29 +2132,38 @@ public class MandoBridge {
                 long now = System.currentTimeMillis();
                 List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
                 if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
-                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
+                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, responseFilterTarget);
                     err.put("ok", false);
                     err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
                     return err.toString();
                 }
 
                 int reqCode = pickUnusedAcTimerReqCode(stored);
-                long triggerAt = Math.max(now + 30_000L, Math.min(now + 86_400_000L, triggerAtMs));
-                String id = "t_" + now + "_" + reqCode;
+                long triggerAt;
+                if (triggerAtOverrideMs > 0L) {
+                    triggerAt = Math.max(now + 30_000L, Math.min(now + 86_400_000L, triggerAtOverrideMs));
+                } else {
+                    int mins = Math.max(1, Math.min(1440, minutes));
+                    triggerAt = now + (mins * 60000L);
+                }
+                String targetName = isTv ? "tv" : "ac";
+                String id = (isTv ? "tv_" : "t_") + now + "_" + reqCode;
 
                 JSONObject timer = new JSONObject();
                 timer.put("id", id);
                 timer.put("reqCode", reqCode);
                 timer.put("triggerAt", triggerAt);
-                timer.put("target", "ac");
+                timer.put("target", targetName);
                 timer.put("action", act);
-                timer.put("mode", clampedMode);
-                timer.put("temp", clampedTemp);
-                timer.put("fan", clampedFan);
-                timer.put("swing", swing);
-                timer.put("turbo", turbo);
-                timer.put("light", light);
-                timer.put("xfan", xfan);
+                if (!isTv) {
+                    timer.put("mode", Math.max(0, Math.min(4, mode)));
+                    timer.put("temp", Math.max(16, Math.min(30, tempC)));
+                    timer.put("fan", Math.max(0, Math.min(3, fan)));
+                    timer.put("swing", swing);
+                    timer.put("turbo", turbo);
+                    timer.put("light", light);
+                    timer.put("xfan", xfan);
+                }
 
                 PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
                 scheduleAlarmStatic(am, appCtx, triggerAt, pi);
@@ -2052,19 +2172,39 @@ public class MandoBridge {
                 sortAcTimersAsc(stored);
                 saveAcTimersLocked(sp, stored);
 
-                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
+                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, responseFilterTarget);
                 resp.put("ok", true);
                 resp.put("id", id);
                 resp.put("reqCode", reqCode);
-                resp.put("target", "ac");
+                if (responseFilterTarget == null) {
+                    resp.put("target", targetName);
+                }
                 resp.put("action", act);
                 resp.put("triggerAt", triggerAt);
                 resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
                 return resp.toString();
             }
         } catch (Exception e) {
-            return "{\"ok\":false,\"message\":\"No se pudo programar el temporizador\"}";
+            return isTv
+                    ? "{\"ok\":false,\"message\":\"No se pudo programar el timer de TV\"}"
+                    : "{\"ok\":false,\"message\":\"No se pudo programar el temporizador\"}";
         }
+    }
+
+    public static String setAcTimerAtStatic(
+            Context ctx,
+            String action,
+            long triggerAtMs,
+            int mode,
+            int tempC,
+            int fan,
+            boolean swing,
+            boolean turbo,
+            boolean light,
+            boolean xfan) {
+        return scheduleIrTimerInternal(
+                ctx, false, action, Math.max(1L, triggerAtMs), 0,
+                mode, tempC, fan, swing, turbo, light, xfan, null);
     }
 
     @JavascriptInterface
@@ -2092,72 +2232,9 @@ public class MandoBridge {
             boolean turbo,
             boolean light,
             boolean xfan) {
-        if (ctx == null) {
-            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
-        }
-        Context appCtx = ctx.getApplicationContext();
-        try {
-            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            int mins = Math.max(1, Math.min(1440, minutes));
-            int clampedMode = Math.max(0, Math.min(4, mode));
-            int clampedTemp = Math.max(16, Math.min(30, tempC));
-            int clampedFan = Math.max(0, Math.min(3, fan));
-            if (!hasIrEmitterStatic(appCtx)) {
-                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
-            }
-            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) {
-                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
-            }
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
-            synchronized (acTimersLock) {
-                long now = System.currentTimeMillis();
-                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
-                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
-                    JSONObject err = buildAcTimerStateJsonLocked(stored, now);
-                    err.put("ok", false);
-                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
-                    return err.toString();
-                }
-
-                int reqCode = pickUnusedAcTimerReqCode(stored);
-                long triggerAt = now + (mins * 60000L);
-                String id = "t_" + now + "_" + reqCode;
-
-                JSONObject timer = new JSONObject();
-                timer.put("id", id);
-                timer.put("reqCode", reqCode);
-                timer.put("triggerAt", triggerAt);
-                timer.put("target", "ac");
-                timer.put("action", act);
-                timer.put("mode", clampedMode);
-                timer.put("temp", clampedTemp);
-                timer.put("fan", clampedFan);
-                timer.put("swing", swing);
-                timer.put("turbo", turbo);
-                timer.put("light", light);
-                timer.put("xfan", xfan);
-
-                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
-                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
-
-                stored.add(timer);
-                sortAcTimersAsc(stored);
-                saveAcTimersLocked(sp, stored);
-
-                JSONObject resp = buildAcTimerStateJsonLocked(stored, now);
-                resp.put("ok", true);
-                resp.put("id", id);
-                resp.put("reqCode", reqCode);
-                resp.put("action", act);
-                resp.put("triggerAt", triggerAt);
-                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
-                return resp.toString();
-            }
-        } catch (Exception e) {
-            return "{\"ok\":false,\"message\":\"No se pudo programar el temporizador\"}";
-        }
+        return scheduleIrTimerInternal(
+                ctx, false, action, 0L, minutes,
+                mode, tempC, fan, swing, turbo, light, xfan, "ac");
     }
 
     @JavascriptInterface
@@ -2289,62 +2366,9 @@ public class MandoBridge {
     }
 
     public static String setTvTimerAtStatic(Context ctx, String action, long triggerAtMs) {
-        if (ctx == null) {
-            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
-        }
-        Context appCtx = ctx.getApplicationContext();
-        try {
-            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            if (!hasIrEmitterStatic(appCtx)) {
-                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
-            }
-            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) {
-                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
-            }
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
-            synchronized (acTimersLock) {
-                long now = System.currentTimeMillis();
-                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
-                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
-                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
-                    err.put("ok", false);
-                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
-                    return err.toString();
-                }
-
-                int reqCode = pickUnusedAcTimerReqCode(stored);
-                long triggerAt = Math.max(now + 30_000L, Math.min(now + 86_400_000L, triggerAtMs));
-                String id = "tv_" + now + "_" + reqCode;
-
-                JSONObject timer = new JSONObject();
-                timer.put("id", id);
-                timer.put("reqCode", reqCode);
-                timer.put("triggerAt", triggerAt);
-                timer.put("target", "tv");
-                timer.put("action", act);
-
-                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
-                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
-
-                stored.add(timer);
-                sortAcTimersAsc(stored);
-                saveAcTimersLocked(sp, stored);
-
-                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
-                resp.put("ok", true);
-                resp.put("id", id);
-                resp.put("reqCode", reqCode);
-                resp.put("target", "tv");
-                resp.put("action", act);
-                resp.put("triggerAt", triggerAt);
-                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
-                return resp.toString();
-            }
-        } catch (Exception e) {
-            return "{\"ok\":false,\"message\":\"No se pudo programar el timer de TV\"}";
-        }
+        return scheduleIrTimerInternal(
+                ctx, true, action, Math.max(1L, triggerAtMs), 0,
+                1, 24, 0, false, false, true, false, null);
     }
 
     @JavascriptInterface
@@ -2353,63 +2377,9 @@ public class MandoBridge {
     }
 
     public static String setTvTimerStatic(Context ctx, String action, int minutes) {
-        if (ctx == null) {
-            return "{\"ok\":false,\"message\":\"Contexto no disponible\"}";
-        }
-        Context appCtx = ctx.getApplicationContext();
-        try {
-            String act = (action != null && "on".equalsIgnoreCase(action.trim())) ? "on" : "off";
-            int mins = Math.max(1, Math.min(1440, minutes));
-            if (!hasIrEmitterStatic(appCtx)) {
-                return "{\"ok\":false,\"message\":\"Sin emisor IR disponible\"}";
-            }
-            AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) {
-                return "{\"ok\":false,\"message\":\"AlarmManager no disponible\"}";
-            }
-            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
-            synchronized (acTimersLock) {
-                long now = System.currentTimeMillis();
-                List<JSONObject> stored = loadPruneAndMigrateAcTimersLocked(appCtx, sp, now);
-                if (countFutureAcTimers(stored, now) >= MAX_AC_TIMERS) {
-                    JSONObject err = buildIrTimersStateJsonLocked(stored, now, null);
-                    err.put("ok", false);
-                    err.put("message", "Máximo " + MAX_AC_TIMERS + " timers simultáneos");
-                    return err.toString();
-                }
-
-                int reqCode = pickUnusedAcTimerReqCode(stored);
-                long triggerAt = now + (mins * 60000L);
-                String id = "tv_" + now + "_" + reqCode;
-
-                JSONObject timer = new JSONObject();
-                timer.put("id", id);
-                timer.put("reqCode", reqCode);
-                timer.put("triggerAt", triggerAt);
-                timer.put("target", "tv");
-                timer.put("action", act);
-
-                PendingIntent pi = buildAcTimerPendingIntentStatic(appCtx, reqCode, id);
-                scheduleAlarmStatic(am, appCtx, triggerAt, pi);
-
-                stored.add(timer);
-                sortAcTimersAsc(stored);
-                saveAcTimersLocked(sp, stored);
-
-                JSONObject resp = buildIrTimersStateJsonLocked(stored, now, null);
-                resp.put("ok", true);
-                resp.put("id", id);
-                resp.put("reqCode", reqCode);
-                resp.put("target", "tv");
-                resp.put("action", act);
-                resp.put("triggerAt", triggerAt);
-                resp.put("remainingSec", Math.max(0L, (triggerAt - now) / 1000L));
-                return resp.toString();
-            }
-        } catch (Exception e) {
-            return "{\"ok\":false,\"message\":\"No se pudo programar el timer de TV\"}";
-        }
+        return scheduleIrTimerInternal(
+                ctx, true, action, 0L, minutes,
+                1, 24, 0, false, false, true, false, null);
     }
 
     @JavascriptInterface
@@ -2532,18 +2502,8 @@ public class MandoBridge {
 
     public void pushWifiStateToWebView() {
         if (destroyed || webView == null) return;
-        final boolean connected = isWifiConnectedStatic(appContext);
-        final String js = "if(window.onNativeWifiState)window.onNativeWifiState({connected:" + (connected ? "true" : "false") + "});";
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (destroyed || webView == null) return;
-                try {
-                    webView.evaluateJavascript(js, null);
-                } catch (Exception ignored) {
-                }
-            }
-        });
+        boolean connected = isWifiConnectedStatic(appContext);
+        postJs("if(window.onNativeWifiState)window.onNativeWifiState({connected:" + (connected ? "true" : "false") + "});");
     }
 
     public static void onRemoteClientHeartbeatStatic(final long seenMs) {
@@ -2776,6 +2736,7 @@ public class MandoBridge {
             final String prevSource = activeVoiceSource;
             pcVoiceCancel.set(true);
             pcVoiceGen.incrementAndGet();
+            abortActivePcVoiceCapture();
             Thread activePcThread = pcVoiceThread;
             if (activePcThread != null && activePcThread != Thread.currentThread()) {
                 try {
@@ -2834,9 +2795,24 @@ public class MandoBridge {
         return phoneMicStreamer != null && phoneMicStreamer.isActive();
     }
 
+    public boolean isPcOnline() {
+        return pcOnlineHint;
+    }
+
     @JavascriptInterface
-    public void setPcOnline(boolean online) {
+    public void setPcOnline(final boolean online) {
+        boolean prev = this.pcOnlineHint;
         this.pcOnlineHint = online;
+        if (prev != online && !destroyed && activity instanceof MainActivity) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!destroyed && activity instanceof MainActivity) {
+                        ((MainActivity) activity).onPcOnlineChanged(online);
+                    }
+                }
+            });
+        }
     }
 
     private void emitVoiceState(String state, String text, String candidatesJsonArray, String source) {
@@ -2855,29 +2831,7 @@ public class MandoBridge {
     }
 
     private HttpResult executeHttpGetWithTimeouts(String fullUrl, int connectTimeoutMs, int readTimeoutMs) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(fullUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("Connection", "close");
-            conn.setRequestProperty("User-Agent", USER_AGENT);
-            int code = conn.getResponseCode();
-            String body = readResponseStream(conn);
-            return new HttpResult(code >= 200 && code < 300, body);
-        } catch (Exception e) {
-            return new HttpResult(false, "");
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Exception ignored) {
-                }
-            }
-        }
+        return executeHttpGetInternal(fullUrl, connectTimeoutMs, readTimeoutMs, false, false);
     }
 
     private HttpResult executeHttpPostEmpty(String fullUrl, int connectTimeoutMs, int readTimeoutMs) {
@@ -2894,7 +2848,7 @@ public class MandoBridge {
             conn.setRequestProperty("Connection", "close");
             conn.setRequestProperty("User-Agent", USER_AGENT);
             int code = conn.getResponseCode();
-            String body = readResponseStream(conn);
+            String body = readResponseStream(conn, code);
             return new HttpResult(code >= 200 && code < 300, body);
         } catch (Exception e) {
             return new HttpResult(false, "");
@@ -2913,6 +2867,7 @@ public class MandoBridge {
         try {
             URL url = new URL(fullUrl);
             conn = (HttpURLConnection) url.openConnection();
+            pcVoiceConn = conn;
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
@@ -2936,11 +2891,14 @@ public class MandoBridge {
                 }
             }
             int code = conn.getResponseCode();
-            String body = readResponseStream(conn);
+            String body = readResponseStream(conn, code);
             return new HttpResult(code >= 200 && code < 300, body);
         } catch (Exception e) {
             return new HttpResult(false, "");
         } finally {
+            if (pcVoiceConn == conn) {
+                pcVoiceConn = null;
+            }
             if (conn != null) {
                 try {
                     conn.disconnect();
@@ -3112,6 +3070,7 @@ public class MandoBridge {
 
         ByteArrayOutputStream pcmOut = new ByteArrayOutputStream(16000 * 2 * 4);
         boolean hasSpeech = false;
+        pcVoiceRecorder = recorder;
         try {
             recorder.startRecording();
             if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
@@ -3130,33 +3089,39 @@ public class MandoBridge {
             while (!isPcVoiceCancelled(myGen)) {
                 int n = recorder.read(chunk, 0, chunk.length);
                 if (n < 0) break;
+                if (n == 0) {
+                    try {
+                        Thread.sleep(10L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                    continue;
+                }
                 long now = SystemClock.elapsedRealtime();
-                if (n > 0) {
-                    double rms = computePcm16Rms(chunk, n);
-                    double threshold = Math.max(noiseFloor * 2.6, 360.0);
-                    if (rms >= threshold) {
-                        if (!hasSpeech) {
-                            hasSpeech = true;
-                            for (int i = 0; i < preRoll.size(); i++) {
-                                byte[] pr = preRoll.get(i);
-                                pcmOut.write(pr, 0, pr.length);
-                            }
-                            preRoll.clear();
+                double rms = computePcm16Rms(chunk, n);
+                double threshold = Math.max(noiseFloor * 2.6, 360.0);
+                if (rms >= threshold) {
+                    if (!hasSpeech) {
+                        hasSpeech = true;
+                        for (int i = 0; i < preRoll.size(); i++) {
+                            byte[] pr = preRoll.get(i);
+                            pcmOut.write(pr, 0, pr.length);
                         }
-                        lastSpeechMs = now;
-                        pcmOut.write(chunk, 0, n);
+                        preRoll.clear();
+                    }
+                    lastSpeechMs = now;
+                    pcmOut.write(chunk, 0, n);
+                } else {
+                    if (!hasSpeech) {
+                        noiseFloor = noiseFloor * 0.85 + rms * 0.15;
+                        byte[] copy = new byte[n];
+                        System.arraycopy(chunk, 0, copy, 0, n);
+                        if (preRoll.size() >= preRollMax) {
+                            preRoll.remove(0);
+                        }
+                        preRoll.add(copy);
                     } else {
-                        if (!hasSpeech) {
-                            noiseFloor = noiseFloor * 0.85 + rms * 0.15;
-                            byte[] copy = new byte[n];
-                            System.arraycopy(chunk, 0, copy, 0, n);
-                            if (preRoll.size() >= preRollMax) {
-                                preRoll.remove(0);
-                            }
-                            preRoll.add(copy);
-                        } else {
-                            pcmOut.write(chunk, 0, n);
-                        }
+                        pcmOut.write(chunk, 0, n);
                     }
                 }
                 if (now - startMs >= maxMs) break;
@@ -3165,6 +3130,9 @@ public class MandoBridge {
             }
         } catch (Exception ignored) {
         } finally {
+            if (pcVoiceRecorder == recorder) {
+                pcVoiceRecorder = null;
+            }
             try {
                 recorder.stop();
             } catch (Exception ignored) {
@@ -3176,7 +3144,6 @@ public class MandoBridge {
             if (pcVoiceThread == Thread.currentThread()) {
                 pcVoiceThread = null;
             }
-            scheduleResumePhoneMicIfNeeded();
         }
 
         if (isPcVoiceCancelled(myGen)) {
@@ -3309,14 +3276,8 @@ public class MandoBridge {
         });
     }
 
-    @JavascriptInterface
-    public String getVoiceTriggersJson() {
-        boolean prox = isVoiceProximityEnabled();
-        return "{\"proximity\":" + prox + "}";
-    }
-
-    private static short[] voiceFeedbackOkPcm = null;
-    private static short[] voiceFeedbackErrPcm = null;
+    private static volatile short[] voiceFeedbackOkPcm = null;
+    private static volatile short[] voiceFeedbackErrPcm = null;
 
     private static short[] buildTwoTonePcm16(double freq1, int dur1Ms, int gapMs, double freq2, int dur2Ms, double amp) {
         final int sr = 22050;
@@ -3353,57 +3314,63 @@ public class MandoBridge {
     @JavascriptInterface
     public void playVoiceFeedbackTone(final boolean ok) {
         if (destroyed) return;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                AudioTrack track = null;
-                try {
-                    final int sr = 22050;
-                    short[] pcm;
-                    if (ok) {
-                        if (voiceFeedbackOkPcm == null) {
-                            voiceFeedbackOkPcm = buildTwoTonePcm16(783.99, 65, 35, 1046.50, 95, 0.24);
+        try {
+            tonePool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (destroyed) return;
+                    AudioTrack track = null;
+                    try {
+                        final int sr = 22050;
+                        short[] pcm;
+                        if (ok) {
+                            pcm = voiceFeedbackOkPcm;
+                            if (pcm == null) {
+                                pcm = buildTwoTonePcm16(783.99, 65, 35, 1046.50, 95, 0.24);
+                                voiceFeedbackOkPcm = pcm;
+                            }
+                        } else {
+                            pcm = voiceFeedbackErrPcm;
+                            if (pcm == null) {
+                                pcm = buildTwoTonePcm16(329.63, 85, 40, 261.63, 125, 0.26);
+                                voiceFeedbackErrPcm = pcm;
+                            }
                         }
-                        pcm = voiceFeedbackOkPcm;
-                    } else {
-                        if (voiceFeedbackErrPcm == null) {
-                            voiceFeedbackErrPcm = buildTwoTonePcm16(329.63, 85, 40, 261.63, 125, 0.26);
+                        int byteLen = pcm.length * 2;
+                        AudioAttributes attrs = new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build();
+                        AudioFormat fmt = new AudioFormat.Builder()
+                                .setSampleRate(sr)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build();
+                        track = new AudioTrack(attrs, fmt, byteLen, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                        if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                            return;
                         }
-                        pcm = voiceFeedbackErrPcm;
-                    }
-                    int byteLen = pcm.length * 2;
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build();
-                    AudioFormat fmt = new AudioFormat.Builder()
-                            .setSampleRate(sr)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build();
-                    track = new AudioTrack(attrs, fmt, byteLen, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
-                    if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-                        return;
-                    }
-                    track.write(pcm, 0, pcm.length);
-                    track.play();
-                    int durMs = (pcm.length * 1000) / sr;
-                    Thread.sleep(durMs + 60);
-                } catch (Exception ignored) {
-                } finally {
-                    if (track != null) {
-                        try {
-                            track.stop();
-                        } catch (Exception ignored) {
-                        }
-                        try {
-                            track.release();
-                        } catch (Exception ignored) {
+                        track.write(pcm, 0, pcm.length);
+                        track.play();
+                        int durMs = (pcm.length * 1000) / sr;
+                        Thread.sleep(durMs + 60);
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (track != null) {
+                            try {
+                                track.stop();
+                            } catch (Exception ignored) {
+                            }
+                            try {
+                                track.release();
+                            } catch (Exception ignored) {
+                            }
                         }
                     }
                 }
-            }
-        }, "VoiceFeedbackTone").start();
+            });
+        } catch (RejectedExecutionException ignored) {
+        }
     }
 
     @JavascriptInterface
@@ -3635,6 +3602,7 @@ public class MandoBridge {
         pcVoiceCancel.set(true);
         pcVoiceGen.incrementAndGet();
         cancelPendingVoiceStart();
+        abortActivePcVoiceCapture();
         Runnable stopTask = new Runnable() {
             @Override
             public void run() {

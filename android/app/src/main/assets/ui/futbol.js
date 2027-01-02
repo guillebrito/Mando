@@ -29,37 +29,63 @@
     let lastClockHM = '';
     let lastClockDate = '';
     function updateClock() {
-      if (appHidden || document.hidden || currentPageIdx !== 2) return;
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       const now = new Date();
       const hh = String(now.getHours()).padStart(2, '0');
       const mm = String(now.getMinutes()).padStart(2, '0');
-      const ss = String(now.getSeconds()).padStart(2, '0');
       const hmStr = hh + ':' + mm;
       if (hmStr !== lastClockHM) {
         lastClockHM = hmStr;
         const hmEl = document.getElementById('clockHM');
         if (hmEl) hmEl.textContent = hmStr;
+        const hc1 = document.getElementById('hdrClock1');
+        if (hc1) hc1.textContent = hmStr;
+        const hc2 = document.getElementById('hdrClock2');
+        if (hc2) hc2.textContent = hmStr;
+        const hc3 = document.getElementById('hdrClock3');
+        if (hc3) hc3.textContent = hmStr;
       }
-      const secEl = document.getElementById('clockSec');
-      if (secEl) secEl.textContent = ':' + ss;
-      const dateStr = `${DAYS_ES[now.getDay()]} ${now.getDate()} ${MONTHS_ES[now.getMonth()]}`;
-      if (dateStr !== lastClockDate) {
-        lastClockDate = dateStr;
-        const dEl = document.getElementById('clockDate');
-        if (dEl) dEl.textContent = dateStr;
+      if (currentPageIdx === 2) {
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        const secEl = document.getElementById('clockSec');
+        if (secEl) secEl.textContent = ':' + ss;
+        const dateStr = `${DAYS_ES[now.getDay()]} ${now.getDate()} ${MONTHS_ES[now.getMonth()]}`;
+        if (dateStr !== lastClockDate) {
+          lastClockDate = dateStr;
+          const dEl = document.getElementById('clockDate');
+          if (dEl) dEl.textContent = dateStr;
+        }
       }
     }
     let clockTimer = null;
-    function startClockTimer() {
-      if (appHidden || document.hidden || currentPageIdx !== 2) return;
-      updateClock();
-      if (!clockTimer) {
-        clockTimer = setInterval(updateClock, 1000);
+    function scheduleClockTick() {
+      if (clockTimer) {
+        clearTimeout(clockTimer);
+        clockTimer = null;
       }
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
+      const now = new Date();
+      // Tick every 1s only on Screen 3 (shows seconds); otherwise align to the next minute boundary (60x fewer wakeups)
+      const delayMs = (currentPageIdx === 2)
+        ? Math.max(200, 1000 - now.getMilliseconds() + 20)
+        : Math.max(1000, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50);
+      clockTimer = setTimeout(() => {
+        clockTimer = null;
+        updateClock();
+        scheduleClockTick();
+      }, delayMs);
+    }
+    function startClockTimer() {
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) {
+        stopClockTimer();
+        return;
+      }
+      updateClock();
+      scheduleClockTick();
     }
     function stopClockTimer() {
       if (clockTimer) {
-        clearInterval(clockTimer);
+        clearTimeout(clockTimer);
         clockTimer = null;
       }
     }
@@ -650,10 +676,10 @@
         btn.textContent = '↻';
       }
       stopAutoRotateTimer();
-      if (autoRotateOn && !appHidden && !document.hidden && currentPageIdx === 2) {
+      if (autoRotateOn && !appHidden && !document.hidden && !(typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) && currentPageIdx === 2) {
         autoRotateTimer = setInterval(() => {
           // Skip while hidden or off Screen 3 or while user is browsing TORNEOS
-          if (appHidden || document.hidden || currentPageIdx !== 2 || activeFutbolTab === 'torneos') return;
+          if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) || currentPageIdx !== 2 || activeFutbolTab === 'torneos') return;
           const pool = getAutoRotationPool(lastWidgetsData);
           if (pool.length === 1) {
             if (activeFutbolTab !== pool[0]) selectFutbolTab(pool[0], false);

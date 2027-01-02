@@ -5,7 +5,6 @@ using System.IO;
 using System.IO.Pipes;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Mando
@@ -43,6 +42,7 @@ namespace Mando
         private static readonly List<FrequentChannel> FrequentChannels = new List<FrequentChannel>();
         private static readonly Dictionary<string, string> GuildNames = new Dictionary<string, string>(StringComparer.Ordinal);
         private static bool FreqLoaded = false;
+        private static string CachedFreqJson = null;
         private const int MaxFrequentChannels = 8;
         private static NamedPipeClientStream Pipe;
 
@@ -234,25 +234,41 @@ namespace Mando
             try
             {
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
-                using (WebClient wc = new WebClient())
+                string body =
+                    "client_id=" + Uri.EscapeDataString(ClientId) +
+                    "&client_secret=" + Uri.EscapeDataString(ClientSecret) +
+                    "&grant_type=" + Uri.EscapeDataString(grantType) +
+                    "&" + paramName + "=" + Uri.EscapeDataString(paramVal) +
+                    "&redirect_uri=" + Uri.EscapeDataString(RedirectUri);
+                byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://discord.com/api/oauth2/token");
+                req.Method = "POST";
+                req.ContentType = "application/x-www-form-urlencoded";
+                req.ContentLength = bodyBytes.Length;
+                req.Timeout = 10000;
+                req.ReadWriteTimeout = 10000;
+
+                using (Stream reqStream = req.GetRequestStream())
                 {
-                    wc.Headers[HttpRequestHeader.ContentType] = "application/x-www-form-urlencoded";
-                    string body =
-                        "client_id=" + Uri.EscapeDataString(ClientId) +
-                        "&client_secret=" + Uri.EscapeDataString(ClientSecret) +
-                        "&grant_type=" + Uri.EscapeDataString(grantType) +
-                        "&" + paramName + "=" + Uri.EscapeDataString(paramVal) +
-                        "&redirect_uri=" + Uri.EscapeDataString(RedirectUri);
-                    string resp = wc.UploadString("https://discord.com/api/oauth2/token", "POST", body);
-                    string acc = MatchStr(resp, "access_token");
-                    string refT = MatchStr(resp, "refresh_token");
-                    if (!string.IsNullOrEmpty(acc))
-                    {
-                        AccessToken = acc;
-                        if (!string.IsNullOrEmpty(refT)) RefreshToken = refT;
-                        SaveConfig();
-                        return true;
-                    }
+                    reqStream.Write(bodyBytes, 0, bodyBytes.Length);
+                }
+                string resp;
+                using (HttpWebResponse hresp = (HttpWebResponse)req.GetResponse())
+                using (Stream rs = hresp.GetResponseStream())
+                using (StreamReader sr = new StreamReader(rs, Encoding.UTF8))
+                {
+                    resp = sr.ReadToEnd();
+                }
+
+                string acc = MatchStr(resp, "access_token");
+                string refT = MatchStr(resp, "refresh_token");
+                if (!string.IsNullOrEmpty(acc))
+                {
+                    AccessToken = acc;
+                    if (!string.IsNullOrEmpty(refT)) RefreshToken = refT;
+                    SaveConfig();
+                    return true;
                 }
             }
             catch (WebException wex)
@@ -277,10 +293,8 @@ namespace Mando
         private static int ExtractJsonRoundedInt(string json, string key, int defaultValue)
         {
             if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return defaultValue;
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)");
-            if (!m.Success) return defaultValue;
-            double d;
-            if (double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d))
+            double d = JsonMini.ExtractDouble(json, key, double.NaN);
+            if (!double.IsNaN(d) && !double.IsInfinity(d))
             {
                 return (int)Math.Round(d);
             }
@@ -651,11 +665,10 @@ namespace Mando
                         {
                             GuildNames[fc.GuildId] = fc.GuildName;
                         }
-                        fc.LastUsedMs = 0;
-                        Match mTs = Regex.Match(o, "\"lastUsedMs\"\\s*:\\s*(\\d+)");
-                        if (mTs.Success) long.TryParse(mTs.Groups[1].Value, out fc.LastUsedMs);
+                        fc.LastUsedMs = JsonMini.ExtractLong(o, "lastUsedMs", 0);
                         FrequentChannels.Add(fc);
                     }
+                    CachedFreqJson = null;
                 }
                 catch (Exception ex)
                 {
@@ -719,7 +732,11 @@ namespace Mando
                         freqChanged = true;
                     }
                 }
-                if (freqChanged) SaveFrequentChannelsLocked();
+                if (freqChanged)
+                {
+                    CachedFreqJson = null;
+                    SaveFrequentChannelsLocked();
+                }
             }
             lock (StateLock)
             {
@@ -743,8 +760,8 @@ namespace Mando
             Dictionary<string, string> loaded = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int i = 0; i < objs.Count; i++)
             {
-                string gid = JsonMini.ExtractString(objs[i], "id") ?? MatchStr(objs[i], "id");
-                string gname = JsonMini.ExtractString(objs[i], "name") ?? MatchStr(objs[i], "name");
+                string gid = MatchStr(objs[i], "id");
+                string gname = MatchStr(objs[i], "name");
                 if (!string.IsNullOrEmpty(gid) && !string.IsNullOrEmpty(gname))
                 {
                     loaded[gid] = gname;
@@ -768,7 +785,11 @@ namespace Mando
                         freqChanged = true;
                     }
                 }
-                if (freqChanged) SaveFrequentChannelsLocked();
+                if (freqChanged)
+                {
+                    CachedFreqJson = null;
+                    SaveFrequentChannelsLocked();
+                }
             }
             lock (StateLock)
             {
@@ -785,8 +806,8 @@ namespace Mando
             if (json.Contains("\"evt\":\"ERROR\"")) return;
             string dataObj = ExtractJsonObject(json, "data");
             if (string.IsNullOrEmpty(dataObj)) return;
-            string gid = JsonMini.ExtractString(dataObj, "id") ?? MatchStr(dataObj, "id");
-            string gname = JsonMini.ExtractString(dataObj, "name") ?? MatchStr(dataObj, "name");
+            string gid = MatchStr(dataObj, "id");
+            string gname = MatchStr(dataObj, "name");
             RecordGuildName(gid, gname);
         }
 
@@ -827,6 +848,7 @@ namespace Mando
                 fc.LastUsedMs = UnixTime.NowMs();
                 FrequentChannels.Insert(0, fc);
                 while (FrequentChannels.Count > MaxFrequentChannels) FrequentChannels.RemoveAt(FrequentChannels.Count - 1);
+                CachedFreqJson = null;
                 SaveFrequentChannelsLocked();
             }
         }
@@ -866,7 +888,7 @@ namespace Mando
                     if (p == null)
                     {
                         lock (StateLock) { Connected = false; Muted = false; Deafened = false; ResetVoiceStateLocked(); }
-                        Program.ShutdownEvent.WaitOne(3000);
+                        Program.ShutdownEvent.WaitOne(5000);
                         continue;
                     }
 
@@ -1272,26 +1294,30 @@ namespace Mando
             string freqJson;
             lock (FreqLock)
             {
-                StringBuilder fsb = new StringBuilder();
-                fsb.Append("[");
-                for (int i = 0; i < FrequentChannels.Count; i++)
+                if (CachedFreqJson == null)
                 {
-                    FrequentChannel fc = FrequentChannels[i];
-                    if (i > 0) fsb.Append(",");
-                    string gName = fc.GuildName;
-                    if (string.IsNullOrEmpty(gName) && !string.IsNullOrEmpty(fc.GuildId))
+                    StringBuilder fsb = new StringBuilder();
+                    fsb.Append("[");
+                    for (int i = 0; i < FrequentChannels.Count; i++)
                     {
-                        string cached;
-                        if (GuildNames.TryGetValue(fc.GuildId, out cached)) gName = cached;
+                        FrequentChannel fc = FrequentChannels[i];
+                        if (i > 0) fsb.Append(",");
+                        string gName = fc.GuildName;
+                        if (string.IsNullOrEmpty(gName) && !string.IsNullOrEmpty(fc.GuildId))
+                        {
+                            string cached;
+                            if (GuildNames.TryGetValue(fc.GuildId, out cached)) gName = cached;
+                        }
+                        fsb.Append("{\"id\":\"").Append(Program.Esc(fc.Id))
+                           .Append("\",\"name\":\"").Append(Program.Esc(fc.Name))
+                           .Append("\",\"guildId\":\"").Append(Program.Esc(fc.GuildId))
+                           .Append("\",\"guildName\":\"").Append(Program.Esc(gName ?? ""))
+                           .Append("\"}");
                     }
-                    fsb.Append("{\"id\":\"").Append(Program.Esc(fc.Id))
-                       .Append("\",\"name\":\"").Append(Program.Esc(fc.Name))
-                       .Append("\",\"guildId\":\"").Append(Program.Esc(fc.GuildId))
-                       .Append("\",\"guildName\":\"").Append(Program.Esc(gName ?? ""))
-                       .Append("\"}");
+                    fsb.Append("]");
+                    CachedFreqJson = fsb.ToString();
                 }
-                fsb.Append("]");
-                freqJson = fsb.ToString();
+                freqJson = CachedFreqJson;
             }
 
             lock (StateLock)

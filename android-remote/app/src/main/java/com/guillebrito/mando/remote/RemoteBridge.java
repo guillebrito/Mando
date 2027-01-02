@@ -9,6 +9,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -22,8 +23,10 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * JavascriptInterface exposed to WebView as window.MandoRemote.
@@ -44,7 +47,7 @@ public class RemoteBridge {
     private final WebView webView;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService nsdExecutor = Executors.newSingleThreadExecutor();
+    private final ThreadPoolExecutor nsdExecutor;
     private final Object nsdLock = new Object();
 
     private NsdManager nsdManager;
@@ -74,6 +77,18 @@ public class RemoteBridge {
         this.appContext = activity.getApplicationContext();
         this.webView = webView;
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.nsdExecutor = new ThreadPoolExecutor(
+                1, 1, 20L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(8),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "RemoteNsd");
+                        t.setDaemon(true);
+                        return t;
+                    }
+                });
+        this.nsdExecutor.allowCoreThreadTimeOut(true);
         this.cachedHubUrl = normalizeHubUrl(prefs.getString(KEY_HUB_URL, ""));
         String savedName = prefs.getString(KEY_HUB_NAME, "");
         if (savedName != null && !savedName.trim().isEmpty()) {
@@ -101,6 +116,7 @@ public class RemoteBridge {
     public void destroy() {
         destroyed = true;
         stopDiscoveryInternal(false);
+        mainHandler.removeCallbacksAndMessages(null);
         try {
             nsdExecutor.shutdownNow();
         } catch (Exception ignored) {
@@ -120,8 +136,19 @@ public class RemoteBridge {
     }
 
     private void pushVisibilityToJs(boolean visible) {
-        evalJs("if(window.onRemoteVisibilityChange){window.onRemoteVisibilityChange("
-                + (visible ? "true" : "false") + ");}");
+        final String js = "if(window.onRemoteVisibilityChange){window.onRemoteVisibilityChange("
+                + (visible ? "true" : "false") + ");}";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (!destroyed && activity != null && !activity.isFinishing()
+                    && !activity.isDestroyed() && webView != null) {
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Exception ignored) {
+                }
+            }
+        } else {
+            evalJs(js);
+        }
     }
 
     @JavascriptInterface
@@ -144,22 +171,9 @@ public class RemoteBridge {
     }
 
     @JavascriptInterface
-    public void clearHubUrl() {
-        cachedHubUrl = "";
-        discoveredUrl = "";
-        prefs.edit().remove(KEY_HUB_URL).apply();
-        notifyDiscoveryEvent("cleared");
-    }
-
-    @JavascriptInterface
     public void rescanHub() {
         if (destroyed) return;
         startDiscoveryInternal();
-    }
-
-    @JavascriptInterface
-    public void stopScan() {
-        stopDiscoveryInternal(true);
     }
 
     @JavascriptInterface
@@ -173,49 +187,60 @@ public class RemoteBridge {
             JSONObject obj = new JSONObject();
             obj.put("top", safeTopDp);
             obj.put("bottom", safeBottomDp);
-            return obj.toString();
+            return obj.toString()
+                    .replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029");
         } catch (Exception ignored) {
             return "{\"top\":0,\"bottom\":0}";
         }
     }
 
+    @SuppressWarnings("deprecation")
     @JavascriptInterface
     public void vibrate(String style) {
         try {
             Vibrator vibrator = getVibrator();
             if (vibrator == null || !vibrator.hasVibrator()) return;
             String s = (style == null) ? "light" : style.trim().toLowerCase(Locale.US);
+            boolean hasAmp = vibrator.hasAmplitudeControl();
             VibrationEffect effect;
             if ("double".equals(s) || "warn".equals(s)) {
-                effect = VibrationEffect.createWaveform(
-                        new long[]{0L, 28L, 48L, 38L},
-                        new int[]{0, 175, 0, 220},
-                        -1);
+                long[] timings = new long[]{0L, 28L, 48L, 38L};
+                effect = hasAmp
+                        ? VibrationEffect.createWaveform(timings, new int[]{0, 175, 0, 220}, -1)
+                        : VibrationEffect.createWaveform(timings, -1);
             } else if ("error".equals(s)) {
-                effect = VibrationEffect.createWaveform(
-                        new long[]{0L, 42L, 48L, 42L, 48L, 58L},
-                        new int[]{0, 195, 0, 195, 0, 235},
-                        -1);
+                long[] timings = new long[]{0L, 42L, 48L, 42L, 48L, 58L};
+                effect = hasAmp
+                        ? VibrationEffect.createWaveform(timings, new int[]{0, 195, 0, 195, 0, 235}, -1)
+                        : VibrationEffect.createWaveform(timings, -1);
             } else if ("heavy".equals(s) || "confirm".equals(s)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     effect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK);
                 } else {
-                    effect = VibrationEffect.createOneShot(36L, 210);
+                    effect = VibrationEffect.createOneShot(36L, hasAmp ? 210 : VibrationEffect.DEFAULT_AMPLITUDE);
                 }
             } else if ("medium".equals(s) || "click".equals(s) || "success".equals(s)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     effect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK);
                 } else {
-                    effect = VibrationEffect.createOneShot(20L, 140);
+                    effect = VibrationEffect.createOneShot(20L, hasAmp ? 140 : VibrationEffect.DEFAULT_AMPLITUDE);
                 }
             } else {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     effect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK);
                 } else {
-                    effect = VibrationEffect.createOneShot(12L, 80);
+                    effect = VibrationEffect.createOneShot(12L, hasAmp ? 80 : VibrationEffect.DEFAULT_AMPLITUDE);
                 }
             }
-            vibrator.vibrate(effect);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build();
+                vibrator.vibrate(effect, attrs);
+            } else {
+                vibrator.vibrate(effect);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -250,30 +275,50 @@ public class RemoteBridge {
             NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
                 @Override
                 public void onStartDiscoveryFailed(String serviceType, int errorCode) {
-                    lastError = "No se pudo iniciar búsqueda mDNS (" + errorCode + ")";
+                    synchronized (nsdLock) {
+                        if (discoveryListener != this) return;
+                        lastError = "No se pudo iniciar búsqueda mDNS (" + errorCode + ")";
+                    }
                     stopDiscoveryInternal(true);
                 }
 
                 @Override
                 public void onStopDiscoveryFailed(String serviceType, int errorCode) {
-                    isScanning = false;
+                    synchronized (nsdLock) {
+                        if (discoveryListener == this) {
+                            discoveryListener = null;
+                            isScanning = false;
+                            releaseMulticastLockLocked();
+                        }
+                    }
                 }
 
                 @Override
                 public void onDiscoveryStarted(String regType) {
-                    isScanning = true;
+                    synchronized (nsdLock) {
+                        if (discoveryListener != this || destroyed) return;
+                        isScanning = true;
+                    }
                     notifyDiscoveryEvent("scanning");
                 }
 
                 @Override
                 public void onDiscoveryStopped(String serviceType) {
-                    isScanning = false;
+                    synchronized (nsdLock) {
+                        if (discoveryListener != this) return;
+                        discoveryListener = null;
+                        isScanning = false;
+                        releaseMulticastLockLocked();
+                    }
                     notifyDiscoveryEvent("stopped");
                 }
 
                 @Override
                 public void onServiceFound(NsdServiceInfo service) {
-                    if (destroyed || service == null) return;
+                    synchronized (nsdLock) {
+                        if (discoveryListener != this || destroyed) return;
+                    }
+                    if (service == null) return;
                     String type = service.getServiceType();
                     if (type == null || !type.toLowerCase(Locale.US).contains("_mando-hub._tcp")) {
                         return;
@@ -313,11 +358,19 @@ public class RemoteBridge {
                 NsdManager.ServiceInfoCallback cb = new NsdManager.ServiceInfoCallback() {
                     @Override
                     public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
-                        resolveInFlight = false;
+                        synchronized (nsdLock) {
+                            if (serviceInfoCallback == this) {
+                                serviceInfoCallback = null;
+                                resolveInFlight = false;
+                            }
+                        }
                     }
 
                     @Override
                     public void onServiceUpdated(NsdServiceInfo info) {
+                        synchronized (nsdLock) {
+                            if (serviceInfoCallback != this || destroyed) return;
+                        }
                         if (info == null) return;
                         String host = pickBestHostAddress(info.getHostAddresses());
                         if (host == null || host.isEmpty()) return;
@@ -328,12 +381,21 @@ public class RemoteBridge {
 
                     @Override
                     public void onServiceLost() {
-                        resolveInFlight = false;
+                        synchronized (nsdLock) {
+                            if (serviceInfoCallback == this) {
+                                resolveInFlight = false;
+                            }
+                        }
                     }
 
                     @Override
                     public void onServiceInfoCallbackUnregistered() {
-                        resolveInFlight = false;
+                        synchronized (nsdLock) {
+                            if (serviceInfoCallback == this) {
+                                serviceInfoCallback = null;
+                                resolveInFlight = false;
+                            }
+                        }
                     }
                 };
                 serviceInfoCallback = cb;
@@ -513,7 +575,9 @@ public class RemoteBridge {
             obj.put("hubName", cachedHubName != null ? cachedHubName : "Mi A1 Hub");
             obj.put("discoveredUrl", discoveredUrl != null ? discoveredUrl : "");
             obj.put("lastError", lastError != null ? lastError : "");
-            return obj.toString();
+            return obj.toString()
+                    .replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029");
         } catch (Exception ignored) {
             return "{\"event\":\"state\",\"scanning\":false,\"hubUrl\":\"\"}";
         }

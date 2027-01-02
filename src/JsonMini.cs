@@ -348,7 +348,8 @@ namespace Mando
             string t = s.Trim();
             if (t.Length < 2 || t[0] != '{' || t[t.Length - 1] != '}') return false;
 
-            int depth = 0;
+            int objDepth = 0;
+            int arrDepth = 0;
             bool inStr = false;
             bool esc = false;
             for (int i = 0; i < t.Length; i++)
@@ -377,17 +378,26 @@ namespace Mando
                     }
                     else if (ch == '{')
                     {
-                        depth++;
+                        objDepth++;
                     }
                     else if (ch == '}')
                     {
-                        depth--;
-                        if (depth < 0) return false;
-                        if (depth == 0 && i < t.Length - 1) return false;
+                        objDepth--;
+                        if (objDepth < 0) return false;
+                        if (objDepth == 0 && (arrDepth != 0 || i < t.Length - 1)) return false;
+                    }
+                    else if (ch == '[')
+                    {
+                        arrDepth++;
+                    }
+                    else if (ch == ']')
+                    {
+                        arrDepth--;
+                        if (arrDepth < 0) return false;
                     }
                 }
             }
-            return (!inStr && !esc && depth == 0);
+            return (!inStr && !esc && objDepth == 0 && arrDepth == 0);
         }
     }
 

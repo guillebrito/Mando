@@ -41,7 +41,7 @@ Seguí en tiempo real la actividad de tus agentes de Antigravity en una vista su
 Controlá todo a distancia desde tu teléfono de uso diario en una interfaz vertical compacta de una sola pantalla, sin desplazamientos, y con tema visual sincronizado con **Mando Hub**. Se descubre automáticamente por Wi-Fi a través del hub —sin exponer tu PC a la red— y te permite manejar música, volumen y salidas de audio, **TV y Aire Acondicionado con temporizadores (incluso con la PC apagada)**, estado rápido del equipo y acciones de energía.
 
 ### Mando Desktop (panel de control para Windows)
-Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz, cambio de pantalla con el touchpad del joystick PlayStation o el modo Demo desde un solo lugar.
+Administrá la conexión por USB, personalizá la botonera mediante arrastrar y soltar, elegí el tamaño de íconos, cambiá entre temas visuales sincronizados y configurá brillo por pantalla, agentes de IA, alertas, voz, cambio de pantalla con el touchpad del joystick PlayStation o el modo Demo desde una interfaz compacta de una sola pantalla con secciones desplegables, sin desplazamientos.
 
 ![Panel de control de Mando Desktop](docs/screenshots/pc-dashboard.png)
 

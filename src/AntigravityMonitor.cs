@@ -8,7 +8,9 @@ namespace Mando
 {
     static class AntigravityMonitor
     {
-        private const int CacheTtlMs = 300;
+        private const int ActiveCacheTtlMs = 700;
+        private const int IdleCacheTtlMs = 1500;
+        private const int AnnotationsRefreshSeconds = 5;
         private const int ScanWindowMinutes = 5;
         private const int TailBytes = 16384;
         private const int MaxBees = 8;
@@ -17,7 +19,12 @@ namespace Mando
         private static readonly Dictionary<string, TranscriptCacheEntry> TranscriptCache = new Dictionary<string, TranscriptCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, AnnotationFileCacheEntry> AnnotationFileCache = new Dictionary<string, AnnotationFileCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, SwarmMembersFileCacheEntry> SwarmMembersFileCache = new Dictionary<string, SwarmMembersFileCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static DateTime LastAnnotationsScanUtc = DateTime.MinValue;
+        private static Dictionary<string, string> CachedConvTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static HashSet<string> CachedSideQuestionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static string CachedLiveJson = "";
+        private static string LastLivePayloadKey = null;
+        private static long LastLiveUpdatedAtMs = 0;
         private static DateTime CachedLiveUtc = DateTime.MinValue;
         private static DateTime LastCachePruneUtc = DateTime.MinValue;
         private static string RemoteDemoMode = "";
@@ -268,6 +275,7 @@ namespace Mando
                 CachedLiveJson = "";
                 CachedLiveUtc = DateTime.MinValue;
                 LastLiveSummaryUtc = DateTime.MinValue;
+                LastAnnotationsScanUtc = DateTime.MinValue;
             }
         }
 
@@ -306,7 +314,8 @@ namespace Mando
             lock (CacheLock)
             {
                 DateTime now = DateTime.UtcNow;
-                if (CachedLiveJson.Length > 0 && (now - CachedLiveUtc).TotalMilliseconds < CacheTtlMs)
+                int ttlMs = (LastLiveSummary != null && LastLiveSummary.Active) ? ActiveCacheTtlMs : IdleCacheTtlMs;
+                if (CachedLiveJson.Length > 0 && (now - CachedLiveUtc).TotalMilliseconds < ttlMs)
                 {
                     return CachedLiveJson;
                 }
@@ -342,6 +351,20 @@ namespace Mando
                    ",\"showTaskLabels\":" + (AppConfig.AntigravityShowTaskLabels ? "true" : "false") + "}";
         }
 
+        private static long ResolvePayloadUpdatedAtMs(string stableKey, bool trackLiveChange)
+        {
+            if (!trackLiveChange)
+            {
+                return UnixTime.NowMs();
+            }
+            if (LastLiveUpdatedAtMs == 0 || !string.Equals(LastLivePayloadKey, stableKey, StringComparison.Ordinal))
+            {
+                LastLivePayloadKey = stableKey;
+                LastLiveUpdatedAtMs = UnixTime.NowMs();
+            }
+            return LastLiveUpdatedAtMs;
+        }
+
         private static string BuildIdleJson(bool updateSummary)
         {
             return BuildIdleJson(updateSummary, false);
@@ -354,13 +377,14 @@ namespace Mando
                 LastLiveSummary = CreateEmptyLiveSummary();
                 LastLiveSummaryUtc = DateTime.UtcNow;
             }
-            return "{\"active\":false,\"keepHiveOpen\":" + (keepHiveOpen ? "true" : "false") +
-                   ",\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0,\"updatedAtMs\":" +
-                   UnixTime.NowMs().ToString(CultureInfo.InvariantCulture) +
-                   ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\",\"context\":0,\"contextLabel\":\"\",\"roundInput\":0,\"roundOutput\":0,\"roundTotal\":0,\"roundLabel\":\"0\",\"cacheHitPct\":0,\"steps\":0,\"roundSteps\":0,\"roundElapsedSec\":0,\"contextAlert\":\"none\",\"suggestNewChat\":false,\"contextAdvice\":\"Ventana saludable\"}" +
-                   ",\"quota\":{\"low\":false,\"pct\":100,\"model\":\"\",\"resetsAt\":\"\",\"resetsLocal\":\"\"}" +
-                   "," + BuildConfigJson() +
-                   ",\"agents\":[]}";
+            string head = "{\"active\":false,\"keepHiveOpen\":" + (keepHiveOpen ? "true" : "false") +
+                          ",\"mode\":\"idle\",\"title\":\"\",\"project\":\"\",\"count\":0";
+            string tail = ",\"tokens\":{\"total\":0,\"input\":0,\"output\":0,\"cache\":0,\"label\":\"0\",\"context\":0,\"contextLabel\":\"\",\"roundInput\":0,\"roundOutput\":0,\"roundTotal\":0,\"roundLabel\":\"0\",\"cacheHitPct\":0,\"steps\":0,\"roundSteps\":0,\"roundElapsedSec\":0,\"contextAlert\":\"none\",\"suggestNewChat\":false,\"contextAdvice\":\"Ventana saludable\"}" +
+                          ",\"quota\":{\"low\":false,\"pct\":100,\"model\":\"\",\"resetsAt\":\"\",\"resetsLocal\":\"\"}" +
+                          "," + BuildConfigJson() +
+                          ",\"agents\":[]}";
+            long updatedAt = ResolvePayloadUpdatedAtMs(head + tail, updateSummary);
+            return head + ",\"updatedAtMs\":" + updatedAt.ToString(CultureInfo.InvariantCulture) + tail;
         }
 
         private static void EvaluateContextHealth(long context, int steps, out string alert, out bool suggestNewChat, out string advice)
@@ -560,63 +584,68 @@ namespace Mando
                 LastLiveSummaryUtc = DateTime.UtcNow;
             }
 
-            StringBuilder sb = new StringBuilder(1120);
-            sb.Append("{");
-            sb.Append("\"active\":true,");
-            sb.Append("\"keepHiveOpen\":").Append(keepHiveOpen ? "true" : "false").Append(",");
-            sb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
-            sb.Append("\"title\":\"").Append(Program.Esc(title ?? "Antigravity")).Append("\",");
-            sb.Append("\"project\":\"").Append(Program.Esc(topProject ?? "")).Append("\",");
-            sb.Append("\"count\":").Append(agents.Count.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"updatedAtMs\":").Append(UnixTime.NowMs().ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"tokens\":{");
-            sb.Append("\"total\":").Append(totalTokens.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"input\":").Append(tokens.Input.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"output\":").Append(tokens.Output.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"cache\":").Append(tokens.Cache.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"label\":\"").Append(Program.Esc(primaryLabel)).Append("\",");
-            sb.Append("\"context\":").Append(tokens.Context.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"contextLabel\":\"").Append(Program.Esc(contextLabel)).Append("\",");
-            sb.Append("\"roundInput\":").Append(tokens.RoundInput.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"roundOutput\":").Append(tokens.RoundOutput.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"roundTotal\":").Append(tokens.RoundTotal.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"roundLabel\":\"").Append(Program.Esc(roundLabel)).Append("\",");
-            sb.Append("\"cacheHitPct\":").Append(tokens.CacheHitPct.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"steps\":").Append(tokens.Steps.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"roundSteps\":").Append(tokens.RoundSteps.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"roundElapsedSec\":").Append(tokens.RoundElapsedSec.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"contextAlert\":\"").Append(Program.Esc(contextAlert)).Append("\",");
-            sb.Append("\"suggestNewChat\":").Append(suggestNewChat ? "true" : "false").Append(",");
-            sb.Append("\"contextAdvice\":\"").Append(Program.Esc(contextAdvice)).Append("\"");
-            sb.Append("},");
-            sb.Append("\"quota\":{");
-            sb.Append("\"low\":").Append(quota.Low ? "true" : "false").Append(",");
-            sb.Append("\"pct\":").Append(quota.Pct.ToString(CultureInfo.InvariantCulture)).Append(",");
-            sb.Append("\"model\":\"").Append(Program.Esc(quota.Model ?? "")).Append("\",");
-            sb.Append("\"resetsAt\":\"").Append(Program.Esc(quota.ResetsAt ?? "")).Append("\",");
-            sb.Append("\"resetsLocal\":\"").Append(Program.Esc(quota.ResetsLocal ?? "")).Append("\"");
-            sb.Append("},");
-            sb.Append(BuildConfigJson()).Append(",");
-            sb.Append("\"agents\":[");
+            StringBuilder headSb = new StringBuilder(192);
+            headSb.Append("{");
+            headSb.Append("\"active\":true,");
+            headSb.Append("\"keepHiveOpen\":").Append(keepHiveOpen ? "true" : "false").Append(",");
+            headSb.Append("\"mode\":\"").Append(Program.Esc(mode)).Append("\",");
+            headSb.Append("\"title\":\"").Append(Program.Esc(title ?? "Antigravity")).Append("\",");
+            headSb.Append("\"project\":\"").Append(Program.Esc(topProject ?? "")).Append("\",");
+            headSb.Append("\"count\":").Append(agents.Count.ToString(CultureInfo.InvariantCulture));
+
+            StringBuilder tailSb = new StringBuilder(1024);
+            tailSb.Append(",\"tokens\":{");
+            tailSb.Append("\"total\":").Append(totalTokens.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"input\":").Append(tokens.Input.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"output\":").Append(tokens.Output.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"cache\":").Append(tokens.Cache.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"label\":\"").Append(Program.Esc(primaryLabel)).Append("\",");
+            tailSb.Append("\"context\":").Append(tokens.Context.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"contextLabel\":\"").Append(Program.Esc(contextLabel)).Append("\",");
+            tailSb.Append("\"roundInput\":").Append(tokens.RoundInput.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"roundOutput\":").Append(tokens.RoundOutput.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"roundTotal\":").Append(tokens.RoundTotal.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"roundLabel\":\"").Append(Program.Esc(roundLabel)).Append("\",");
+            tailSb.Append("\"cacheHitPct\":").Append(tokens.CacheHitPct.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"steps\":").Append(tokens.Steps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"roundSteps\":").Append(tokens.RoundSteps.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"roundElapsedSec\":").Append(tokens.RoundElapsedSec.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"contextAlert\":\"").Append(Program.Esc(contextAlert)).Append("\",");
+            tailSb.Append("\"suggestNewChat\":").Append(suggestNewChat ? "true" : "false").Append(",");
+            tailSb.Append("\"contextAdvice\":\"").Append(Program.Esc(contextAdvice)).Append("\"");
+            tailSb.Append("},");
+            tailSb.Append("\"quota\":{");
+            tailSb.Append("\"low\":").Append(quota.Low ? "true" : "false").Append(",");
+            tailSb.Append("\"pct\":").Append(quota.Pct.ToString(CultureInfo.InvariantCulture)).Append(",");
+            tailSb.Append("\"model\":\"").Append(Program.Esc(quota.Model ?? "")).Append("\",");
+            tailSb.Append("\"resetsAt\":\"").Append(Program.Esc(quota.ResetsAt ?? "")).Append("\",");
+            tailSb.Append("\"resetsLocal\":\"").Append(Program.Esc(quota.ResetsLocal ?? "")).Append("\"");
+            tailSb.Append("},");
+            tailSb.Append(BuildConfigJson()).Append(",");
+            tailSb.Append("\"agents\":[");
             for (int i = 0; i < agents.Count; i++)
             {
                 AgentInfo a = agents[i];
-                if (i > 0) sb.Append(",");
+                if (i > 0) tailSb.Append(",");
                 string rawNameOut = !string.IsNullOrEmpty(a.RawName)
                     ? a.RawName
                     : (string.Equals(a.Role, "queen", StringComparison.OrdinalIgnoreCase) ? "coordinator" : a.Name);
-                sb.Append("{");
-                sb.Append("\"id\":\"").Append(Program.Esc(a.Id)).Append("\",");
-                sb.Append("\"name\":\"").Append(Program.Esc(a.Name)).Append("\",");
-                sb.Append("\"rawName\":\"").Append(Program.Esc(rawNameOut)).Append("\",");
-                sb.Append("\"role\":\"").Append(Program.Esc(a.Role)).Append("\",");
-                sb.Append("\"action\":\"").Append(Program.Esc(a.Action)).Append("\",");
-                sb.Append("\"label\":\"").Append(Program.Esc(a.Label)).Append("\",");
-                sb.Append("\"model\":\"").Append(Program.Esc(a.Model)).Append("\"");
-                sb.Append("}");
+                tailSb.Append("{");
+                tailSb.Append("\"id\":\"").Append(Program.Esc(a.Id)).Append("\",");
+                tailSb.Append("\"name\":\"").Append(Program.Esc(a.Name)).Append("\",");
+                tailSb.Append("\"rawName\":\"").Append(Program.Esc(rawNameOut)).Append("\",");
+                tailSb.Append("\"role\":\"").Append(Program.Esc(a.Role)).Append("\",");
+                tailSb.Append("\"action\":\"").Append(Program.Esc(a.Action)).Append("\",");
+                tailSb.Append("\"label\":\"").Append(Program.Esc(a.Label)).Append("\",");
+                tailSb.Append("\"model\":\"").Append(Program.Esc(a.Model)).Append("\"");
+                tailSb.Append("}");
             }
-            sb.Append("]}");
-            return sb.ToString();
+            tailSb.Append("]}");
+
+            string headStr = headSb.ToString();
+            string tailStr = tailSb.ToString();
+            long updatedAt = ResolvePayloadUpdatedAtMs(headStr + tailStr, updateSummary);
+            return headStr + ",\"updatedAtMs\":" + updatedAt.ToString(CultureInfo.InvariantCulture) + tailStr;
         }
 
         private static string ScanLiveAgentsJson()
@@ -1030,7 +1059,7 @@ namespace Mando
                 DateTime tWrite;
                 try { tWrite = File.GetLastWriteTimeUtc(transPath); }
                 catch { continue; }
-                bool cHasRecentTask = HasRecentRunningTask(brainDir, convId, nowUtc);
+                bool cHasRecentTask = (tWrite >= nowUtc.AddHours(-2.0)) && HasRecentRunningTask(brainDir, convId, nowUtc);
                 if (tWrite < scanCutoff && !cHasRecentTask) continue;
 
                 TranscriptState ts = AnalyzeTranscriptTail(transPath, nowUtc, false, cHasRecentTask);
@@ -1534,9 +1563,9 @@ namespace Mando
             }
             else if (maybePlanner && string.Equals(lineType, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase))
             {
-                long inp = ExtractTopLevelJsonLong(line, "input_tokens");
-                long cache = ExtractTopLevelJsonLong(line, "cache_read_tokens");
-                long outp = ExtractTopLevelJsonLong(line, "output_tokens");
+                long inp = JsonMini.ExtractLong(line, "input_tokens", 0);
+                long cache = JsonMini.ExtractLong(line, "cache_read_tokens", 0);
+                long outp = JsonMini.ExtractLong(line, "output_tokens", 0);
                 if (inp > 0) entry.InputTokens += inp;
                 if (cache > 0) entry.CacheReadTokens += cache;
                 if (outp > 0) entry.OutputTokens += outp;
@@ -1758,74 +1787,6 @@ namespace Mando
             return m.ToString("0.0", CultureInfo.InvariantCulture) + "M";
         }
 
-        private static long ExtractTopLevelJsonLong(string jsonObj, string key)
-        {
-            if (string.IsNullOrEmpty(jsonObj) || string.IsNullOrEmpty(key)) return 0;
-            int len = jsonObj.Length;
-            int idx = 0;
-            while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
-            if (idx >= len || jsonObj[idx] != '{') return 0;
-            idx++;
-
-            while (idx < len)
-            {
-                while (idx < len && (char.IsWhiteSpace(jsonObj[idx]) || jsonObj[idx] == ',')) idx++;
-                if (idx >= len || jsonObj[idx] == '}') break;
-                if (jsonObj[idx] != '"') break;
-
-                int endKeyQuote;
-                string k = JsonMini.DecodeStringAt(jsonObj, idx, out endKeyQuote);
-                if (endKeyQuote < 0) break;
-                idx = endKeyQuote + 1;
-
-                while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
-                if (idx >= len || jsonObj[idx] != ':') break;
-                idx++;
-                while (idx < len && char.IsWhiteSpace(jsonObj[idx])) idx++;
-                if (idx >= len) break;
-
-                if (string.Equals(k, key, StringComparison.Ordinal))
-                {
-                    int start = idx;
-                    if (jsonObj[idx] == '-') idx++;
-                    while (idx < len && jsonObj[idx] >= '0' && jsonObj[idx] <= '9') idx++;
-                    if (idx == start || (idx == start + 1 && jsonObj[start] == '-')) return 0;
-                    long val;
-                    if (long.TryParse(jsonObj.Substring(start, idx - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out val))
-                    {
-                        return val;
-                    }
-                    return 0;
-                }
-
-                char vc = jsonObj[idx];
-                if (vc == '"')
-                {
-                    int endValQ;
-                    JsonMini.DecodeStringAt(jsonObj, idx, out endValQ);
-                    if (endValQ < 0) break;
-                    idx = endValQ + 1;
-                }
-                else if (vc == '{')
-                {
-                    int endObj = JsonMini.FindBalancedEnd(jsonObj, idx, '{', '}');
-                    if (endObj < 0) break;
-                    idx = endObj + 1;
-                }
-                else if (vc == '[')
-                {
-                    int endArr = JsonMini.FindBalancedEnd(jsonObj, idx, '[', ']');
-                    if (endArr < 0) break;
-                    idx = endArr + 1;
-                }
-                else
-                {
-                    while (idx < len && jsonObj[idx] != ',' && jsonObj[idx] != '}') idx++;
-                }
-            }
-            return 0;
-        }
-
         private static AgentInfo CloneAgentAsWorker(AgentInfo src)
         {
             AgentInfo copy = new AgentInfo();
@@ -1881,13 +1842,33 @@ namespace Mando
 
         private static void LoadAnnotationsMetadata(string annotationsDir, out Dictionary<string, string> convTitles, out HashSet<string> sideQuestionIds)
         {
+            DateTime nowUtc = DateTime.UtcNow;
+            if (LastAnnotationsScanUtc != DateTime.MinValue &&
+                (nowUtc - LastAnnotationsScanUtc).TotalSeconds < AnnotationsRefreshSeconds)
+            {
+                convTitles = CachedConvTitles;
+                sideQuestionIds = CachedSideQuestionIds;
+                return;
+            }
+            LastAnnotationsScanUtc = nowUtc;
+
             convTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             sideQuestionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(annotationsDir) || !Directory.Exists(annotationsDir)) return;
+            if (string.IsNullOrEmpty(annotationsDir) || !Directory.Exists(annotationsDir))
+            {
+                CachedConvTitles = convTitles;
+                CachedSideQuestionIds = sideQuestionIds;
+                return;
+            }
 
             string[] files;
             try { files = Directory.GetFiles(annotationsDir, "*.pbtxt"); }
-            catch { return; }
+            catch
+            {
+                CachedConvTitles = convTitles;
+                CachedSideQuestionIds = sideQuestionIds;
+                return;
+            }
 
             HashSet<string> seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < files.Length; i++)
@@ -1954,6 +1935,9 @@ namespace Mando
                     AnnotationFileCache.Remove(stale[i]);
                 }
             }
+
+            CachedConvTitles = convTitles;
+            CachedSideQuestionIds = sideQuestionIds;
         }
 
         private static string CleanAnnotationTitle(string raw)

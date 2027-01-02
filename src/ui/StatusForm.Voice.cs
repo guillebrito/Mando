@@ -25,6 +25,7 @@ namespace Mando
             public Label BadgeLbl;
             public Panel HeaderDiv;
             public List<VoiceCommandRow> Rows;
+            public string ShortName;
             public string TitleText;
             public string BadgeText;
             public bool WorksOffline;
@@ -33,6 +34,7 @@ namespace Mando
 
         private bool VoiceDirty = false;
         private bool SuppressVoiceEvents = false;
+        private int ActiveVoiceCategoryIndex = 0;
 
         private Panel VoiceRootTab;
         private Panel VoiceColumn;
@@ -44,36 +46,33 @@ namespace Mando
         private FlatButton VoiceSaveBtn;
         private Panel VoicePageDivider;
 
-        // Card 1: Activación en el celular
-        private CardPanel VoiceTriggersCard;
-        private Label VoiceTriggersHeadingLbl;
-        private Label VoiceFeedbackLbl;
+        // Section 1: Activación de voz (2-column compact grid, expanded by default)
+        private CollapsibleSection VoiceTriggersSection;
         private FlatToggle VoiceProxToggle;
         private Label VoiceProxDescLbl;
-        private Panel VoiceTriggersDiv2;
         private FlatToggle VoiceHotkeyToggle;
         private Label VoiceHotkeyDescLbl;
-        private Panel VoiceTriggersDiv3;
+        private Panel VoiceTriggersDiv1;
         private FlatToggle VoiceBtButtonToggle;
         private Label VoiceBtButtonDescLbl;
-        private Panel VoiceTriggersDiv5;
         private FlatToggle VoiceGamepadToggle;
         private Label VoiceGamepadDescLbl;
-        private Panel VoiceTriggersDiv4;
+        private Panel VoiceTriggersDiv2;
         private FlatToggle VoiceWhisperRamToggle;
         private Label VoiceWhisperRamDescLbl;
 
-        // Card 2: Guía completa de comandos de voz
-        private CardPanel VoiceGuideCard;
-        private Label VoiceGuideHeadingLbl;
-        private Label VoiceGuideSubLbl;
+        // Section 2: Guía de comandos de voz (collapsed by default, category pills + search)
+        private CollapsibleSection VoiceGuideSection;
         private FlatInputHost VoiceGuideSearchHost;
+        private Panel VoiceGuideSearchInner;
         private TextBox VoiceGuideSearchBox;
+        private Label VoiceGuideSearchCueLbl;
         private FlatButton VoiceGuideClearBtn;
+        private List<FlatButton> VoiceCatTabButtons = new List<FlatButton>();
+        private Panel VoiceGuideViewport;
         private Label VoiceGuideEmptyLbl;
         private List<VoiceCategoryBlock> VoiceCategories = new List<VoiceCategoryBlock>();
         private Label VoiceTipLbl;
-        private Panel VoiceBottomSpacer;
 
         private void BuildVoiceTab(Panel panel)
         {
@@ -82,10 +81,11 @@ namespace Mando
             VoiceRootTab.BackColor = Palette.Bg;
             VoiceRootTab.Padding = new Padding(0);
             VoiceCategories.Clear();
+            VoiceCatTabButtons.Clear();
 
             VoiceColumn = new Panel();
             VoiceColumn.Location = new Point(0, 0);
-            VoiceColumn.Size = new Size(840, 1200);
+            VoiceColumn.Size = new Size(820, 560);
             VoiceColumn.BackColor = Palette.Bg;
             VoiceRootTab.Controls.Add(VoiceColumn);
 
@@ -95,13 +95,13 @@ namespace Mando
             VoicePageTitleLbl.Font = DisplayFont;
             VoicePageTitleLbl.ForeColor = Palette.Text;
             VoicePageTitleLbl.BackColor = Palette.Bg;
-            VoicePageTitleLbl.Location = new Point(28, 18);
+            VoicePageTitleLbl.Location = new Point(20, 14);
             VoicePageTitleLbl.AutoSize = true;
             VoiceColumn.Controls.Add(VoicePageTitleLbl);
 
             VoicePageSubLbl = new Label();
-            VoicePageSubLbl.Text = "Activación rápida en el celular (es-AR) · IR, Clima y Fútbol funcionan incluso con la PC apagada.";
-            VoicePageSubLbl.Font = BodyFont;
+            VoicePageSubLbl.Text = "Activación rápida (es-AR) · IR, Clima y Fútbol funcionan incluso con la PC apagada.";
+            VoicePageSubLbl.Font = MetaFont;
             VoicePageSubLbl.ForeColor = Palette.Muted;
             VoicePageSubLbl.BackColor = Palette.Bg;
             VoicePageSubLbl.AutoSize = false;
@@ -122,186 +122,109 @@ namespace Mando
             VoicePageDivider.BackColor = Palette.Border;
             VoiceColumn.Controls.Add(VoicePageDivider);
 
-            // --- Card 1: Activación de voz ---
-            VoiceTriggersCard = new CardPanel();
-            VoiceTriggersCard.CornerRadius = Palette.CardRadius;
-            VoiceTriggersCard.BorderThickness = 1;
-            VoiceTriggersCard.BackColor = Palette.Card;
-            VoiceTriggersCard.FillColor = Palette.Card;
-            VoiceTriggersCard.BorderColor = Palette.Border;
-            VoiceColumn.Controls.Add(VoiceTriggersCard);
-
-            VoiceTriggersHeadingLbl = new Label();
-            VoiceTriggersHeadingLbl.Text = "Activación de voz";
-            VoiceTriggersHeadingLbl.Font = TitleFont;
-            VoiceTriggersHeadingLbl.ForeColor = Palette.Text;
-            VoiceTriggersHeadingLbl.BackColor = Palette.Card;
-            VoiceTriggersHeadingLbl.AutoSize = true;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersHeadingLbl);
-
-            VoiceFeedbackLbl = new Label();
-            VoiceFeedbackLbl.Text = "";
-            VoiceFeedbackLbl.Font = MetaFont;
-            VoiceFeedbackLbl.ForeColor = Palette.Muted;
-            VoiceFeedbackLbl.BackColor = Palette.Card;
-            VoiceFeedbackLbl.TextAlign = ContentAlignment.MiddleRight;
-            VoiceFeedbackLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceFeedbackLbl);
-
-            VoiceProxToggle = new FlatToggle();
-            VoiceProxToggle.LabelText = "Sensor de proximidad";
-            VoiceProxToggle.Font = BodyBoldFont;
-            VoiceProxToggle.ApplyPalette(Palette);
-            VoiceProxToggle.CheckedChanged += delegate
+            // --- Section 1: Activación de voz (2-column grid, 204px body) ---
+            VoiceTriggersSection = MakeCollapsibleSection(VoiceColumn, "Activación de voz", "", 204, true);
+            VoiceTriggersSection.ExpandedChanged += delegate
             {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
+                if (VoiceTriggersSection.Expanded && VoiceRootTab.ClientSize.Height < 664 && VoiceGuideSection != null && VoiceGuideSection.Expanded)
+                {
+                    VoiceGuideSection.SetExpandedSilent(false);
+                }
+                LayoutVoiceView();
             };
-            VoiceTriggersCard.Controls.Add(VoiceProxToggle);
 
-            VoiceProxDescLbl = new Label();
-            VoiceProxDescLbl.Text = "Pasá la mano cerca del celular (< 0.9 s) para activar el micrófono. Procesa la voz localmente en la PC con respaldo offline en el Mi A1.";
-            VoiceProxDescLbl.Font = MetaFont;
-            VoiceProxDescLbl.ForeColor = Palette.Muted;
-            VoiceProxDescLbl.BackColor = Palette.Card;
-            VoiceProxDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceProxDescLbl);
+            Panel tBody = VoiceTriggersSection.BodyPanel;
+
+            VoiceProxToggle = MakeVoiceToggle(tBody, "Sensor de proximidad");
+            VoiceProxDescLbl = MakeVoiceDesc(tBody, "Mano cerca del celular (< 0.9 s). Procesa en PC con respaldo offline.");
+
+            VoiceHotkeyToggle = MakeVoiceToggle(tBody, "Ctrl + RePág (PC)");
+            VoiceHotkeyDescLbl = MakeVoiceDesc(tBody, "Micrófono predeterminado de Windows solo durante el comando (0% reposo).");
+
+            VoiceTriggersDiv1 = new Panel();
+            VoiceTriggersDiv1.Height = 1;
+            VoiceTriggersDiv1.BackColor = Palette.Border;
+            tBody.Controls.Add(VoiceTriggersDiv1);
+
+            VoiceBtButtonToggle = MakeVoiceToggle(tBody, "Auriculares Bluetooth");
+            VoiceBtButtonDescLbl = MakeVoiceDesc(tBody, "Triple toque 'Anterior' en BT; abre su mic solo al hablar (mantiene audio HD).");
+
+            VoiceGamepadToggle = MakeVoiceToggle(tBody, "Joystick PlayStation");
+            VoiceGamepadDescLbl = MakeVoiceDesc(tBody, "Mantené Share + clic de touchpad (micrófono predeterminado de Windows).");
 
             VoiceTriggersDiv2 = new Panel();
             VoiceTriggersDiv2.Height = 1;
             VoiceTriggersDiv2.BackColor = Palette.Border;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv2);
+            tBody.Controls.Add(VoiceTriggersDiv2);
 
-            VoiceHotkeyToggle = new FlatToggle();
-            VoiceHotkeyToggle.LabelText = "Ctrl + RePág (PC · micrófono predeterminado)";
-            VoiceHotkeyToggle.Font = BodyBoldFont;
-            VoiceHotkeyToggle.ApplyPalette(Palette);
-            VoiceHotkeyToggle.CheckedChanged += delegate
+            VoiceWhisperRamToggle = MakeVoiceToggle(tBody, "Mantener Whisper cargado en memoria (respuesta instantánea)");
+            VoiceWhisperRamDescLbl = MakeVoiceDesc(tBody, "Listo en VRAM/RAM (0% en reposo) y se descarga al abrir juegos pesados. Desactivado: carga y libera por consulta.");
+
+            // --- Section 2: Guía de comandos de voz (collapsed by default, category pills + search) ---
+            VoiceGuideSection = MakeCollapsibleSection(
+                VoiceColumn,
+                "Guía de comandos de voz",
+                "7 categorías · Aire, TV, Apps, Web, Audio, Fútbol, PC/Cel",
+                252,
+                false
+            );
+            VoiceGuideSection.ExpandedChanged += delegate
             {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
+                if (VoiceGuideSection.Expanded && VoiceRootTab.ClientSize.Height < 664 && VoiceTriggersSection != null && VoiceTriggersSection.Expanded)
+                {
+                    VoiceTriggersSection.SetExpandedSilent(false);
+                }
+                LayoutVoiceView();
             };
-            VoiceTriggersCard.Controls.Add(VoiceHotkeyToggle);
 
-            VoiceHotkeyDescLbl = new Label();
-            VoiceHotkeyDescLbl.Text = "Abre el micrófono predeterminado de Windows solo durante el comando (procesamiento local offline en la PC, 0% en reposo).";
-            VoiceHotkeyDescLbl.Font = MetaFont;
-            VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
-            VoiceHotkeyDescLbl.BackColor = Palette.Card;
-            VoiceHotkeyDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceHotkeyDescLbl);
+            Panel gBody = VoiceGuideSection.BodyPanel;
 
-            VoiceTriggersDiv3 = new Panel();
-            VoiceTriggersDiv3.Height = 1;
-            VoiceTriggersDiv3.BackColor = Palette.Border;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv3);
+            // Search input with cue placeholder
+            VoiceGuideSearchHost = new FlatInputHost();
+            VoiceGuideSearchHost.Padding = new Padding(8, 5, 8, 5);
+            VoiceGuideSearchHost.ApplyPalette(Palette);
+            gBody.Controls.Add(VoiceGuideSearchHost);
 
-            VoiceBtButtonToggle = new FlatToggle();
-            VoiceBtButtonToggle.LabelText = "Triple toque en auriculares Bluetooth (Anterior · micrófono BT)";
-            VoiceBtButtonToggle.Font = BodyBoldFont;
-            VoiceBtButtonToggle.ApplyPalette(Palette);
-            VoiceBtButtonToggle.CheckedChanged += delegate
-            {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
-            };
-            VoiceTriggersCard.Controls.Add(VoiceBtButtonToggle);
-
-            VoiceBtButtonDescLbl = new Label();
-            VoiceBtButtonDescLbl.Text = "Intercepta 'Anterior' en auriculares BT conectados y abre su micrófono solo durante el comando para mantener audio HD en reposo.";
-            VoiceBtButtonDescLbl.Font = MetaFont;
-            VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
-            VoiceBtButtonDescLbl.BackColor = Palette.Card;
-            VoiceBtButtonDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceBtButtonDescLbl);
-
-            VoiceTriggersDiv5 = new Panel();
-            VoiceTriggersDiv5.Height = 1;
-            VoiceTriggersDiv5.BackColor = Palette.Border;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv5);
-
-            VoiceGamepadToggle = new FlatToggle();
-            VoiceGamepadToggle.LabelText = "Joystick PlayStation (Share + clic de touchpad)";
-            VoiceGamepadToggle.Font = BodyBoldFont;
-            VoiceGamepadToggle.ApplyPalette(Palette);
-            VoiceGamepadToggle.CheckedChanged += delegate
-            {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
-            };
-            VoiceTriggersCard.Controls.Add(VoiceGamepadToggle);
-
-            VoiceGamepadDescLbl = new Label();
-            VoiceGamepadDescLbl.Text = "Activá comandos de voz desde el joystick manteniendo Share y presionando el touchpad (usa el micrófono predeterminado de Windows).";
-            VoiceGamepadDescLbl.Font = MetaFont;
-            VoiceGamepadDescLbl.ForeColor = Palette.Muted;
-            VoiceGamepadDescLbl.BackColor = Palette.Card;
-            VoiceGamepadDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceGamepadDescLbl);
-
-            VoiceTriggersDiv4 = new Panel();
-            VoiceTriggersDiv4.Height = 1;
-            VoiceTriggersDiv4.BackColor = Palette.Border;
-            VoiceTriggersCard.Controls.Add(VoiceTriggersDiv4);
-
-            VoiceWhisperRamToggle = new FlatToggle();
-            VoiceWhisperRamToggle.LabelText = "Mantener Whisper cargado en memoria (respuesta instantánea)";
-            VoiceWhisperRamToggle.Font = BodyBoldFont;
-            VoiceWhisperRamToggle.ApplyPalette(Palette);
-            VoiceWhisperRamToggle.CheckedChanged += delegate
-            {
-                if (SuppressVoiceEvents) return;
-                SetVoiceDirty(true);
-            };
-            VoiceTriggersCard.Controls.Add(VoiceWhisperRamToggle);
-
-            VoiceWhisperRamDescLbl = new Label();
-            VoiceWhisperRamDescLbl.Text = "Mantiene el modelo listo en VRAM/RAM (0% uso en reposo) para responder al instante y se descarga automáticamente al abrir juegos pesados. Desactivado: se carga y libera en cada consulta.";
-            VoiceWhisperRamDescLbl.Font = MetaFont;
-            VoiceWhisperRamDescLbl.ForeColor = Palette.Muted;
-            VoiceWhisperRamDescLbl.BackColor = Palette.Card;
-            VoiceWhisperRamDescLbl.AutoSize = false;
-            VoiceTriggersCard.Controls.Add(VoiceWhisperRamDescLbl);
-
-            // --- Card 2: Guía completa de comandos de voz ---
-            VoiceGuideCard = new CardPanel();
-            VoiceGuideCard.CornerRadius = Palette.CardRadius;
-            VoiceGuideCard.BorderThickness = 1;
-            VoiceGuideCard.BackColor = Palette.Card;
-            VoiceGuideCard.FillColor = Palette.Card;
-            VoiceGuideCard.BorderColor = Palette.Border;
-            VoiceColumn.Controls.Add(VoiceGuideCard);
-
-            VoiceGuideHeadingLbl = new Label();
-            VoiceGuideHeadingLbl.Text = "Guía de comandos de voz";
-            VoiceGuideHeadingLbl.Font = TitleFont;
-            VoiceGuideHeadingLbl.ForeColor = Palette.Text;
-            VoiceGuideHeadingLbl.BackColor = Palette.Card;
-            VoiceGuideHeadingLbl.AutoSize = true;
-            VoiceGuideCard.Controls.Add(VoiceGuideHeadingLbl);
-
-            VoiceGuideSubLbl = new Label();
-            VoiceGuideSubLbl.Text = "Activá el micrófono desde el celular o con Ctrl + RePág en la PC y hablá en español argentino (es-AR).";
-            VoiceGuideSubLbl.Font = MetaFont;
-            VoiceGuideSubLbl.ForeColor = Palette.Muted;
-            VoiceGuideSubLbl.BackColor = Palette.Card;
-            VoiceGuideSubLbl.AutoSize = false;
-            VoiceGuideCard.Controls.Add(VoiceGuideSubLbl);
+            VoiceGuideSearchInner = new Panel();
+            VoiceGuideSearchInner.Dock = DockStyle.Fill;
+            VoiceGuideSearchInner.BackColor = Palette.Input;
 
             VoiceGuideSearchBox = new TextBox();
+            VoiceGuideSearchBox.Dock = DockStyle.Fill;
             VoiceGuideSearchBox.BorderStyle = BorderStyle.None;
+            VoiceGuideSearchBox.BackColor = Palette.Input;
+            VoiceGuideSearchBox.ForeColor = Palette.Text;
             VoiceGuideSearchBox.Font = BodyFont;
             VoiceGuideSearchBox.TextChanged += delegate
             {
+                UpdateVoiceSearchCue();
                 if (VoiceGuideClearBtn != null)
                 {
                     VoiceGuideClearBtn.Visible = !string.IsNullOrEmpty(VoiceGuideSearchBox.Text);
                 }
                 LayoutVoiceView();
             };
-            VoiceGuideSearchHost = MakeInputHost(VoiceGuideCard, VoiceGuideSearchBox, 20, 64, 300, 30);
+            VoiceGuideSearchBox.Enter += delegate { UpdateVoiceSearchCue(); };
+            VoiceGuideSearchBox.Leave += delegate { UpdateVoiceSearchCue(); };
 
-            VoiceGuideClearBtn = MakeFlatButton(VoiceGuideCard, "Limpiar", 328, 64, 78, 30, "ghost");
+            VoiceGuideSearchCueLbl = new Label();
+            VoiceGuideSearchCueLbl.Text = "Buscar comando (ej. aire, youtube, discord, bluetooth)...";
+            VoiceGuideSearchCueLbl.Font = MetaFont;
+            VoiceGuideSearchCueLbl.ForeColor = Palette.Muted;
+            VoiceGuideSearchCueLbl.BackColor = Palette.Input;
+            VoiceGuideSearchCueLbl.Dock = DockStyle.Fill;
+            VoiceGuideSearchCueLbl.TextAlign = ContentAlignment.MiddleLeft;
+            VoiceGuideSearchCueLbl.Cursor = Cursors.IBeam;
+            VoiceGuideSearchCueLbl.Click += delegate { VoiceGuideSearchBox.Focus(); };
+
+            VoiceGuideSearchInner.Controls.Add(VoiceGuideSearchBox);
+            VoiceGuideSearchInner.Controls.Add(VoiceGuideSearchCueLbl);
+            VoiceGuideSearchCueLbl.BringToFront();
+            VoiceGuideSearchHost.Controls.Add(VoiceGuideSearchInner);
+            VoiceGuideSearchHost.BindInput(VoiceGuideSearchBox);
+
+            VoiceGuideClearBtn = MakeFlatButton(gBody, "Limpiar", 328, 10, 72, 28, "ghost");
+            VoiceGuideClearBtn.Font = MetaBoldFont;
             VoiceGuideClearBtn.Visible = false;
             VoiceGuideClearBtn.Click += delegate
             {
@@ -309,10 +232,23 @@ namespace Mando
                 VoiceGuideSearchBox.Focus();
             };
 
-            VoiceGuideEmptyLbl = MakeMutedLabel(VoiceGuideCard, "No se encontraron comandos que coincidan con tu búsqueda.", 20, 108, 400, 22);
+            // Viewport holding active category card (or filtered search results with inner scroll if needed)
+            VoiceGuideViewport = new Panel();
+            VoiceGuideViewport.BackColor = Palette.Card;
+            VoiceGuideViewport.AutoScroll = true;
+            gBody.Controls.Add(VoiceGuideViewport);
+
+            VoiceGuideEmptyLbl = new Label();
+            VoiceGuideEmptyLbl.Text = "No se encontraron comandos que coincidan con tu búsqueda.";
+            VoiceGuideEmptyLbl.Font = MetaFont;
+            VoiceGuideEmptyLbl.ForeColor = Palette.Muted;
+            VoiceGuideEmptyLbl.BackColor = Palette.Card;
+            VoiceGuideEmptyLbl.TextAlign = ContentAlignment.MiddleCenter;
             VoiceGuideEmptyLbl.Visible = false;
+            VoiceGuideViewport.Controls.Add(VoiceGuideEmptyLbl);
 
             AddVoiceCategory(
+                "Aire",
                 "1. Aire Acondicionado",
                 "IR · Funciona sin PC",
                 true,
@@ -334,6 +270,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "TV",
                 "2. Televisión Philips",
                 "IR · Funciona sin PC",
                 true,
@@ -353,6 +290,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "Apps",
                 "3. Apps, Juegos y Botonera",
                 "Requiere PC",
                 false,
@@ -372,6 +310,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "Web",
                 "4. Búsquedas Web (Chrome · Monitor 2)",
                 "Requiere PC",
                 false,
@@ -389,6 +328,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "Audio",
                 "5. Audio, Música y Discord",
                 "Requiere PC",
                 false,
@@ -406,6 +346,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "Fútbol",
                 "6. Fútbol, Clima y Pantallas",
                 "Funciona sin PC",
                 true,
@@ -423,6 +364,7 @@ namespace Mando
             );
 
             AddVoiceCategory(
+                "PC / Cel",
                 "7. Celular y Energía PC",
                 "Confirmación 5 s",
                 false,
@@ -439,23 +381,95 @@ namespace Mando
                 }
             );
 
+            // Build category pill buttons
+            for (int i = 0; i < VoiceCategories.Count; i++)
+            {
+                int idx = i;
+                FlatButton tabBtn = new FlatButton();
+                tabBtn.Text = VoiceCategories[i].ShortName;
+                tabBtn.Font = (i == ActiveVoiceCategoryIndex) ? MetaBoldFont : MetaFont;
+                tabBtn.Variant = (i == ActiveVoiceCategoryIndex) ? "segmented-active" : "segmented";
+                tabBtn.ApplyPalette(Palette);
+                tabBtn.Click += delegate
+                {
+                    ActiveVoiceCategoryIndex = idx;
+                    if (VoiceGuideSearchBox != null && !string.IsNullOrEmpty(VoiceGuideSearchBox.Text))
+                    {
+                        VoiceGuideSearchBox.Text = "";
+                    }
+                    UpdateVoiceCategoryTabs();
+                    LayoutVoiceView();
+                };
+                gBody.Controls.Add(tabBtn);
+                VoiceCatTabButtons.Add(tabBtn);
+            }
+
             VoiceTipLbl = new Label();
-            VoiceTipLbl.Text = "Tip: los botones personalizados de Botonera se reconocen automáticamente diciendo \"Abrí <nombre>\" o \"Cerrá <nombre>\". Decir \"Abrí\" nunca cierra una app que ya esté abierta.";
+            VoiceTipLbl.Text = "Tip: los botones de Botonera se reconocen con \"Abrí <nombre>\" o \"Cerrá <nombre>\". \"Abrí\" nunca cierra una app abierta.";
             VoiceTipLbl.Font = MetaFont;
             VoiceTipLbl.ForeColor = Palette.Muted;
             VoiceTipLbl.BackColor = Palette.Card;
             VoiceTipLbl.AutoSize = false;
-            VoiceGuideCard.Controls.Add(VoiceTipLbl);
-
-            VoiceBottomSpacer = new Panel();
-            VoiceBottomSpacer.BackColor = Palette.Bg;
-            VoiceColumn.Controls.Add(VoiceBottomSpacer);
+            gBody.Controls.Add(VoiceTipLbl);
 
             VoiceRootTab.Resize += delegate { LayoutVoiceView(); };
+            UpdateVoiceCategoryTabs();
+            UpdateVoiceSearchCue();
             LayoutVoiceView();
         }
 
+        private FlatToggle MakeVoiceToggle(Control parent, string label)
+        {
+            FlatToggle t = new FlatToggle();
+            t.LabelText = label;
+            t.Font = BodyBoldFont;
+            t.ApplyPalette(Palette);
+            t.CheckedChanged += delegate
+            {
+                if (SuppressVoiceEvents) return;
+                SetVoiceDirty(true);
+            };
+            parent.Controls.Add(t);
+            return t;
+        }
+
+        private Label MakeVoiceDesc(Control parent, string text)
+        {
+            Label lbl = new Label();
+            lbl.Text = text;
+            lbl.Font = MetaFont;
+            lbl.ForeColor = Palette.Muted;
+            lbl.BackColor = Palette.Card;
+            lbl.AutoSize = false;
+            parent.Controls.Add(lbl);
+            return lbl;
+        }
+
+        private void UpdateVoiceSearchCue()
+        {
+            if (VoiceGuideSearchCueLbl == null || VoiceGuideSearchBox == null) return;
+            bool showCue = string.IsNullOrEmpty(VoiceGuideSearchBox.Text);
+            VoiceGuideSearchCueLbl.Visible = showCue;
+            if (showCue) VoiceGuideSearchCueLbl.BringToFront();
+            else VoiceGuideSearchBox.BringToFront();
+        }
+
+        private void UpdateVoiceCategoryTabs()
+        {
+            bool searching = (VoiceGuideSearchBox != null && !string.IsNullOrEmpty(VoiceGuideSearchBox.Text.Trim()));
+            for (int i = 0; i < VoiceCatTabButtons.Count; i++)
+            {
+                FlatButton b = VoiceCatTabButtons[i];
+                bool active = (!searching && i == ActiveVoiceCategoryIndex);
+                b.Variant = active ? "segmented-active" : "segmented";
+                b.Font = active ? MetaBoldFont : MetaFont;
+                b.ApplyPalette(Palette);
+                b.Invalidate();
+            }
+        }
+
         private void AddVoiceCategory(
+            string shortName,
             string title,
             string badgeText,
             bool worksOffline,
@@ -464,6 +478,7 @@ namespace Mando
             string[] examples)
         {
             VoiceCategoryBlock block = new VoiceCategoryBlock();
+            block.ShortName = shortName;
             block.TitleText = title;
             block.BadgeText = badgeText;
             block.WorksOffline = worksOffline;
@@ -481,7 +496,7 @@ namespace Mando
             box.BackColor = Palette.Elevated;
             box.FillColor = Palette.Elevated;
             box.BorderColor = Palette.Border;
-            VoiceGuideCard.Controls.Add(box);
+            VoiceGuideViewport.Controls.Add(box);
             block.Container = box;
 
             Panel accentBar = new Panel();
@@ -507,7 +522,6 @@ namespace Mando
             box.Controls.Add(badgeCard);
             block.BadgeCard = badgeCard;
 
-            // Real child Label inside CardPanel (CardPanel.OnPaint skips base.OnPaint)
             Label badgeLbl = new Label();
             badgeLbl.Text = badgeText;
             badgeLbl.Font = MetaBoldFont;
@@ -542,7 +556,7 @@ namespace Mando
 
                 Label exLbl = new Label();
                 exLbl.Text = row.ExamplesText;
-                exLbl.Font = BodyFont;
+                exLbl.Font = MetaFont;
                 exLbl.ForeColor = Palette.TextSecondary;
                 exLbl.BackColor = Palette.Elevated;
                 exLbl.AutoSize = false;
@@ -562,9 +576,9 @@ namespace Mando
             {
                 VoiceDirtyBar.Visible = dirty;
             }
-            if (VoiceFeedbackLbl != null && dirty)
+            if (VoiceTriggersSection != null && dirty)
             {
-                VoiceFeedbackLbl.Text = "Tenés cambios sin guardar.";
+                VoiceTriggersSection.SummaryText = "Cambios sin guardar";
             }
             SyncNavDirtyDots();
             LayoutVoiceView();
@@ -608,32 +622,22 @@ namespace Mando
 
         private void UpdateVoiceFeedbackSummary()
         {
-            if (VoiceFeedbackLbl == null) return;
+            if (VoiceTriggersSection == null) return;
             List<string> active = new List<string>();
             if (AppConfig.VoiceProximityEnabled) active.Add("Proximidad");
             if (AppConfig.VoiceHotkeyEnabled) active.Add("Ctrl+RePág");
-            if (AppConfig.VoiceBtButtonEnabled) active.Add("Auriculares BT");
+            if (AppConfig.VoiceBtButtonEnabled) active.Add("BT");
             if (AppConfig.VoiceGamepadEnabled) active.Add("Joystick");
-            if (active.Count == 0) VoiceFeedbackLbl.Text = "Activación por voz desactivada";
-            else if (active.Count == 1) VoiceFeedbackLbl.Text = "Activo: solo " + active[0];
-            else
-            {
-                string head = "";
-                for (int i = 0; i < active.Count - 1; i++)
-                {
-                    if (i > 0) head += ", ";
-                    head += active[i];
-                }
-                VoiceFeedbackLbl.Text = "Activos: " + head + " y " + active[active.Count - 1];
-            }
+            if (active.Count == 0) VoiceTriggersSection.SummaryText = "Activación desactivada";
+            else VoiceTriggersSection.SummaryText = "Activos: " + string.Join(", ", active.ToArray());
         }
 
         private void DiscardVoiceChanges()
         {
             LoadVoiceUi();
-            if (VoiceFeedbackLbl != null)
+            if (VoiceTriggersSection != null)
             {
-                VoiceFeedbackLbl.Text = "Cambios descartados.";
+                VoiceTriggersSection.SummaryText = "Cambios descartados";
             }
         }
 
@@ -654,140 +658,48 @@ namespace Mando
             AppConfig.InvalidateClientConfigCache();
             Program.InvalidateStatsCache();
             LoadVoiceUi();
-            if (VoiceFeedbackLbl != null)
+            if (VoiceTriggersSection != null)
             {
                 if (AppConfig.VoiceHotkeyEnabled && !Program.VoiceHotkeyOk)
                 {
-                    VoiceFeedbackLbl.Text = "Guardado · Ctrl+RePág ocupado en Windows";
+                    VoiceTriggersSection.SummaryText = "Guardado · Ctrl+RePág ocupado en Windows";
                 }
                 else
                 {
-                    VoiceFeedbackLbl.Text = "Guardado · se sincroniza con el celular";
+                    VoiceTriggersSection.SummaryText = "Guardado · sincronizado con celular";
                 }
             }
             return true;
         }
 
-        private void LayoutVoiceView()
+        private int LayoutVoiceCategoriesInViewport(int vpInnerW, bool hasSearch, string searchNorm, out int visibleCats)
         {
-            if (VoiceRootTab == null || VoiceColumn == null || VoiceTriggersCard == null || VoiceGuideCard == null) return;
+            int actionColW = 148;
+            int rowLeft = 14;
+            int cGap = 10;
+            int rightPad = 12;
+            int examplesColW = Math.Max(160, vpInnerW - rowLeft - actionColW - cGap - rightPad);
 
-            int pad = 28;
-            int availW = VoiceRootTab.ClientSize.Width;
-            int contentW = Math.Max(600, Math.Min(820, availW - pad * 2));
-            int colW = Math.Max(availW, pad * 2 + contentW);
-            int innerW = contentW - 40;
-
-            VoiceColumn.SuspendLayout();
-            try
+            int cy = 0;
+            visibleCats = 0;
+            for (int i = 0; i < VoiceCategories.Count; i++)
             {
-                // Header
-                VoicePageTitleLbl.Location = new Point(pad, 18);
-                bool dirtyVisible = (VoiceDirtyBar != null && VoiceDirtyBar.Visible);
-                if (VoiceDirtyBar != null)
+                VoiceCategoryBlock block = VoiceCategories[i];
+                bool showBlock;
+                if (!hasSearch)
                 {
-                    VoiceDirtyBar.Location = new Point(pad + contentW - VoiceDirtyBar.Width, 20);
-                }
-                int subW = dirtyVisible ? Math.Max(200, contentW - VoiceDirtyBar.Width - 16) : contentW;
-                int subH = MeasureWrappedHeight(VoicePageSubLbl.Text, BodyFont, subW);
-                VoicePageSubLbl.SetBounds(pad, 48, subW, subH);
-
-                int divY = Math.Max(74, 48 + subH + 10);
-                VoicePageDivider.SetBounds(pad, divY, contentW, 1);
-
-                // Card 1: Activación de voz
-                int triggersY = divY + 18;
-                VoiceTriggersHeadingLbl.Location = new Point(20, 14);
-                VoiceFeedbackLbl.SetBounds(Math.Max(240, contentW - 310), 17, 290, 18);
-
-                VoiceProxToggle.SetBounds(20, 48, innerW, 26);
-                int proxDescH = MeasureWrappedHeight(VoiceProxDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                VoiceProxDescLbl.SetBounds(67, 75, Math.Max(180, innerW - 47), proxDescH);
-
-                int tDiv2Y = 75 + proxDescH + 12;
-                VoiceTriggersDiv2.SetBounds(20, tDiv2Y, innerW, 1);
-
-                int hkY = tDiv2Y + 12;
-                VoiceHotkeyToggle.SetBounds(20, hkY, innerW, 26);
-                int hkDescH = MeasureWrappedHeight(VoiceHotkeyDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                VoiceHotkeyDescLbl.SetBounds(67, hkY + 27, Math.Max(180, innerW - 47), hkDescH);
-
-                int tDiv3Y = hkY + 27 + hkDescH + 12;
-                VoiceTriggersDiv3.SetBounds(20, tDiv3Y, innerW, 1);
-
-                int btY = tDiv3Y + 12;
-                VoiceBtButtonToggle.SetBounds(20, btY, innerW, 26);
-                int btDescH = MeasureWrappedHeight(VoiceBtButtonDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                VoiceBtButtonDescLbl.SetBounds(67, btY + 27, Math.Max(180, innerW - 47), btDescH);
-
-                int nextY = btY + 27 + btDescH;
-                if (VoiceTriggersDiv5 != null && VoiceGamepadToggle != null && VoiceGamepadDescLbl != null)
-                {
-                    int tDiv5Y = nextY + 12;
-                    VoiceTriggersDiv5.SetBounds(20, tDiv5Y, innerW, 1);
-
-                    int gpY = tDiv5Y + 12;
-                    VoiceGamepadToggle.SetBounds(20, gpY, innerW, 26);
-                    int gpDescH = MeasureWrappedHeight(VoiceGamepadDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                    VoiceGamepadDescLbl.SetBounds(67, gpY + 27, Math.Max(180, innerW - 47), gpDescH);
-                    nextY = gpY + 27 + gpDescH;
-                }
-
-                int triggersH;
-                if (VoiceTriggersDiv4 != null && VoiceWhisperRamToggle != null && VoiceWhisperRamDescLbl != null)
-                {
-                    int tDiv4Y = nextY + 12;
-                    VoiceTriggersDiv4.SetBounds(20, tDiv4Y, innerW, 1);
-
-                    int wrY = tDiv4Y + 12;
-                    VoiceWhisperRamToggle.SetBounds(20, wrY, innerW, 26);
-                    int wrDescH = MeasureWrappedHeight(VoiceWhisperRamDescLbl.Text, MetaFont, Math.Max(180, innerW - 47));
-                    VoiceWhisperRamDescLbl.SetBounds(67, wrY + 27, Math.Max(180, innerW - 47), wrDescH);
-                    triggersH = wrY + 27 + wrDescH + 18;
+                    showBlock = (i == ActiveVoiceCategoryIndex);
+                    for (int r = 0; r < block.Rows.Count; r++)
+                    {
+                        block.Rows[r].ActionLbl.Visible = showBlock;
+                        block.Rows[r].ExamplesLbl.Visible = showBlock;
+                    }
                 }
                 else
                 {
-                    triggersH = nextY + 18;
-                }
-                VoiceTriggersCard.SetBounds(pad, triggersY, contentW, triggersH);
-
-                // Card 2: Guía completa de comandos de voz
-                int guideY = triggersY + triggersH + 16;
-                VoiceGuideHeadingLbl.Location = new Point(20, 14);
-                int guideSubH = MeasureWrappedHeight(VoiceGuideSubLbl.Text, MetaFont, innerW);
-                VoiceGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
-
-                int catY = 40 + guideSubH + 10;
-                string searchNorm = (VoiceGuideSearchBox != null) ? NormalizeVoiceSearch(VoiceGuideSearchBox.Text) : "";
-                if (VoiceGuideSearchHost != null)
-                {
-                    bool hasQuery = !string.IsNullOrEmpty(searchNorm);
-                    int clearReserve = hasQuery ? 86 : 0;
-                    int searchW = Math.Max(180, innerW - clearReserve);
-                    VoiceGuideSearchHost.SetBounds(20, catY, searchW, 30);
-                    if (VoiceGuideClearBtn != null)
-                    {
-                        VoiceGuideClearBtn.Visible = hasQuery;
-                        VoiceGuideClearBtn.SetBounds(20 + searchW + 8, catY, 78, 30);
-                    }
-                    catY += 42;
-                }
-
-                int actionColW = 160;
-                int rowLeft = 18;
-                int colGap = 14;
-                int rightPad = 16;
-                int examplesColW = Math.Max(180, innerW - rowLeft - actionColW - colGap - rightPad);
-
-                int visibleCats = 0;
-                bool hasSearch = !string.IsNullOrEmpty(searchNorm);
-                for (int i = 0; i < VoiceCategories.Count; i++)
-                {
-                    VoiceCategoryBlock block = VoiceCategories[i];
-                    bool catMatch = !hasSearch ||
+                    bool catMatch =
                         NormalizeVoiceSearch(block.TitleText).Contains(searchNorm) ||
                         NormalizeVoiceSearch(block.BadgeText).Contains(searchNorm);
-
                     int matchingRows = 0;
                     for (int r = 0; r < block.Rows.Count; r++)
                     {
@@ -799,61 +711,176 @@ namespace Mando
                         row.ExamplesLbl.Visible = rowShow;
                         if (rowShow) matchingRows++;
                     }
-
-                    bool showBlock = (matchingRows > 0);
-                    block.Container.Visible = showBlock;
-                    if (!showBlock) continue;
-                    visibleCats++;
-
-                    Size badgeTextSize = TextRenderer.MeasureText(block.BadgeText, MetaBoldFont);
-                    int badgeW = Math.Max(92, Math.Min(178, badgeTextSize.Width + 20));
-                    int badgeH = 22;
-
-                    block.TitleLbl.Location = new Point(rowLeft, 11);
-                    block.BadgeCard.SetBounds(innerW - rightPad - badgeW, 9, badgeW, badgeH);
-                    block.BadgeLbl.SetBounds(4, 2, badgeW - 8, badgeH - 4);
-                    block.HeaderDiv.SetBounds(rowLeft, 38, innerW - rowLeft - rightPad, 1);
-
-                    int ry = 48;
-                    for (int r = 0; r < block.Rows.Count; r++)
-                    {
-                        VoiceCommandRow row = block.Rows[r];
-                        if (!row.ActionLbl.Visible) continue;
-                        int actH = MeasureWrappedHeight(row.ActionText, MetaBoldFont, actionColW);
-                        int exH = MeasureWrappedHeight(row.ExamplesText, BodyFont, examplesColW);
-                        int rowH = Math.Max(20, Math.Max(actH, exH));
-
-                        row.ActionLbl.SetBounds(rowLeft, ry + 1, actionColW, rowH);
-                        row.ExamplesLbl.SetBounds(rowLeft + actionColW + colGap, ry, examplesColW, rowH);
-                        ry += rowH + 8;
-                    }
-
-                    int boxH = ry + 6;
-                    block.AccentBar.SetBounds(1, 1, 3, boxH - 2);
-                    block.Container.SetBounds(20, catY, innerW, boxH);
-                    catY += boxH + 12;
+                    showBlock = (matchingRows > 0);
                 }
 
-                if (VoiceGuideEmptyLbl != null)
+                block.Container.Visible = showBlock;
+                if (!showBlock) continue;
+                visibleCats++;
+
+                Size badgeTextSize = TextRenderer.MeasureText(block.BadgeText, MetaBoldFont);
+                int badgeW = Math.Max(88, Math.Min(164, badgeTextSize.Width + 18));
+                int badgeH = 20;
+
+                block.TitleLbl.Location = new Point(rowLeft, 8);
+                block.BadgeCard.SetBounds(vpInnerW - rightPad - badgeW, 7, badgeW, badgeH);
+                block.BadgeLbl.SetBounds(4, 1, badgeW - 8, badgeH - 2);
+                block.HeaderDiv.SetBounds(rowLeft, 31, vpInnerW - rowLeft - rightPad, 1);
+
+                int ry = 37;
+                for (int r = 0; r < block.Rows.Count; r++)
                 {
-                    VoiceGuideEmptyLbl.Visible = (visibleCats == 0);
-                    if (visibleCats == 0)
-                    {
-                        VoiceGuideEmptyLbl.SetBounds(20, catY + 4, innerW, 24);
-                        catY += 36;
-                    }
+                    VoiceCommandRow row = block.Rows[r];
+                    if (!row.ActionLbl.Visible) continue;
+                    int actH = MeasureWrappedHeight(row.ActionText, MetaBoldFont, actionColW);
+                    int exH = MeasureWrappedHeight(row.ExamplesText, MetaFont, examplesColW);
+                    int rowH = Math.Max(18, Math.Max(actH, exH));
+
+                    row.ActionLbl.SetBounds(rowLeft, ry, actionColW, rowH);
+                    row.ExamplesLbl.SetBounds(rowLeft + actionColW + cGap, ry, examplesColW, rowH);
+                    ry += rowH + 4;
                 }
 
-                int tipH = MeasureWrappedHeight(VoiceTipLbl.Text, MetaFont, innerW);
-                VoiceTipLbl.SetBounds(20, catY + 2, innerW, tipH);
+                int boxH = ry + 5;
+                block.AccentBar.SetBounds(1, 1, 3, boxH - 2);
+                block.Container.SetBounds(0, cy, vpInnerW, boxH);
+                cy += boxH + 8;
+            }
+            return cy;
+        }
 
-                int guideH = catY + 2 + tipH + 16;
-                VoiceGuideCard.SetBounds(pad, guideY, contentW, guideH);
+        private void LayoutVoiceView()
+        {
+            if (VoiceRootTab == null || VoiceColumn == null || VoiceTriggersSection == null || VoiceGuideSection == null) return;
 
-                int bottomY = guideY + guideH + 16;
-                VoiceBottomSpacer.SetBounds(pad, bottomY, 10, 12);
+            if (VoiceRootTab.ClientSize.Height > 0 && VoiceRootTab.ClientSize.Height < 668 && VoiceTriggersSection.Expanded && VoiceGuideSection.Expanded)
+            {
+                VoiceGuideSection.SetExpandedSilent(false);
+            }
 
-                int totalH = bottomY + 20;
+            int pad = 20;
+            int availW = VoiceRootTab.ClientSize.Width;
+            int contentW = Math.Max(640, Math.Min(860, availW - pad * 2));
+            int colW = Math.Max(availW, pad * 2 + contentW);
+            int secInnerW = contentW - 30;
+
+            VoiceColumn.SuspendLayout();
+            try
+            {
+                // Header
+                VoicePageTitleLbl.Location = new Point(pad, 8);
+                bool dirtyVisible = (VoiceDirtyBar != null && VoiceDirtyBar.Visible);
+                if (VoiceDirtyBar != null)
+                {
+                    VoiceDirtyBar.Location = new Point(pad + contentW - VoiceDirtyBar.Width, 14);
+                }
+                int subY = Math.Max(42, 8 + VoicePageTitleLbl.PreferredHeight + 1);
+                int subW = dirtyVisible ? Math.Max(200, contentW - VoiceDirtyBar.Width - 12) : contentW;
+                VoicePageSubLbl.SetBounds(pad, subY, subW, 18);
+                int divY = subY + 21;
+                VoicePageDivider.SetBounds(pad, divY, contentW, 1);
+
+                // Section 1: Activación de voz (2-column balanced grid)
+                int triggersY = divY + 10;
+                int colGap = 18;
+                int halfW = Math.Max(220, (secInnerW - colGap) / 2);
+                int leftX = 14;
+                int rightX = leftX + halfW + colGap;
+
+                VoiceProxToggle.SetBounds(leftX, 10, halfW, 24);
+                VoiceProxDescLbl.SetBounds(leftX + 46, 35, Math.Max(140, halfW - 46), 30);
+
+                VoiceHotkeyToggle.SetBounds(rightX, 10, halfW, 24);
+                VoiceHotkeyDescLbl.SetBounds(rightX + 46, 35, Math.Max(140, halfW - 46), 30);
+
+                VoiceTriggersDiv1.SetBounds(leftX, 70, secInnerW, 1);
+
+                VoiceBtButtonToggle.SetBounds(leftX, 78, halfW, 24);
+                VoiceBtButtonDescLbl.SetBounds(leftX + 46, 103, Math.Max(140, halfW - 46), 30);
+
+                VoiceGamepadToggle.SetBounds(rightX, 78, halfW, 24);
+                VoiceGamepadDescLbl.SetBounds(rightX + 46, 103, Math.Max(140, halfW - 46), 30);
+
+                VoiceTriggersDiv2.SetBounds(leftX, 138, secInnerW, 1);
+
+                VoiceWhisperRamToggle.SetBounds(leftX, 146, secInnerW, 24);
+                VoiceWhisperRamDescLbl.SetBounds(leftX + 46, 171, Math.Max(200, secInnerW - 46), 28);
+
+                VoiceTriggersSection.BodyHeight = 204;
+                int triggersH = VoiceTriggersSection.GetPreferredHeight();
+                VoiceTriggersSection.SetBounds(pad, triggersY, contentW, triggersH);
+
+                // Section 2: Guía de comandos (search + 7 category pills + active category card)
+                int guideY = triggersY + triggersH + 10;
+                string searchNorm = (VoiceGuideSearchBox != null) ? NormalizeVoiceSearch(VoiceGuideSearchBox.Text) : "";
+                bool hasSearch = !string.IsNullOrEmpty(searchNorm);
+                UpdateVoiceCategoryTabs();
+
+                int clearReserve = hasSearch ? 78 : 0;
+                int searchW = Math.Max(180, secInnerW - clearReserve);
+                VoiceGuideSearchHost.SetBounds(leftX, 10, searchW, 28);
+                if (VoiceGuideClearBtn != null)
+                {
+                    VoiceGuideClearBtn.Visible = hasSearch;
+                    VoiceGuideClearBtn.SetBounds(leftX + searchW + 6, 10, 72, 28);
+                }
+
+                // 7 category pills in 1 row
+                int catCount = VoiceCatTabButtons.Count;
+                int tabGap = 5;
+                int tabW = catCount > 0 ? Math.Max(60, (secInnerW - tabGap * (catCount - 1)) / catCount) : 80;
+                for (int i = 0; i < catCount; i++)
+                {
+                    int w = (i == catCount - 1) ? (secInnerW - (tabW + tabGap) * (catCount - 1)) : tabW;
+                    VoiceCatTabButtons[i].SetBounds(leftX + i * (tabW + tabGap), 44, w, 26);
+                }
+
+                // Viewport height adapts when triggers are collapsed
+                int viewportH = VoiceTriggersSection.Expanded ? 168 : 260;
+                VoiceGuideViewport.SetBounds(leftX, 76, secInnerW, viewportH);
+
+                int scrollReserve = SystemInformation.VerticalScrollBarWidth + 4;
+                int vpInnerW = hasSearch ? Math.Max(240, secInnerW - scrollReserve) : Math.Max(240, secInnerW - 2);
+                int visibleCats;
+
+                int cy = 0;
+                VoiceGuideViewport.SuspendLayout();
+                try
+                {
+                    cy = LayoutVoiceCategoriesInViewport(vpInnerW, hasSearch, searchNorm, out visibleCats);
+                    if (!hasSearch && cy > viewportH)
+                    {
+                        vpInnerW = Math.Max(240, secInnerW - scrollReserve);
+                        cy = LayoutVoiceCategoriesInViewport(vpInnerW, hasSearch, searchNorm, out visibleCats);
+                    }
+
+                    if (VoiceGuideEmptyLbl != null)
+                    {
+                        VoiceGuideEmptyLbl.Visible = (visibleCats == 0);
+                        if (visibleCats == 0)
+                        {
+                            VoiceGuideEmptyLbl.SetBounds(0, 20, vpInnerW, 32);
+                        }
+                    }
+                    if (!hasSearch && cy <= viewportH)
+                    {
+                        if (VoiceGuideViewport.AutoScrollPosition.Y != 0) VoiceGuideViewport.AutoScrollPosition = new Point(0, 0);
+                    }
+                }
+                finally
+                {
+                    VoiceGuideViewport.ResumeLayout(true);
+                }
+                SyncTabScrollReset(VoiceGuideViewport, cy);
+
+                int tipY = 76 + viewportH + 6;
+                VoiceTipLbl.SetBounds(leftX, tipY, secInnerW, 18);
+
+                VoiceGuideSection.BodyHeight = tipY + 24;
+                int guideH = VoiceGuideSection.GetPreferredHeight();
+                VoiceGuideSection.SetBounds(pad, guideY, contentW, guideH);
+
+                int totalH = guideY + guideH + 12;
                 if (VoiceColumn.Width != colW || VoiceColumn.Height != totalH)
                 {
                     VoiceColumn.Size = new Size(colW, totalH);
@@ -861,8 +888,9 @@ namespace Mando
             }
             finally
             {
-                VoiceColumn.ResumeLayout(false);
+                VoiceColumn.ResumeLayout(true);
             }
+            SyncTabScrollReset(VoiceRootTab, VoiceColumn.Height);
         }
 
         private void ApplyVoiceTheme()
@@ -882,7 +910,6 @@ namespace Mando
                 VoicePageSubLbl.BackColor = Palette.Bg;
             }
             if (VoicePageDivider != null) VoicePageDivider.BackColor = Palette.Border;
-            if (VoiceBottomSpacer != null) VoiceBottomSpacer.BackColor = Palette.Bg;
 
             if (VoiceDirtyBar != null)
             {
@@ -898,87 +925,29 @@ namespace Mando
                 VoiceDirtyBar.Invalidate();
             }
 
-            if (VoiceTriggersCard != null)
-            {
-                VoiceTriggersCard.BackColor = Palette.Card;
-                VoiceTriggersCard.FillColor = Palette.Card;
-                VoiceTriggersCard.BorderColor = Palette.Border;
-                VoiceTriggersCard.CornerRadius = Palette.CardRadius;
-                VoiceTriggersCard.Invalidate();
-            }
-            if (VoiceTriggersHeadingLbl != null)
-            {
-                VoiceTriggersHeadingLbl.ForeColor = Palette.Text;
-                VoiceTriggersHeadingLbl.BackColor = Palette.Card;
-            }
-            if (VoiceFeedbackLbl != null)
-            {
-                VoiceFeedbackLbl.ForeColor = Palette.Muted;
-                VoiceFeedbackLbl.BackColor = Palette.Card;
-            }
+            if (VoiceTriggersSection != null) VoiceTriggersSection.ApplyPalette(Palette);
             if (VoiceProxToggle != null) VoiceProxToggle.ApplyPalette(Palette);
-            if (VoiceProxDescLbl != null)
-            {
-                VoiceProxDescLbl.ForeColor = Palette.Muted;
-                VoiceProxDescLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTriggersDiv2 != null) VoiceTriggersDiv2.BackColor = Palette.Border;
+            if (VoiceProxDescLbl != null) { VoiceProxDescLbl.ForeColor = Palette.Muted; VoiceProxDescLbl.BackColor = Palette.Card; }
             if (VoiceHotkeyToggle != null) VoiceHotkeyToggle.ApplyPalette(Palette);
-            if (VoiceHotkeyDescLbl != null)
-            {
-                VoiceHotkeyDescLbl.ForeColor = Palette.Muted;
-                VoiceHotkeyDescLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTriggersDiv3 != null) VoiceTriggersDiv3.BackColor = Palette.Border;
+            if (VoiceHotkeyDescLbl != null) { VoiceHotkeyDescLbl.ForeColor = Palette.Muted; VoiceHotkeyDescLbl.BackColor = Palette.Card; }
+            if (VoiceTriggersDiv1 != null) VoiceTriggersDiv1.BackColor = Palette.Border;
             if (VoiceBtButtonToggle != null) VoiceBtButtonToggle.ApplyPalette(Palette);
-            if (VoiceBtButtonDescLbl != null)
-            {
-                VoiceBtButtonDescLbl.ForeColor = Palette.Muted;
-                VoiceBtButtonDescLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTriggersDiv5 != null) VoiceTriggersDiv5.BackColor = Palette.Border;
+            if (VoiceBtButtonDescLbl != null) { VoiceBtButtonDescLbl.ForeColor = Palette.Muted; VoiceBtButtonDescLbl.BackColor = Palette.Card; }
             if (VoiceGamepadToggle != null) VoiceGamepadToggle.ApplyPalette(Palette);
-            if (VoiceGamepadDescLbl != null)
-            {
-                VoiceGamepadDescLbl.ForeColor = Palette.Muted;
-                VoiceGamepadDescLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTriggersDiv4 != null) VoiceTriggersDiv4.BackColor = Palette.Border;
+            if (VoiceGamepadDescLbl != null) { VoiceGamepadDescLbl.ForeColor = Palette.Muted; VoiceGamepadDescLbl.BackColor = Palette.Card; }
+            if (VoiceTriggersDiv2 != null) VoiceTriggersDiv2.BackColor = Palette.Border;
             if (VoiceWhisperRamToggle != null) VoiceWhisperRamToggle.ApplyPalette(Palette);
-            if (VoiceWhisperRamDescLbl != null)
-            {
-                VoiceWhisperRamDescLbl.ForeColor = Palette.Muted;
-                VoiceWhisperRamDescLbl.BackColor = Palette.Card;
-            }
+            if (VoiceWhisperRamDescLbl != null) { VoiceWhisperRamDescLbl.ForeColor = Palette.Muted; VoiceWhisperRamDescLbl.BackColor = Palette.Card; }
 
-            if (VoiceGuideCard != null)
-            {
-                VoiceGuideCard.BackColor = Palette.Card;
-                VoiceGuideCard.FillColor = Palette.Card;
-                VoiceGuideCard.BorderColor = Palette.Border;
-                VoiceGuideCard.CornerRadius = Palette.CardRadius;
-                VoiceGuideCard.Invalidate();
-            }
-            if (VoiceGuideHeadingLbl != null)
-            {
-                VoiceGuideHeadingLbl.ForeColor = Palette.Text;
-                VoiceGuideHeadingLbl.BackColor = Palette.Card;
-            }
-            if (VoiceGuideSubLbl != null)
-            {
-                VoiceGuideSubLbl.ForeColor = Palette.Muted;
-                VoiceGuideSubLbl.BackColor = Palette.Card;
-            }
-            if (VoiceGuideEmptyLbl != null)
-            {
-                VoiceGuideEmptyLbl.ForeColor = Palette.Muted;
-                VoiceGuideEmptyLbl.BackColor = Palette.Card;
-            }
-            if (VoiceTipLbl != null)
-            {
-                VoiceTipLbl.ForeColor = Palette.Muted;
-                VoiceTipLbl.BackColor = Palette.Card;
-            }
+            if (VoiceGuideSection != null) VoiceGuideSection.ApplyPalette(Palette);
+            if (VoiceGuideSearchHost != null) VoiceGuideSearchHost.ApplyPalette(Palette);
+            if (VoiceGuideSearchInner != null) VoiceGuideSearchInner.BackColor = Palette.Input;
+            if (VoiceGuideSearchBox != null) { VoiceGuideSearchBox.BackColor = Palette.Input; VoiceGuideSearchBox.ForeColor = Palette.Text; }
+            if (VoiceGuideSearchCueLbl != null) { VoiceGuideSearchCueLbl.BackColor = Palette.Input; VoiceGuideSearchCueLbl.ForeColor = Palette.Muted; }
+            if (VoiceGuideViewport != null) VoiceGuideViewport.BackColor = Palette.Card;
+            if (VoiceGuideEmptyLbl != null) { VoiceGuideEmptyLbl.ForeColor = Palette.Muted; VoiceGuideEmptyLbl.BackColor = Palette.Card; }
+            if (VoiceTipLbl != null) { VoiceTipLbl.ForeColor = Palette.Muted; VoiceTipLbl.BackColor = Palette.Card; }
+            UpdateVoiceCategoryTabs();
 
             for (int i = 0; i < VoiceCategories.Count; i++)
             {
@@ -995,7 +964,6 @@ namespace Mando
                 block.Container.Invalidate();
 
                 if (block.AccentBar != null) block.AccentBar.BackColor = accentBarColor;
-
                 block.TitleLbl.ForeColor = Palette.Text;
                 block.TitleLbl.BackColor = Palette.Elevated;
 
@@ -1011,7 +979,6 @@ namespace Mando
                     block.BadgeLbl.ForeColor = badgeFg;
                     block.BadgeLbl.BackColor = badgeBg;
                 }
-
                 if (block.HeaderDiv != null) block.HeaderDiv.BackColor = Palette.Border;
 
                 for (int r = 0; r < block.Rows.Count; r++)

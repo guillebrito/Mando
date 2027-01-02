@@ -33,6 +33,7 @@ namespace Mando
 
         // Theme tracking collections
         private List<CardPanel> Cards = new List<CardPanel>();
+        private List<CollapsibleSection> CollapsibleSections = new List<CollapsibleSection>();
         private List<Panel> DividerPanels = new List<Panel>();
         private List<Label> HeadingLabels = new List<Label>();
         private List<Label> MutedLabels = new List<Label>();
@@ -42,6 +43,7 @@ namespace Mando
         private List<FlatInputHost> InputHosts = new List<FlatInputHost>();
         private List<Control> InputControls = new List<Control>();
         private List<Panel> InputBorders = new List<Panel>();
+        private ToolTip SharedToolTip;
 
         // View 0: Estado y conexión
         private Label StatusPageTitleLbl;
@@ -63,6 +65,7 @@ namespace Mando
         private Label SleepSecLbl;
         private FlatInputHost SleepSecHost;
         private NumericUpDown SleepSecInput;
+        private Label SleepSecHintLbl;
         private FlatButton ReapplyUsbBtn;
 
         private CardPanel ThemeCard;
@@ -70,10 +73,11 @@ namespace Mando
         private FlatButton ThemeSlateBtn;
         private FlatButton ThemeMossBtn;
         private FlatButton ThemeStealthBtn;
-        private Panel StatusBottomSpacer;
 
         private bool LastConnOk = true;
         private Color StatusDotColor;
+        private int LastSyncedDemoEnabled = -1;
+        private bool WasMinimized = false;
 
         private System.Windows.Forms.Timer RefreshTimer;
         private System.Windows.Forms.Timer SleepSaveTimer;
@@ -81,6 +85,7 @@ namespace Mando
         private int RefreshInFlight = 0;
         private string PrimaryUrl = "";
         private Rectangle LastNormalBounds = Rectangle.Empty;
+        private Size LastNormalClientSize = Size.Empty;
 
         // Strict 4 font sizes / 2 weights (disposed in Dispose)
         private Font DisplayFont;   // 15pt Bold   (page headers)
@@ -101,14 +106,18 @@ namespace Mando
             SelectedCityLon = AppConfig.WeatherLon;
 
             InitFonts();
+            SharedToolTip = new ToolTip();
+            SharedToolTip.AutoPopDelay = 6000;
+            SharedToolTip.InitialDelay = 450;
+            SharedToolTip.ReshowDelay = 200;
 
             this.Icon = icon;
             this.Text = "Mando Desktop — Panel de Control";
             this.AutoScaleMode = AutoScaleMode.Dpi;
-            int initW = Math.Max(920, AppConfig.WindowWidth);
+            int initW = Math.Max(940, AppConfig.WindowWidth);
             int initH = Math.Max(620, AppConfig.WindowHeight);
             this.ClientSize = new Size(initW, initH);
-            this.MinimumSize = new Size(920, 620);
+            this.MinimumSize = new Size(940, 640);
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.MaximizeBox = true;
             if (AppConfig.WindowX >= -2000 && AppConfig.WindowY >= -2000 && IsLocationOnAnyScreen(AppConfig.WindowX, AppConfig.WindowY, initW, initH))
@@ -150,11 +159,13 @@ namespace Mando
             SyncNavDirtyDots();
 
             LastNormalBounds = this.Bounds;
+            LastNormalClientSize = this.ClientSize;
             this.Move += delegate
             {
                 if (this.WindowState == FormWindowState.Normal && this.Visible)
                 {
                     LastNormalBounds = this.Bounds;
+                    LastNormalClientSize = this.ClientSize;
                 }
             };
             this.ResizeEnd += delegate
@@ -162,6 +173,7 @@ namespace Mando
                 if (this.WindowState == FormWindowState.Normal && this.Visible)
                 {
                     LastNormalBounds = this.Bounds;
+                    LastNormalClientSize = this.ClientSize;
                 }
             };
 
@@ -169,7 +181,7 @@ namespace Mando
             RefreshTimer.Interval = 2000;
             RefreshTimer.Tick += delegate
             {
-                if (!this.Visible || this.IsDisposed || this.Disposing)
+                if (!IsUiActiveForPolling())
                 {
                     RefreshTimer.Stop();
                     return;
@@ -221,17 +233,11 @@ namespace Mando
                 if (this.IsDisposed || this.Disposing) return;
                 bool isMax = (this.WindowState == FormWindowState.Maximized);
                 Rectangle norm = (this.WindowState == FormWindowState.Normal) ? this.Bounds : LastNormalBounds;
+                Size normClient = (this.WindowState == FormWindowState.Normal) ? this.ClientSize : LastNormalClientSize;
                 int saveX = (norm.Width > 0 && norm.Height > 0) ? norm.X : AppConfig.WindowX;
                 int saveY = (norm.Width > 0 && norm.Height > 0) ? norm.Y : AppConfig.WindowY;
-                int saveW = (norm.Width > 0) ? Math.Max(920, this.ClientSize.Width) : AppConfig.WindowWidth;
-                int saveH = (norm.Height > 0) ? Math.Max(620, this.ClientSize.Height) : AppConfig.WindowHeight;
-                if (this.WindowState != FormWindowState.Normal && norm.Width > 0 && norm.Height > 0)
-                {
-                    Size frame = SystemInformation.FrameBorderSize;
-                    int capH = SystemInformation.CaptionHeight;
-                    saveW = Math.Max(920, norm.Width - frame.Width * 2);
-                    saveH = Math.Max(620, norm.Height - frame.Height * 2 - capH);
-                }
+                int saveW = (normClient.Width > 0) ? Math.Max(940, normClient.Width) : AppConfig.WindowWidth;
+                int saveH = (normClient.Height > 0) ? Math.Max(620, normClient.Height) : AppConfig.WindowHeight;
                 int saveTab = (ActiveTopTab >= 0 && ActiveTopTab <= 7) ? ActiveTopTab : 0;
 
                 bool changed =
@@ -263,22 +269,47 @@ namespace Mando
             }
         }
 
+        private bool IsUiActiveForPolling()
+        {
+            return !this.IsDisposed && !this.Disposing && this.Visible && this.WindowState != FormWindowState.Minimized;
+        }
+
+        private void SyncAllLiveTimersState(bool refreshNow)
+        {
+            bool active = IsUiActiveForPolling();
+            if (RefreshTimer != null)
+            {
+                if (active && !RefreshTimer.Enabled) RefreshTimer.Start();
+                else if (!active && RefreshTimer.Enabled) RefreshTimer.Stop();
+            }
+            if (active && refreshNow)
+            {
+                RefreshInfo();
+                SyncDemoUi();
+                if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
+                if (ActiveTopTab == 7) RefreshAgentsLiveStatus();
+            }
+            SyncDisplayLiveTimerState();
+            SyncAgentsLiveTimerState();
+        }
+
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
             if (this.IsDisposed || this.Disposing) return;
-            if (this.Visible)
+            SyncAllLiveTimersState(this.Visible && this.WindowState != FormWindowState.Minimized);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (this.IsDisposed || this.Disposing) return;
+            bool isMin = (this.WindowState == FormWindowState.Minimized);
+            if (isMin != WasMinimized)
             {
-                if (RefreshTimer != null && !RefreshTimer.Enabled) RefreshTimer.Start();
-                if (ActiveTopTab == 6) RefreshDisplayLiveStatus();
-                if (ActiveTopTab == 7) RefreshAgentsLiveStatus();
+                WasMinimized = isMin;
+                SyncAllLiveTimersState(!isMin);
             }
-            else
-            {
-                if (RefreshTimer != null && RefreshTimer.Enabled) RefreshTimer.Stop();
-            }
-            SyncDisplayLiveTimerState();
-            SyncAgentsLiveTimerState();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -439,6 +470,11 @@ namespace Mando
                 }
                 DisposeDisplayTimers();
                 DisposeAgentsTimers();
+                if (SharedToolTip != null)
+                {
+                    try { SharedToolTip.Dispose(); } catch { }
+                    SharedToolTip = null;
+                }
             }
             base.Dispose(disposing);
             if (disposing)
@@ -456,17 +492,17 @@ namespace Mando
         // ==================== SHELL: SIDEBAR + CONTENT HOST ====================
         private void BuildShellLayout()
         {
-            // Right content host (must be added before Left dock in WinForms z-order? Add Fill first, then Left!)
+            // Right content host (AutoScroll disabled here so individual tab pages manage overflow cleanly)
             ContentHostPanel = new Panel();
             ContentHostPanel.Dock = DockStyle.Fill;
             ContentHostPanel.BackColor = Palette.Bg;
-            ContentHostPanel.AutoScroll = true;
+            ContentHostPanel.AutoScroll = false;
             this.Controls.Add(ContentHostPanel);
 
             // Left sidebar
             SidebarPanel = new Panel();
             SidebarPanel.Dock = DockStyle.Left;
-            SidebarPanel.Width = 200;
+            SidebarPanel.Width = 196;
             SidebarPanel.BackColor = Palette.Card;
             this.Controls.Add(SidebarPanel);
 
@@ -477,16 +513,16 @@ namespace Mando
             SidebarPanel.Controls.Add(SidebarRightBorder);
             DividerPanels.Add(SidebarRightBorder);
 
-            // Brand header block
+            // Brand header block (compact so all 8 nav items fit comfortably at minimum height)
             BrandTitleLbl = new Label();
             BrandTitleLbl.Text = "Mando Desktop";
             BrandTitleLbl.Font = TitleFont;
-            BrandTitleLbl.Location = new Point(16, 18);
+            BrandTitleLbl.Location = new Point(14, 10);
             BrandTitleLbl.AutoSize = true;
             SidebarPanel.Controls.Add(BrandTitleLbl);
 
             SidebarStatusDot = new Panel();
-            SidebarStatusDot.Location = new Point(18, 47);
+            SidebarStatusDot.Location = new Point(16, 44);
             SidebarStatusDot.Size = new Size(8, 8);
             SidebarStatusDot.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -497,8 +533,8 @@ namespace Mando
             SidebarStatusLbl = new Label();
             SidebarStatusLbl.Text = "Solo USB · :" + Program.Port;
             SidebarStatusLbl.Font = MetaFont;
-            SidebarStatusLbl.Location = new Point(32, 43);
-            SidebarStatusLbl.Size = new Size(156, 18);
+            SidebarStatusLbl.Location = new Point(30, 40);
+            SidebarStatusLbl.Size = new Size(152, 16);
             SidebarPanel.Controls.Add(SidebarStatusLbl);
             MutedLabels.Add(SidebarStatusLbl);
 
@@ -506,24 +542,24 @@ namespace Mando
             SidebarDemoPill.Text = "DEMO ACTIVO";
             SidebarDemoPill.Font = MetaBoldFont;
             SidebarDemoPill.TextAlign = ContentAlignment.MiddleCenter;
-            SidebarDemoPill.Location = new Point(16, 66);
-            SidebarDemoPill.Size = new Size(102, 20);
+            SidebarDemoPill.Location = new Point(14, 59);
+            SidebarDemoPill.Size = new Size(98, 18);
             SidebarDemoPill.Visible = false;
             SidebarPanel.Controls.Add(SidebarDemoPill);
 
             SidebarTopDivider = new Panel();
-            SidebarTopDivider.Location = new Point(12, 96);
-            SidebarTopDivider.Size = new Size(175, 1);
+            SidebarTopDivider.Location = new Point(12, 82);
+            SidebarTopDivider.Size = new Size(171, 1);
             SidebarPanel.Controls.Add(SidebarTopDivider);
             DividerPanels.Add(SidebarTopDivider);
 
-            // 8 navigation items (36px tall, 6px gap)
+            // 8 navigation items (34px tall, 4px gap -> 8*38 = 304px total)
             string[] labels = new string[] { "Estado", "Botonera", "Clima y Fútbol", "Alertas HW", "Simulador Demo", "Voz", "Brillo PC", "Agentes IA" };
             string[] icons = new string[] { "status", "deck", "weather", "alerts", "demo", "voice", "display", "agents" };
             NavItems = new NavItemButton[8];
             TopTabPanels = new Panel[8];
 
-            int navY = 104;
+            int navY = 90;
             for (int i = 0; i < 8; i++)
             {
                 int idx = i;
@@ -532,15 +568,16 @@ namespace Mando
                 item.IconKey = icons[i];
                 item.Font = BodyFont;
                 item.Location = new Point(12, navY);
-                item.Size = new Size(175, 36);
+                item.Size = new Size(171, 34);
                 item.ItemClick += delegate { SelectTopTab(idx); };
                 SidebarPanel.Controls.Add(item);
                 NavItems[i] = item;
-                navY += 42; // 36 + 6 gap
+                navY += 38; // 34 + 4 gap
 
                 Panel page = new Panel();
                 page.Dock = DockStyle.Fill;
                 page.AutoScroll = true;
+                page.AutoScrollMargin = new Size(0, 0);
                 page.Visible = false;
                 page.BackColor = Palette.Bg;
                 ContentHostPanel.Controls.Add(page);
@@ -550,19 +587,19 @@ namespace Mando
             // Bottom pinned footer actions inside sidebar
             SidebarBottomHost = new Panel();
             SidebarBottomHost.Dock = DockStyle.Bottom;
-            SidebarBottomHost.Height = 98;
+            SidebarBottomHost.Height = 86;
             SidebarPanel.Controls.Add(SidebarBottomHost);
 
             SidebarBottomDivider = new Panel();
             SidebarBottomDivider.Location = new Point(12, 0);
-            SidebarBottomDivider.Size = new Size(175, 1);
+            SidebarBottomDivider.Size = new Size(171, 1);
             SidebarBottomHost.Controls.Add(SidebarBottomDivider);
             DividerPanels.Add(SidebarBottomDivider);
 
-            HideBtn = MakeFlatButton(SidebarBottomHost, "Ocultar a bandeja", 12, 12, 175, 34, "ghost");
+            HideBtn = MakeFlatButton(SidebarBottomHost, "Ocultar a bandeja", 12, 10, 171, 32, "ghost");
             HideBtn.Click += delegate { HideToTray(); };
 
-            ExitBtn = MakeFlatButton(SidebarBottomHost, "Cerrar app", 12, 52, 175, 34, "danger");
+            ExitBtn = MakeFlatButton(SidebarBottomHost, "Cerrar app", 12, 46, 171, 32, "danger");
             ExitBtn.Click += delegate { Ctx.ExitApp(); };
         }
 
@@ -690,7 +727,36 @@ namespace Mando
             return host;
         }
 
-        // Compatibility helpers (also clean for StatusForm.Demo.cs if it calls them)
+        private CollapsibleSection MakeCollapsibleSection(Control parent, string title, string summary, int bodyHeight, bool expanded)
+        {
+            CollapsibleSection sec = new CollapsibleSection();
+            sec.Title = title;
+            sec.SummaryText = summary ?? "";
+            sec.HeaderHeight = 38;
+            sec.BodyHeight = bodyHeight;
+            sec.SetFonts(BodyBoldFont, MetaFont);
+            sec.ApplyPalette(Palette);
+            sec.SetExpandedSilent(expanded);
+            parent.Controls.Add(sec);
+            CollapsibleSections.Add(sec);
+            return sec;
+        }
+
+        private static void SyncTabScrollReset(Panel tab, int contentH)
+        {
+            if (tab == null || tab.IsDisposed) return;
+            if (contentH <= tab.ClientSize.Height && (tab.AutoScrollPosition.X != 0 || tab.AutoScrollPosition.Y != 0))
+            {
+                tab.AutoScrollPosition = new Point(0, 0);
+            }
+            tab.PerformLayout();
+            if (contentH <= tab.ClientSize.Height && (tab.VerticalScroll.Visible || tab.HorizontalScroll.Visible))
+            {
+                tab.AutoScroll = false;
+                tab.AutoScroll = true;
+            }
+        }
+
         private CardPanel MakeCard(Control parent, int x, int y, int w, int h, string heading, bool accentBorder)
         {
             CardPanel card = new CardPanel();
@@ -705,7 +771,7 @@ namespace Mando
                 Label hdr = new Label();
                 hdr.Text = heading;
                 hdr.Font = TitleFont;
-                hdr.Location = new Point(20, 14);
+                hdr.Location = new Point(20, 10);
                 hdr.AutoSize = true;
                 card.Controls.Add(hdr);
                 HeadingLabels.Add(hdr);
@@ -781,7 +847,7 @@ namespace Mando
             StatusPageTitleLbl = new Label();
             StatusPageTitleLbl.Text = "Estado y conexión";
             StatusPageTitleLbl.Font = DisplayFont;
-            StatusPageTitleLbl.Location = new Point(28, 22);
+            StatusPageTitleLbl.Location = new Point(20, 8);
             StatusPageTitleLbl.AutoSize = true;
             tab.Controls.Add(StatusPageTitleLbl);
             BodyLabels.Add(StatusPageTitleLbl);
@@ -789,23 +855,23 @@ namespace Mando
             StatusPageSubLbl = MakeMutedLabel(
                 tab,
                 "Conexión exclusiva por cable USB vía ADB, inicio automático y apariencia.",
-                28, 52, 680, 20
+                20, 42, 680, 18
             );
-            StatusPageSubLbl.Font = BodyFont;
+            StatusPageSubLbl.Font = MetaFont;
 
             StatusPageDivider = new Panel();
-            StatusPageDivider.Location = new Point(28, 80);
+            StatusPageDivider.Location = new Point(20, 63);
             StatusPageDivider.Size = new Size(720, 1);
             tab.Controls.Add(StatusPageDivider);
             DividerPanels.Add(StatusPageDivider);
 
-            // Connection card
+            // Connection card (URL + Copy + Reconnect USB ADB on a single action row)
             PrimaryUrl = "http://127.0.0.1:" + Program.Port;
-            ConnCard = MakeCard(tab, 28, 98, 720, 148, "Conexión USB (solo local)", false);
+            ConnCard = MakeCard(tab, 20, 74, 720, 126, "Conexión USB (solo local)", false);
             ConnCardSubLbl = MakeMutedLabel(
                 ConnCard,
-                "Conexión exclusiva por cable USB vía ADB reverse (solo loopback local 127.0.0.1).",
-                20, 40, 680, 18
+                "Túnel exclusivo por cable USB vía ADB reverse (loopback local 127.0.0.1).",
+                20, 39, 680, 16
             );
 
             UrlBox = new TextBox();
@@ -813,10 +879,10 @@ namespace Mando
             UrlBox.BorderStyle = BorderStyle.None;
             UrlBox.Font = MonoFont;
             UrlBox.Text = PrimaryUrl;
-            UrlHost = MakeInputHost(ConnCard, UrlBox, 20, 64, 514, 38);
-            UrlHost.Padding = new Padding(10, 10, 10, 6);
+            UrlHost = MakeInputHost(ConnCard, UrlBox, 20, 60, 360, 32);
+            UrlHost.Padding = new Padding(10, 7, 10, 5);
 
-            CopyBtn = MakeFlatButton(ConnCard, "Copiar URL USB", 546, 64, 154, 38, "primary");
+            CopyBtn = MakeFlatButton(ConnCard, "Copiar URL USB", 390, 60, 136, 32, "primary");
             CopyFeedbackTimer = new System.Windows.Forms.Timer();
             CopyFeedbackTimer.Interval = 1500;
             CopyFeedbackTimer.Tick += delegate
@@ -842,8 +908,16 @@ namespace Mando
                 catch { }
             };
 
+            ReapplyUsbBtn = MakeFlatButton(ConnCard, "Reconectar USB ADB", 534, 60, 166, 32, "secondary");
+            ReapplyUsbBtn.Enabled = AppConfig.AutoUsbAdb;
+            ReapplyUsbBtn.Click += delegate
+            {
+                UsbPhoneWatcher.ForceReapplyNow();
+                RefreshInfo();
+            };
+
             ConnStatusDot = new Panel();
-            ConnStatusDot.Location = new Point(20, 121);
+            ConnStatusDot.Location = new Point(20, 104);
             ConnStatusDot.Size = new Size(8, 8);
             ConnStatusDot.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -854,15 +928,15 @@ namespace Mando
             StatusLabel = new Label();
             StatusLabel.Text = "Iniciando...";
             StatusLabel.Font = MetaFont;
-            StatusLabel.Location = new Point(34, 116);
-            StatusLabel.Size = new Size(666, 20);
+            StatusLabel.Location = new Point(34, 100);
+            StatusLabel.Size = new Size(666, 18);
             ConnCard.Controls.Add(StatusLabel);
             MutedLabels.Add(StatusLabel);
 
             // System card
-            SysCard = MakeCard(tab, 28, 264, 720, 236, "Sistema y conexión USB", false);
+            SysCard = MakeCard(tab, 20, 212, 720, 176, "Sistema y comportamiento", false);
 
-            StartupToggle = MakeFlatToggle(SysCard, "Iniciar con Windows (minimizado en iconos ocultos)", 20, 48, 660, 28);
+            StartupToggle = MakeFlatToggle(SysCard, "Iniciar con Windows (minimizado en iconos ocultos)", 20, 44, 660, 26);
             StartupToggle.SetCheckedSilent(Program.IsStartupEnabled());
             StartupToggle.CheckedChanged += delegate
             {
@@ -871,7 +945,7 @@ namespace Mando
                 if (Ctx != null) Ctx.SyncStartupMenu();
             };
 
-            AutoUsbToggle = MakeFlatToggle(SysCard, "Auto-conectar celular por USB vía ADB (túnel local + encender pantalla)", 20, 86, 660, 28);
+            AutoUsbToggle = MakeFlatToggle(SysCard, "Auto-conectar celular por USB vía ADB (túnel local + encender pantalla)", 20, 72, 660, 26);
             AutoUsbToggle.SetCheckedSilent(AppConfig.AutoUsbAdb);
             AutoUsbToggle.CheckedChanged += delegate
             {
@@ -882,7 +956,7 @@ namespace Mando
                 RefreshInfo();
             };
 
-            GamepadTouchpadToggle = MakeFlatToggle(SysCard, "Cambiar pantallas deslizando el touchpad del joystick (PlayStation)", 20, 124, 660, 28);
+            GamepadTouchpadToggle = MakeFlatToggle(SysCard, "Cambiar pantallas deslizando el touchpad del joystick (PlayStation)", 20, 102, 660, 26);
             GamepadTouchpadToggle.SetCheckedSilent(AppConfig.GamepadTouchpadNavEnabled);
             GamepadTouchpadToggle.CheckedChanged += delegate
             {
@@ -890,7 +964,7 @@ namespace Mando
                 AppConfig.Save(Program.BaseDir);
             };
 
-            SleepSecLbl = MakeBodyLabel(SysCard, "Apagar pantalla al desconectar USB (seg):", 20, 172);
+            SleepSecLbl = MakeBodyLabel(SysCard, "Apagar pantalla al desconectar USB (seg):", 20, 138);
 
             SleepSecInput = new NumericUpDown();
             SleepSecInput.Minimum = 5;
@@ -914,37 +988,26 @@ namespace Mando
                     SleepSaveTimer.Start();
                 }
             };
-            SleepSecHost = MakeInputHost(SysCard, SleepSecInput, 294, 168, 96, 30);
+            SleepSecHost = MakeInputHost(SysCard, SleepSecInput, 294, 134, 88, 28);
 
-            ReapplyUsbBtn = MakeFlatButton(SysCard, "Reconectar USB ADB", 406, 166, 180, 34, "secondary");
-            ReapplyUsbBtn.Enabled = AutoUsbToggle.Checked;
-            ReapplyUsbBtn.Click += delegate
-            {
-                UsbPhoneWatcher.ForceReapplyNow();
-                RefreshInfo();
-            };
+            SleepSecHintLbl = MakeMutedLabel(SysCard, "Rango: 5–300 segundos de espera antes de standby.", 394, 140, 300, 16);
 
             // Theme card
-            ThemeCard = MakeCard(tab, 28, 516, 720, 122, "Apariencia — Tema", false);
+            ThemeCard = MakeCard(tab, 20, 398, 720, 108, "Apariencia — Tema", false);
             ThemeCardSubLbl = MakeMutedLabel(
                 ThemeCard,
                 "Cambia paleta y formas en la PC y el celular al instante.",
-                20, 40, 680, 18
+                20, 38, 680, 16
             );
 
-            ThemeSlateBtn = MakeFlatButton(ThemeCard, "Matte Slate · Técnico", 20, 66, 220, 38, "primary");
+            ThemeSlateBtn = MakeFlatButton(ThemeCard, "Matte Slate · Técnico", 20, 60, 220, 34, "primary");
             ThemeSlateBtn.Click += delegate { SelectAppTheme("slate"); };
 
-            ThemeMossBtn = MakeFlatButton(ThemeCard, "Moss Carbon · Verde", 250, 66, 220, 38, "secondary");
+            ThemeMossBtn = MakeFlatButton(ThemeCard, "Moss Carbon · Verde", 250, 60, 220, 34, "secondary");
             ThemeMossBtn.Click += delegate { SelectAppTheme("moss"); };
 
-            ThemeStealthBtn = MakeFlatButton(ThemeCard, "Midnight Stealth · Noche", 480, 66, 220, 38, "secondary");
+            ThemeStealthBtn = MakeFlatButton(ThemeCard, "Midnight Stealth · Noche", 480, 60, 220, 34, "secondary");
             ThemeStealthBtn.Click += delegate { SelectAppTheme("stealth"); };
-
-            StatusBottomSpacer = new Panel();
-            StatusBottomSpacer.BackColor = Color.Transparent;
-            StatusBottomSpacer.SetBounds(28, 652, 10, 20);
-            tab.Controls.Add(StatusBottomSpacer);
 
             tab.Resize += delegate { LayoutStatusView(tab); };
             LayoutStatusView(tab);
@@ -953,49 +1016,62 @@ namespace Mando
         private void LayoutStatusView(Panel tab)
         {
             if (ConnCard == null || SysCard == null) return;
-            int pad = 28;
+            int pad = 20;
             int sx = tab.AutoScrollPosition.X;
             int sy = tab.AutoScrollPosition.Y;
-            int contentW = Math.Max(620, Math.Min(780, tab.ClientSize.Width - pad * 2));
+            int contentW = Math.Max(640, Math.Min(860, tab.ClientSize.Width - pad * 2));
             tab.SuspendLayout();
             try
             {
-                StatusPageDivider.SetBounds(pad + sx, 80 + sy, contentW, 1);
+                StatusPageTitleLbl.Location = new Point(pad + sx, 8 + sy);
+                int subY = Math.Max(42, 8 + StatusPageTitleLbl.PreferredHeight + 1);
+                StatusPageSubLbl.SetBounds(pad + sx, subY + sy, contentW, 18);
+                int divY = subY + 21;
+                StatusPageDivider.SetBounds(pad + sx, divY + sy, contentW, 1);
 
-                ConnCard.SetBounds(pad + sx, 98 + sy, contentW, 148);
                 int innerW = contentW - 40;
-                ConnCardSubLbl.Size = new Size(innerW, 18);
-                int copyW = 154;
-                int gap = 12;
-                int urlW = Math.Max(260, innerW - copyW - gap);
-                UrlHost.SetBounds(20, 64, urlW, 38);
-                CopyBtn.SetBounds(20 + urlW + gap, 64, copyW, 38);
-                StatusLabel.SetBounds(34, 116, innerW - 14, 20);
+                int connY = divY + 11;
+                ConnCard.SetBounds(pad + sx, connY + sy, contentW, 126);
+                ConnCardSubLbl.SetBounds(20, 39, innerW, 16);
+                int copyW = 136;
+                int usbW = 162;
+                int gap = 8;
+                int urlW = Math.Max(180, innerW - copyW - usbW - gap * 2);
+                UrlHost.SetBounds(20, 60, urlW, 32);
+                CopyBtn.SetBounds(20 + urlW + gap, 60, copyW, 32);
+                ReapplyUsbBtn.SetBounds(20 + urlW + gap + copyW + gap, 60, usbW, 32);
+                StatusLabel.SetBounds(34, 100, innerW - 14, 18);
 
-                SysCard.SetBounds(pad + sx, 264 + sy, contentW, 236);
-                StartupToggle.SetBounds(20, 48, innerW, 28);
-                AutoUsbToggle.SetBounds(20, 86, innerW, 28);
-                if (GamepadTouchpadToggle != null) GamepadTouchpadToggle.SetBounds(20, 124, innerW, 28);
-                SleepSecLbl.Location = new Point(20, 173);
-                SleepSecHost.SetBounds(294, 168, 96, 30);
-                ReapplyUsbBtn.SetBounds(406, 166, 180, 34);
+                int sysY = connY + 126 + 12;
+                SysCard.SetBounds(pad + sx, sysY + sy, contentW, 176);
+                StartupToggle.SetBounds(20, 44, innerW, 26);
+                AutoUsbToggle.SetBounds(20, 74, innerW, 26);
+                if (GamepadTouchpadToggle != null) GamepadTouchpadToggle.SetBounds(20, 104, innerW, 26);
+                SleepSecLbl.Location = new Point(20, 141);
+                SleepSecHost.SetBounds(294, 136, 88, 28);
+                if (SleepSecHintLbl != null)
+                {
+                    int hintX = 392;
+                    SleepSecHintLbl.SetBounds(hintX, 142, Math.Max(120, 20 + innerW - hintX), 16);
+                }
 
+                int themeY = sysY + 176 + 12;
                 if (ThemeCard != null)
                 {
-                    ThemeCard.SetBounds(pad + sx, 516 + sy, contentW, 122);
-                    ThemeCardSubLbl.Size = new Size(innerW, 18);
+                    ThemeCard.SetBounds(pad + sx, themeY + sy, contentW, 108);
+                    ThemeCardSubLbl.SetBounds(20, 39, innerW, 16);
                     int tGap = 10;
                     int tBtnW = Math.Max(140, (innerW - tGap * 2) / 3);
-                    ThemeSlateBtn.SetBounds(20, 66, tBtnW, 38);
-                    ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 66, tBtnW, 38);
-                    ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 66, innerW - (tBtnW + tGap) * 2, 38);
+                    ThemeSlateBtn.SetBounds(20, 60, tBtnW, 34);
+                    ThemeMossBtn.SetBounds(20 + tBtnW + tGap, 60, tBtnW, 34);
+                    ThemeStealthBtn.SetBounds(20 + (tBtnW + tGap) * 2, 60, innerW - (tBtnW + tGap) * 2, 34);
                 }
-                if (StatusBottomSpacer != null) StatusBottomSpacer.SetBounds(pad + sx, 652 + sy, 10, 20);
             }
             finally
             {
-                tab.ResumeLayout(false);
+                tab.ResumeLayout(true);
             }
+            SyncTabScrollReset(tab, (ThemeCard != null ? ThemeCard.Bottom : 510) + 12);
         }
 
         public void SelectAppTheme(string themeId)
@@ -1035,6 +1111,10 @@ namespace Mando
                     Cards[i].FillColor = Palette.Card;
                     Cards[i].BorderColor = Cards[i].BorderThickness > 1 ? Palette.BorderStrong : Palette.Border;
                     Cards[i].CornerRadius = Palette.CardRadius;
+                }
+                for (int i = 0; i < CollapsibleSections.Count; i++)
+                {
+                    CollapsibleSections[i].ApplyPalette(Palette);
                 }
                 for (int i = 0; i < HeadingLabels.Count; i++)
                 {
@@ -1130,7 +1210,10 @@ namespace Mando
         public void SyncDemoUi()
         {
             bool on = DemoSimulator.Enabled;
+            int stateVal = on ? 1 : 0;
             SyncDemoTabToggle(on);
+            if (LastSyncedDemoEnabled == stateVal) return;
+            LastSyncedDemoEnabled = stateVal;
             if (SidebarDemoPill != null) SidebarDemoPill.Visible = on;
             if (Ctx != null) Ctx.SyncDemoMenu();
         }

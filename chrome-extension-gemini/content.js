@@ -81,7 +81,12 @@
   function isVisible(el) {
     if (!el || typeof el.getBoundingClientRect !== 'function') return false;
     var r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    if (r.width <= 0 || r.height <= 0) return false;
+    try {
+      var cs = window.getComputedStyle(el);
+      if (cs && (cs.visibility === 'hidden' || cs.display === 'none')) return false;
+    } catch (e) {}
+    return true;
   }
 
   function findPromptEditor() {
@@ -241,10 +246,12 @@
       if (attempts >= maxAttempts) {
         clearInterval(activeSendTimer);
         activeSendTimer = null;
+        var targetEd = (editor && editor.isConnected) ? editor : findPromptEditor();
+        if (!targetEd) return;
         try {
-          editor.focus();
-          editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-          editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          targetEd.focus();
+          targetEd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          targetEd.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
         } catch (e) {}
       }
     }, 150);

@@ -658,9 +658,9 @@ namespace Mando
                     string name = JsonMini.ExtractString(obj, "name");
                     string admin1 = JsonMini.ExtractString(obj, "admin1");
                     string country = JsonMini.ExtractString(obj, "country");
-                    Match mLat = Regex.Match(obj, "\"latitude\"\\s*:\\s*([-0-9.]+)");
-                    Match mLon = Regex.Match(obj, "\"longitude\"\\s*:\\s*([-0-9.]+)");
-                    if (!string.IsNullOrEmpty(name) && mLat.Success && mLon.Success)
+                    string latVal = JsonMini.ExtractScalarAsString(obj, "latitude");
+                    string lonVal = JsonMini.ExtractScalarAsString(obj, "longitude");
+                    if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(latVal) && !string.IsNullOrEmpty(lonVal))
                     {
                         StringBuilder disp = new StringBuilder();
                         disp.Append(name);
@@ -675,8 +675,8 @@ namespace Mando
                         CityOption opt = new CityOption();
                         opt.Name = name;
                         opt.Display = disp.ToString();
-                        opt.Lat = mLat.Groups[1].Value;
-                        opt.Lon = mLon.Groups[1].Value;
+                        opt.Lat = latVal;
+                        opt.Lon = lonVal;
                         list.Add(opt);
                     }
                 }
@@ -828,13 +828,13 @@ namespace Mando
             if (IsPlausibleJsonObject(geo))
             {
                 string city = JsonMini.ExtractString(geo, "city");
-                Match mla = Regex.Match(geo, "\"lat\"\\s*:\\s*([-0-9.]+)");
-                Match mlo = Regex.Match(geo, "\"lon\"\\s*:\\s*([-0-9.]+)");
+                string latVal = JsonMini.ExtractScalarAsString(geo, "lat");
+                string lonVal = JsonMini.ExtractScalarAsString(geo, "lon");
                 lock (GeoLock)
                 {
                     if (!string.IsNullOrEmpty(city)) City = city;
-                    if (mla.Success) Lat = mla.Groups[1].Value;
-                    if (mlo.Success) Lon = mlo.Groups[1].Value;
+                    if (!string.IsNullOrEmpty(latVal)) Lat = latVal;
+                    if (!string.IsNullOrEmpty(lonVal)) Lon = lonVal;
                     GeoLoaded = true;
                 }
             }
@@ -1489,7 +1489,7 @@ namespace Mando
                     int elapsedMs = (int)(DateTime.UtcNow - waitStartUtc).TotalMilliseconds;
                     int remainMs = targetMs - elapsedMs;
                     if (remainMs <= 0) break;
-                    int slice = remainMs > 250 ? 250 : remainMs;
+                    int slice = remainMs > 5000 ? 5000 : remainMs;
                     lock (FocusLock)
                     {
                         if (!Program.Running || WeatherDirty) break;

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,6 +20,7 @@ namespace Mando
         private static readonly object StateLock = new object();
         private static readonly HashSet<string> LastAuthorizedSerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static DateTime LastServerStartAttemptUtc = DateTime.MinValue;
+        private static double ServerStartBackoffSeconds = 15.0;
         private static readonly object TetherToggleLock = new object();
         private static DateTime LastTetherToggleUtc = DateTime.MinValue;
         private static bool PendingTetherTarget = false;
@@ -165,9 +165,17 @@ namespace Mando
 
         private static void EnsureAdbServerRunning()
         {
-            if ((DateTime.UtcNow - LastServerStartAttemptUtc).TotalSeconds < 15.0) return;
+            if ((DateTime.UtcNow - LastServerStartAttemptUtc).TotalSeconds < ServerStartBackoffSeconds) return;
             LastServerStartAttemptUtc = DateTime.UtcNow;
-            RunAdbCommand("start-server", 12000);
+            bool ok = RunAdbCommand("start-server", 12000);
+            if (ok)
+            {
+                ServerStartBackoffSeconds = 15.0;
+            }
+            else
+            {
+                ServerStartBackoffSeconds = Math.Min(60.0, ServerStartBackoffSeconds * 2.0);
+            }
         }
 
         private static bool ApplyReverse(string serial)
@@ -201,17 +209,6 @@ namespace Mando
                     ApplyReverse(ser);
                 }
             });
-        }
-
-        public static void NotifyPhoneSuppressTvOff()
-        {
-            if (!AppConfig.AutoUsbAdb || string.IsNullOrEmpty(AppConfig.AdbPath) || !File.Exists(AppConfig.AdbPath))
-            {
-                return;
-            }
-            string ser = ConnectedPhoneSerial;
-            if (string.IsNullOrEmpty(ser)) return;
-            RunAdbCommand("-s " + ser + " shell am start -n com.guillebrito.mando.hub/.MainActivity --es tv_suppress_off 1", 1500);
         }
 
         public static void NotifyPhoneTvPower(string action, bool blockingQuick)
@@ -529,10 +526,15 @@ namespace Mando
                                 }
                                 lastReverseUtc = DateTime.UtcNow;
                             }
-                            else if ((DateTime.UtcNow - lastReverseUtc).TotalSeconds >= 30.0)
+                            else
                             {
-                                ApplyReverse(primarySerial);
-                                lastReverseUtc = DateTime.UtcNow;
+                                double sinceRevSec = (DateTime.UtcNow - lastReverseUtc).TotalSeconds;
+                                bool tunnelProvenLive = ReverseActive && Program.IsClientActive(45);
+                                if ((!tunnelProvenLive && sinceRevSec >= 30.0) || sinceRevSec >= 300.0)
+                                {
+                                    ApplyReverse(primarySerial);
+                                    lastReverseUtc = DateTime.UtcNow;
+                                }
                             }
                         }
                         else

@@ -106,11 +106,6 @@ public class PhoneMicStreamer {
         return s != null && s.active && !s.stopRequested;
     }
 
-    public boolean isStreaming() {
-        Session s = currentSession;
-        return s != null && s.streaming && !s.stopRequested;
-    }
-
     private boolean isCurrent(Session session) {
         synchronized (lock) {
             return currentSession == session;
@@ -212,6 +207,10 @@ public class PhoneMicStreamer {
 
             socket = new Socket();
             socket.setTcpNoDelay(true);
+            try {
+                socket.setSendBufferSize(frameBytes * 8);
+            } catch (Exception ignored) {
+            }
             session.socket = socket;
             socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
 
@@ -306,13 +305,26 @@ public class PhoneMicStreamer {
             emitIfCurrent(session, "streaming", "");
 
             byte[] frame = new byte[frameBytes];
+            int consecutiveZeroReads = 0;
             while (!session.stopRequested && !Thread.currentThread().isInterrupted() && isCurrent(session)) {
                 int read = record.read(frame, 0, frame.length);
                 if (read > 0) {
+                    consecutiveZeroReads = 0;
                     out.write(frame, 0, read);
                     out.flush();
                 } else if (read == 0) {
-                    Thread.yield();
+                    consecutiveZeroReads++;
+                    if (consecutiveZeroReads >= 50) {
+                        if (!session.stopRequested) {
+                            emitIfCurrent(session, "error", "Micrófono sin datos");
+                        }
+                        break;
+                    }
+                    try {
+                        Thread.sleep(10L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
                 } else {
                     if (!session.stopRequested) {
                         emitIfCurrent(session, "error", "Error leyendo el micrófono");

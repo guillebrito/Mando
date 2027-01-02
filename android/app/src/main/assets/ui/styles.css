@@ -504,13 +504,25 @@
       height: 16px;
       display: block;
     }
+    .hdr-clock {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+      margin-left: 1px;
+    }
 
     /* Screen 2 Grid: Player + 4x3 Stream Deck (collapses to 64px rail + 6x3) */
     .deck-grid {
       width: 100%;
       height: 100%;
       display: grid;
-      grid-template-columns: 0.92fr 1.12fr;
+      grid-template-columns: 194px 1fr;
       gap: 8px;
       transition: grid-template-columns 200ms var(--ease-out);
     }
@@ -2165,7 +2177,6 @@
       transition: width 180ms linear, background-color 200ms var(--ease-out);
     }
 
-    .mid-col, .right-col { display: grid; grid-template-rows: 1fr 110px; gap: 8px; min-height: 0; }
     .ram-card, .vram-card { padding: 8px 16px; gap: 4px; justify-content: space-between; }
     .ram-card .card-header, .vram-card .card-header { min-height: 22px; padding-bottom: 4px; }
     .ram-body { display: flex; flex-direction: column; gap: 6px; }
@@ -2259,7 +2270,7 @@
     /* ==================== SCREEN 2: MATTE SLATE PLAYER & STREAM DECK ==================== */
     .player-card {
       position: relative;
-      padding: 8px 16px;
+      padding: 7px 9px;
       gap: 0;
       justify-content: space-between;
       overflow: hidden;
@@ -2280,29 +2291,29 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 8px;
+      gap: 4px;
     }
 
     .player-topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 5px;
       flex-shrink: 0;
-      min-height: 36px;
+      min-height: 28px;
     }
 
     .player-source-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
-      max-width: calc(100% - 44px);
-      padding: 4px 10px 4px 8px;
+      max-width: calc(100% - 34px);
+      padding: 2px 7px 2px 6px;
       border-radius: var(--radius-pill);
       background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       letter-spacing: 0.02em;
       color: var(--text-secondary);
@@ -2350,8 +2361,8 @@
     .player-card.is-playing .player-eq i:nth-child(3) { animation-delay: -0.52s; animation-duration: 1.02s; }
 
     .player-collapse-btn {
-      min-width: 36px;
-      min-height: 36px;
+      min-width: 28px;
+      min-height: 28px;
       border-radius: var(--radius-control);
       border: 1px solid var(--border-subtle);
       background: var(--bg-elevated);
@@ -2362,6 +2373,11 @@
       cursor: pointer;
       flex-shrink: 0;
       transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+    }
+
+    .player-collapse-btn svg {
+      width: 14px;
+      height: 14px;
     }
 
     .player-collapse-btn:active {
@@ -2378,14 +2394,14 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      gap: 8px;
+      gap: 4px;
       padding: 0;
       overflow: hidden;
     }
 
     .cover-wrap {
-      width: clamp(88px, 32vh, 132px);
-      height: clamp(88px, 32vh, 132px);
+      width: clamp(104px, 43.5vh, 160px);
+      height: clamp(104px, 43.5vh, 160px);
       border-radius: var(--radius-container);
       background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
@@ -2409,6 +2425,11 @@
       display: none;
     }
 
+    .cover-wrap #coverFallback {
+      width: 42px;
+      height: 42px;
+    }
+
     .track-meta {
       flex: 0 0 auto;
       width: 100%;
@@ -2422,11 +2443,11 @@
     }
 
     .track-title {
-      font-size: 16px;
+      font-size: 13px;
       font-weight: 600;
       letter-spacing: -0.01em;
       color: var(--text-primary);
-      line-height: 1.25;
+      line-height: 1.2;
       text-align: center;
       display: -webkit-box;
       -webkit-line-clamp: 2;
@@ -2435,7 +2456,7 @@
     }
 
     .track-artist {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 400;
       color: var(--text-secondary);
       text-align: center;
@@ -2449,7 +2470,7 @@
     .media-progress {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
       flex-shrink: 0;
     }
 
@@ -2509,7 +2530,7 @@
       display: flex;
       justify-content: space-between;
       font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 10.5px;
       font-weight: 400;
       color: var(--text-muted);
       font-variant-numeric: tabular-nums;
@@ -2519,7 +2540,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 5px;
       margin: 0;
       flex-shrink: 0;
     }
@@ -2535,14 +2556,21 @@
       background: var(--bg-elevated);
       border: 1px solid var(--border-control);
       color: var(--text-primary);
-      width: 44px;
-      height: 44px;
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
       border-radius: var(--radius-control);
       display: flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+    }
+
+    .ctrl-btn svg,
+    .media-btn svg {
+      width: 17px;
+      height: 17px;
     }
 
     .ctrl-btn:active,
@@ -2553,12 +2581,18 @@
 
     .ctrl-btn.play-main,
     .media-btn.play {
-      width: 48px;
-      height: 48px;
+      width: 42px;
+      height: 42px;
       border-radius: var(--radius-control);
       background: var(--accent);
       color: var(--text-on-accent);
       border: 1px solid var(--accent);
+    }
+
+    .ctrl-btn.play-main svg,
+    .media-btn.play svg {
+      width: 20px;
+      height: 20px;
     }
 
     .ctrl-btn.play-main:active,
@@ -2818,18 +2852,18 @@
       color: var(--status-error);
     }
 
-    /* Stream Deck 4x3 Grid (expands to 6x3 when player collapsed) */
+    /* Stream Deck 6x3 Grid (compact when player expanded, roomier when player collapsed) */
     .deck-card {
-      padding: 8px 16px;
+      padding: 8px 9px;
     }
 
     .deck-buttons {
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      grid-template-rows: repeat(3, 1fr);
-      gap: 8px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+      gap: 5px;
       padding-top: 2px;
     }
 
@@ -2838,7 +2872,7 @@
     }
 
     .deck-grid.player-collapsed .deck-buttons {
-      grid-template-columns: repeat(6, 1fr);
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 6px;
     }
 
@@ -2875,10 +2909,10 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 4px;
       color: var(--text-primary);
       cursor: pointer;
-      padding: 6px 4px;
+      padding: 4px 2px;
       transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
       min-width: 0;
       min-height: 0;
@@ -2893,14 +2927,14 @@
     }
 
     .sd-btn svg {
-      width: clamp(26px, 7.8vh, 34px);
-      height: clamp(26px, 7.8vh, 34px);
+      width: clamp(19px, 5.8vh, 25px);
+      height: clamp(19px, 5.8vh, 25px);
       flex-shrink: 0;
     }
 
     .sd-btn img.sd-app-icon {
-      width: clamp(30px, 8.8vh, 38px);
-      height: clamp(30px, 8.8vh, 38px);
+      width: clamp(22px, 6.6vh, 28px);
+      height: clamp(22px, 6.6vh, 28px);
       border-radius: 28%;
       object-fit: contain;
       filter: none;
@@ -2914,10 +2948,11 @@
     }
 
     .sd-btn span {
-      font-size: 14px;
+      font-size: 10.5px;
       font-weight: 500;
+      letter-spacing: -0.02em;
       text-align: center;
-      line-height: 1.15;
+      line-height: 1.1;
       color: var(--text-secondary);
       white-space: nowrap;
       overflow: hidden;
@@ -2928,20 +2963,20 @@
 
     /* Deck icon size presets synced from PC (small | medium default | large) */
     body[data-deck-size="small"] .sd-btn {
-      gap: 4px;
-      padding: 5px 4px;
+      gap: 3px;
+      padding: 3px 2px;
     }
     body[data-deck-size="small"] .sd-btn svg {
-      width: clamp(20px, 5.6vh, 25px);
-      height: clamp(20px, 5.6vh, 25px);
+      width: clamp(16px, 4.8vh, 21px);
+      height: clamp(16px, 4.8vh, 21px);
     }
     body[data-deck-size="small"] .sd-btn img.sd-app-icon {
-      width: clamp(22px, 6.4vh, 28px);
-      height: clamp(22px, 6.4vh, 28px);
+      width: clamp(18px, 5.4vh, 24px);
+      height: clamp(18px, 5.4vh, 24px);
       border-radius: 28%;
     }
     body[data-deck-size="small"] .sd-btn span {
-      font-size: 11px;
+      font-size: 9.5px;
       font-weight: 400;
     }
     body[data-deck-size="small"] .deck-grid.player-collapsed .sd-btn {
@@ -2963,26 +2998,27 @@
     }
 
     body[data-deck-size="large"] .sd-btn {
-      gap: 5px;
-      padding: 4px 3px;
+      gap: 3px;
+      padding: 3px 2px;
     }
     body[data-deck-size="large"] .sd-btn svg {
-      width: clamp(32px, 10.2vh, 44px);
-      height: clamp(32px, 10.2vh, 44px);
+      width: clamp(23px, 7vh, 31px);
+      height: clamp(23px, 7vh, 31px);
       max-width: 72%;
-      max-height: 60%;
+      max-height: 56%;
     }
     body[data-deck-size="large"] .sd-btn img.sd-app-icon {
-      width: clamp(36px, 11.2vh, 48px);
-      height: clamp(36px, 11.2vh, 48px);
+      width: clamp(26px, 7.8vh, 34px);
+      height: clamp(26px, 7.8vh, 34px);
       max-width: 74%;
-      max-height: 62%;
+      max-height: 58%;
       border-radius: 28%;
     }
     body[data-deck-size="large"] .sd-btn span {
-      font-size: 17px;
+      font-size: 11.5px;
       font-weight: 600;
-      line-height: 1.08;
+      letter-spacing: -0.02em;
+      line-height: 1.05;
     }
     body[data-deck-size="large"] .deck-grid.player-collapsed .sd-btn {
       gap: 4px;
@@ -3032,12 +3068,19 @@
     .sd-btn.is-open::after {
       content: "";
       position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .deck-grid.player-collapsed .sd-btn.is-open::after {
       top: 6px;
       right: 6px;
       width: 6px;
       height: 6px;
-      border-radius: 50%;
-      background: var(--accent);
     }
 
     /* Dedicated launcher colors (shared by cover badges, deck icons, active cards, and launcher buttons) */
@@ -3098,8 +3141,8 @@
     }
     .sd-games-single {
       position: relative;
-      width: clamp(44px, 13.4vh, 56px);
-      height: clamp(44px, 13.4vh, 56px);
+      width: clamp(30px, 9.2vh, 38px);
+      height: clamp(30px, 9.2vh, 38px);
       border-radius: 28%;
       overflow: hidden;
       flex-shrink: 0;
@@ -3112,18 +3155,18 @@
     }
     .sd-games-stack {
       position: relative;
-      width: min(92%, clamp(64px, 19vh, 84px));
-      height: clamp(46px, 13.8vh, 58px);
+      width: min(94%, clamp(44px, 13.4vh, 56px));
+      height: clamp(32px, 9.6vh, 40px);
       flex-shrink: 0;
     }
     .sd-games-stack-tile {
       position: absolute;
       left: 50%;
       top: 50%;
-      width: clamp(40px, 12.2vh, 50px);
-      height: clamp(40px, 12.2vh, 50px);
-      margin-left: calc(clamp(40px, 12.2vh, 50px) * -0.5);
-      margin-top: calc(clamp(40px, 12.2vh, 50px) * -0.5);
+      width: clamp(27px, 8.2vh, 34px);
+      height: clamp(27px, 8.2vh, 34px);
+      margin-left: calc(clamp(27px, 8.2vh, 34px) * -0.5);
+      margin-top: calc(clamp(27px, 8.2vh, 34px) * -0.5);
       border-radius: 30%;
       overflow: hidden;
       background: var(--bg-base);
@@ -3179,17 +3222,17 @@
     }
     .sd-games-count-badge {
       position: absolute;
-      top: 4px;
-      right: 4px;
-      min-width: 18px;
-      height: 18px;
-      padding: 0 5px;
+      top: 3px;
+      right: 3px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
       border-radius: 999px;
       background: var(--plat-c, var(--accent));
       border: 1.5px solid var(--bg-elevated);
       color: #0b1220 !important;
       font-family: var(--font-mono);
-      font-size: 10px !important;
+      font-size: 9px !important;
       font-weight: 800 !important;
       line-height: 1 !important;
       display: inline-flex;
@@ -3198,6 +3241,14 @@
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
       z-index: 5;
       pointer-events: none;
+    }
+    .deck-grid.player-collapsed .sd-games-count-badge {
+      top: 4px;
+      right: 4px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      font-size: 10px !important;
     }
     .deck-grid.player-collapsed .sd-games-single {
       width: clamp(40px, 12.2vh, 50px);
@@ -3214,18 +3265,18 @@
       margin-top: calc(clamp(36px, 11vh, 46px) * -0.5);
     }
     body[data-deck-size="small"] .sd-games-single {
-      width: clamp(32px, 9.6vh, 42px);
-      height: clamp(32px, 9.6vh, 42px);
+      width: clamp(25px, 7.6vh, 32px);
+      height: clamp(25px, 7.6vh, 32px);
     }
     body[data-deck-size="small"] .sd-games-stack {
-      width: min(92%, clamp(50px, 14.4vh, 64px));
-      height: clamp(34px, 10vh, 44px);
+      width: min(94%, clamp(38px, 11.4vh, 48px));
+      height: clamp(27px, 8vh, 34px);
     }
     body[data-deck-size="small"] .sd-games-stack-tile {
-      width: clamp(29px, 8.6vh, 38px);
-      height: clamp(29px, 8.6vh, 38px);
-      margin-left: calc(clamp(29px, 8.6vh, 38px) * -0.5);
-      margin-top: calc(clamp(29px, 8.6vh, 38px) * -0.5);
+      width: clamp(22px, 6.8vh, 29px);
+      height: clamp(22px, 6.8vh, 29px);
+      margin-left: calc(clamp(22px, 6.8vh, 29px) * -0.5);
+      margin-top: calc(clamp(22px, 6.8vh, 29px) * -0.5);
     }
     body[data-deck-size="small"] .deck-grid.player-collapsed .sd-games-single {
       width: clamp(29px, 8.6vh, 37px);
@@ -3242,18 +3293,18 @@
       margin-top: calc(clamp(26px, 7.8vh, 34px) * -0.5);
     }
     body[data-deck-size="large"] .sd-games-single {
-      width: clamp(48px, 14.6vh, 62px);
-      height: clamp(48px, 14.6vh, 62px);
+      width: clamp(34px, 10.4vh, 44px);
+      height: clamp(34px, 10.4vh, 44px);
     }
     body[data-deck-size="large"] .sd-games-stack {
-      width: min(94%, clamp(72px, 21vh, 96px));
-      height: clamp(50px, 15vh, 64px);
+      width: min(94%, clamp(48px, 14.6vh, 62px));
+      height: clamp(36px, 10.8vh, 46px);
     }
     body[data-deck-size="large"] .sd-games-stack-tile {
-      width: clamp(44px, 13.2vh, 56px);
-      height: clamp(44px, 13.2vh, 56px);
-      margin-left: calc(clamp(44px, 13.2vh, 56px) * -0.5);
-      margin-top: calc(clamp(44px, 13.2vh, 56px) * -0.5);
+      width: clamp(30px, 9.2vh, 38px);
+      height: clamp(30px, 9.2vh, 38px);
+      margin-left: calc(clamp(30px, 9.2vh, 38px) * -0.5);
+      margin-top: calc(clamp(30px, 9.2vh, 38px) * -0.5);
     }
     body[data-deck-size="large"] .deck-grid.player-collapsed .sd-games-single {
       width: clamp(44px, 13.4vh, 56px);
@@ -5071,9 +5122,7 @@
       border-radius: 0 0 11px 11px;
       border: 1px solid rgba(52, 211, 153, 0.35);
       border-top: none;
-      background: rgba(10, 22, 16, 0.55);
-      -webkit-backdrop-filter: blur(8px);
-      backdrop-filter: blur(8px);
+      background: rgba(16, 41, 34, 0.92);
       color: var(--status-ok);
       font-size: 10px;
       font-weight: 700;
@@ -6756,7 +6805,15 @@
     .champ-overlay:not(.show),
     .champ-overlay:not(.show) *,
     .goal-banner:not(.show),
-    .goal-banner:not(.show) * {
+    .goal-banner:not(.show) *,
+    .voice-overlay:not(.show) *,
+    .ac-send-banner:not(.show) *,
+    .batt-temp-alert-banner:not(.show),
+    .stadium-overlay:not(.open) *,
+    .modal-bg:not(.open) *,
+    .hive-popup:not(.show) *,
+    .phone-mic-edge-tab:not(.show) *,
+    .hive-edge-tab:not(.show) * {
       animation-play-state: paused !important;
     }
     body:not([data-page="1"]) .player-eq i {
@@ -6771,7 +6828,11 @@
     body.standby-blackout *,
     body.standby-blackout *::before,
     body.standby-blackout *::after,
-    body.eco-mode .player-eq i {
+    body.eco-mode .player-eq i,
+    body.eco-mode .hive-nest-canvas,
+    body.eco-mode .live-tag::before,
+    body.eco-mode .game-running-pill::before,
+    body.eco-mode .batt-pill.is-low50 {
       animation-play-state: paused !important;
     }
 
@@ -7408,6 +7469,9 @@
   .batt-pill svg {
     width: 14px;
     height: 14px;
+  }
+  .hdr-clock {
+    font-size: 13px;
   }
   .bt-batt-pill {
     height: 20px;
@@ -9034,9 +9098,7 @@
   border-radius: 0 0 11px 11px;
   border: 1px solid rgba(251, 191, 36, 0.42);
   border-top: none;
-  background: rgba(30, 22, 6, 0.62);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: rgba(30, 22, 6, 0.92);
   color: #fbbf24;
   font-size: 10px;
   font-weight: 700;
@@ -9789,7 +9851,7 @@
 
 /* ==================== BATTERY HEALTH MINI CARD ==================== */
 .batt-health-modal-bg {
-  z-index: 12000;
+  z-index: 95;
 }
 .batt-health-card {
   max-width: 390px;

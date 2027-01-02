@@ -107,6 +107,8 @@ namespace Mando
             catch { }
         }
 
+        public static readonly Color FallbackBg = Color.FromArgb(17, 19, 23);
+
         public static Color ResolveParentBackColor(Control c, Color fallback)
         {
             Control cur = c != null ? c.Parent : null;
@@ -348,7 +350,7 @@ namespace Mando
         {
             if (this.Width <= 1 || this.Height <= 1) return;
             Graphics g = e.Graphics;
-            Color parentBg = ThemeHelper.ResolveParentBackColor(this, UiPalette.FromTheme(Program.CurrentTheme).Bg);
+            Color parentBg = ThemeHelper.ResolveParentBackColor(this, ThemeHelper.FallbackBg);
             using (SolidBrush clearBrush = new SolidBrush(parentBg))
             {
                 g.FillRectangle(clearBrush, this.ClientRectangle);
@@ -1585,6 +1587,783 @@ namespace Mando
             {
                 e.Graphics.SmoothingMode = prev;
             }
+        }
+    }
+
+    internal class DoubleBufferedCanvas : Panel
+    {
+        public DoubleBufferedCanvas()
+        {
+            this.DoubleBuffered = true;
+            this.SetStyle(
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.ResizeRedraw,
+                true
+            );
+        }
+    }
+
+    internal class SmoothListBox : ListBox
+    {
+        public SmoothListBox()
+        {
+            this.DoubleBuffered = true;
+        }
+    }
+
+    internal class RoundedSlider : Control
+    {
+        private int _min = 0;
+        private int _max = 100;
+        private int _val = 50;
+        private bool _dragging = false;
+        private bool _hover = false;
+        private UiPalette _pal = UiPalette.FromTheme("slate");
+
+        public event EventHandler ValueChanged;
+
+        public RoundedSlider()
+        {
+            this.SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw,
+                true
+            );
+            this.Height = 22;
+            this.Cursor = Cursors.Hand;
+            this.TabStop = true;
+        }
+
+        public int Minimum
+        {
+            get { return _min; }
+            set
+            {
+                _min = value;
+                if (_max < _min) _max = _min;
+                if (_val < _min) _val = _min;
+                Invalidate();
+            }
+        }
+
+        public int Maximum
+        {
+            get { return _max; }
+            set
+            {
+                _max = value;
+                if (_min > _max) _min = _max;
+                if (_val > _max) _val = _max;
+                Invalidate();
+            }
+        }
+
+        public int Value
+        {
+            get { return _val; }
+            set
+            {
+                int clamped = Math.Max(_min, Math.Min(_max, value));
+                if (_val != clamped)
+                {
+                    _val = clamped;
+                    Invalidate();
+                    EventHandler h = ValueChanged;
+                    if (h != null) h(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public void SetValueSilent(int value)
+        {
+            int clamped = Math.Max(_min, Math.Min(_max, value));
+            if (_val != clamped)
+            {
+                _val = clamped;
+                Invalidate();
+            }
+        }
+
+        public void ApplyPalette(UiPalette pal)
+        {
+            _pal = pal;
+            Invalidate();
+        }
+
+        private void SetFromMouseX(int x)
+        {
+            int pad = 9;
+            int usable = Math.Max(1, this.Width - pad * 2);
+            double frac = (double)(x - pad) / (double)usable;
+            if (frac < 0.0) frac = 0.0;
+            if (frac > 1.0) frac = 1.0;
+            int next = _min + (int)Math.Round(frac * (_max - _min));
+            this.Value = next;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && this.Enabled)
+            {
+                this.Focus();
+                _dragging = true;
+                SetFromMouseX(e.X);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_dragging && this.Enabled)
+            {
+                SetFromMouseX(e.X);
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_dragging)
+            {
+                _dragging = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!this.Capture && _dragging)
+            {
+                _dragging = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!this.Enabled) return;
+            int step = Math.Max(1, (_max - _min) / 25);
+            this.Value = _val + (e.Delta > 0 ? step : -step);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Up || keyData == Keys.Down) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!this.Enabled) return;
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { this.Value = _val - 1; e.Handled = true; }
+            else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { this.Value = _val + 1; e.Handled = true; }
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            this.Cursor = this.Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent)
+        {
+            // No-op: OnPaint clears with parentBg in the same double buffer.
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (this.Width <= 2 || this.Height <= 2) return;
+            UiPalette p = _pal;
+            Graphics g = e.Graphics;
+            Color parentBg = ThemeHelper.ResolveParentBackColor(this, p.Card);
+            using (SolidBrush clearBr = new SolidBrush(parentBg))
+            {
+                g.FillRectangle(clearBr, this.ClientRectangle);
+            }
+
+            SmoothingMode prev = g.SmoothingMode;
+            try
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int pad = 9;
+                int trackH = 6;
+                int cy = this.Height / 2;
+                int trackW = Math.Max(8, this.Width - pad * 2);
+                Rectangle trackRect = new Rectangle(pad, cy - trackH / 2, trackW, trackH);
+
+                using (GraphicsPath trackPath = ThemeHelper.CreateRoundedRect(trackRect, 3))
+                using (SolidBrush trackBr = new SolidBrush(p.Input))
+                using (Pen trackPen = new Pen(p.BorderControl, 1f))
+                {
+                    g.FillPath(trackBr, trackPath);
+                    g.DrawPath(trackPen, trackPath);
+                }
+
+                double frac = (_max > _min) ? ((double)(_val - _min) / (double)(_max - _min)) : 0.0;
+                if (frac < 0.0) frac = 0.0;
+                if (frac > 1.0) frac = 1.0;
+                int fillW = (int)Math.Round(frac * trackW);
+                Color activeCol = this.Enabled ? p.Accent : p.BorderStrong;
+                if (fillW > 2)
+                {
+                    Rectangle fillRect = new Rectangle(pad, cy - trackH / 2, fillW, trackH);
+                    using (GraphicsPath fillPath = ThemeHelper.CreateRoundedRect(fillRect, 3))
+                    using (SolidBrush fillBr = new SolidBrush(activeCol))
+                    {
+                        g.FillPath(fillBr, fillPath);
+                    }
+                }
+
+                int thumbX = pad + fillW;
+                int thumbR = (_dragging || _hover) ? 8 : 7;
+                if (_dragging || this.Focused)
+                {
+                    using (SolidBrush halo = new SolidBrush(Color.FromArgb(65, p.Accent)))
+                    {
+                        g.FillEllipse(halo, thumbX - thumbR - 3, cy - thumbR - 3, (thumbR + 3) * 2, (thumbR + 3) * 2);
+                    }
+                }
+                using (SolidBrush thumbBr = new SolidBrush(this.Enabled ? p.Text : p.TextDisabled))
+                using (Pen thumbPen = new Pen(activeCol, 2f))
+                {
+                    g.FillEllipse(thumbBr, thumbX - thumbR, cy - thumbR, thumbR * 2, thumbR * 2);
+                    g.DrawEllipse(thumbPen, thumbX - thumbR, cy - thumbR, thumbR * 2, thumbR * 2);
+                }
+            }
+            finally
+            {
+                g.SmoothingMode = prev;
+            }
+        }
+    }
+
+    internal class RoundedDimBar : Control
+    {
+        private double _currentPct = 0.0;
+        private double _targetPct = 0.0;
+        private UiPalette _pal = UiPalette.FromTheme("slate");
+
+        public RoundedDimBar()
+        {
+            this.SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw,
+                true
+            );
+            this.Height = 8;
+        }
+
+        public void SetValues(double currentPct, double targetPct)
+        {
+            double nextCur = Math.Max(0.0, Math.Min(100.0, currentPct));
+            double nextTgt = Math.Max(0.0, Math.Min(100.0, targetPct));
+            if (Math.Abs(_currentPct - nextCur) < 0.05 && Math.Abs(_targetPct - nextTgt) < 0.05)
+            {
+                return;
+            }
+            _currentPct = nextCur;
+            _targetPct = nextTgt;
+            Invalidate();
+        }
+
+        public void ApplyPalette(UiPalette pal)
+        {
+            _pal = pal;
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent)
+        {
+            // No-op: OnPaint clears with parentBg in the same double buffer.
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (this.Width <= 2 || this.Height <= 2) return;
+            UiPalette p = _pal;
+            Graphics g = e.Graphics;
+            Color parentBg = ThemeHelper.ResolveParentBackColor(this, p.Elevated);
+            using (SolidBrush clearBr = new SolidBrush(parentBg))
+            {
+                g.FillRectangle(clearBr, this.ClientRectangle);
+            }
+
+            SmoothingMode prev = g.SmoothingMode;
+            try
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = new Rectangle(0, 0, Math.Max(4, this.Width - 1), Math.Max(4, this.Height - 1));
+                using (GraphicsPath bgPath = ThemeHelper.CreateRoundedRect(r, r.Height / 2))
+                using (SolidBrush bgBr = new SolidBrush(p.Input))
+                {
+                    g.FillPath(bgBr, bgPath);
+                }
+
+                double curFrac = Math.Max(0.0, Math.Min(1.0, _currentPct / 75.0));
+                int fw = (int)Math.Round(curFrac * r.Width);
+                if (fw > 2)
+                {
+                    Rectangle fr = new Rectangle(0, 0, fw, r.Height);
+                    using (GraphicsPath fp = ThemeHelper.CreateRoundedRect(fr, r.Height / 2))
+                    using (SolidBrush fBr = new SolidBrush(p.Accent))
+                    {
+                        g.FillPath(fBr, fp);
+                    }
+                }
+
+                double tgtFrac = Math.Max(0.0, Math.Min(1.0, _targetPct / 75.0));
+                int tx = (int)Math.Round(tgtFrac * r.Width);
+                if (Math.Abs(_targetPct - _currentPct) >= 0.5 && tx >= 1 && tx < r.Width)
+                {
+                    using (Pen marker = new Pen(p.Warn, 2f))
+                    {
+                        g.DrawLine(marker, tx, 0, tx, r.Height);
+                    }
+                }
+            }
+            finally
+            {
+                g.SmoothingMode = prev;
+            }
+        }
+    }
+
+    internal class CollapsibleSection : Panel
+    {
+        private bool _expanded = false;
+        private bool _headerHovered = false;
+        private bool _headerPressed = false;
+        private string _title = "";
+        private string _summaryText = "";
+        private int _headerHeight = 40;
+        private int _bodyHeight = 120;
+        private UiPalette _pal = UiPalette.FromTheme("slate");
+        private Font _titleFont;
+        private Font _summaryFont;
+        private bool _ownsFonts = false;
+
+        public Panel BodyPanel { get; private set; }
+        public event EventHandler ExpandedChanged;
+
+        public CollapsibleSection()
+        {
+            this.DoubleBuffered = true;
+            this.SetStyle(
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.Selectable,
+                true
+            );
+            this.TabStop = true;
+            this.BackColor = _pal.Card;
+
+            BodyPanel = new Panel();
+            BodyPanel.BackColor = _pal.Card;
+            BodyPanel.Visible = false;
+            this.Controls.Add(BodyPanel);
+
+            this.Height = _headerHeight;
+        }
+
+        public void SetFonts(Font titleFont, Font summaryFont)
+        {
+            _titleFont = titleFont;
+            _summaryFont = summaryFont;
+            _ownsFonts = false;
+            this.Invalidate();
+        }
+
+        public string Title
+        {
+            get { return _title; }
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(_title, next, StringComparison.Ordinal)) return;
+                _title = next;
+                InvalidateHeader();
+            }
+        }
+
+        public string SummaryText
+        {
+            get { return _summaryText; }
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(_summaryText, next, StringComparison.Ordinal)) return;
+                _summaryText = next;
+                InvalidateHeader();
+            }
+        }
+
+        public int HeaderHeight
+        {
+            get { return _headerHeight; }
+            set
+            {
+                int next = Math.Max(32, value);
+                if (_headerHeight == next) return;
+                _headerHeight = next;
+                SyncChildBounds();
+                this.Invalidate();
+            }
+        }
+
+        public int BodyHeight
+        {
+            get { return _bodyHeight; }
+            set
+            {
+                int next = Math.Max(0, value);
+                if (_bodyHeight == next) return;
+                _bodyHeight = next;
+                SyncChildBounds();
+            }
+        }
+
+        public int GetPreferredHeight()
+        {
+            return _expanded ? (_headerHeight + _bodyHeight + 2) : _headerHeight;
+        }
+
+        public bool Expanded
+        {
+            get { return _expanded; }
+            set
+            {
+                if (_expanded == value) return;
+                _expanded = value;
+                SyncChildBounds();
+                this.Invalidate();
+                EventHandler handler = ExpandedChanged;
+                if (handler != null) handler(this, EventArgs.Empty);
+            }
+        }
+
+        public void SetExpandedSilent(bool value)
+        {
+            if (_expanded == value) return;
+            _expanded = value;
+            SyncChildBounds();
+            this.Invalidate();
+        }
+
+        public void ApplyPalette(UiPalette pal)
+        {
+            _pal = pal;
+            this.BackColor = pal.Card;
+            if (BodyPanel != null) BodyPanel.BackColor = pal.Card;
+            this.Invalidate();
+        }
+
+        private void InvalidateHeader()
+        {
+            if (this.Width > 0 && _headerHeight > 0)
+            {
+                this.Invalidate(new Rectangle(0, 0, this.Width, _headerHeight + 2));
+            }
+        }
+
+        private void SyncChildBounds()
+        {
+            int targetH = GetPreferredHeight();
+            if (this.Height != targetH)
+            {
+                this.Height = targetH;
+            }
+            if (BodyPanel != null)
+            {
+                BodyPanel.Visible = _expanded && _bodyHeight > 0;
+                int bw = Math.Max(0, this.Width - 2);
+                int bh = Math.Max(0, this.Height - _headerHeight - 2);
+                if (BodyPanel.Left != 1 || BodyPanel.Top != _headerHeight + 1 || BodyPanel.Width != bw || BodyPanel.Height != bh)
+                {
+                    BodyPanel.SetBounds(1, _headerHeight + 1, bw, bh);
+                }
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (BodyPanel != null)
+            {
+                int bw = Math.Max(0, this.Width - 2);
+                int bh = Math.Max(0, this.Height - _headerHeight - 2);
+                BodyPanel.SetBounds(1, _headerHeight + 1, bw, bh);
+            }
+        }
+
+        private bool IsInHeader(Point pt)
+        {
+            return pt.Y >= 0 && pt.Y <= _headerHeight && pt.X >= 0 && pt.X <= this.Width;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool inH = this.Enabled && IsInHeader(e.Location);
+            if (inH != _headerHovered)
+            {
+                _headerHovered = inH;
+                this.Cursor = inH ? Cursors.Hand : Cursors.Default;
+                InvalidateHeader();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_headerHovered || _headerPressed)
+            {
+                _headerHovered = false;
+                _headerPressed = false;
+                this.Cursor = Cursors.Default;
+                InvalidateHeader();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && this.Enabled && IsInHeader(e.Location))
+            {
+                this.Focus();
+                _headerPressed = true;
+                InvalidateHeader();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_headerPressed)
+            {
+                _headerPressed = false;
+                bool toggle = (e.Button == MouseButtons.Left && this.Enabled && IsInHeader(e.Location));
+                if (toggle)
+                {
+                    this.Expanded = !this.Expanded;
+                }
+                else
+                {
+                    InvalidateHeader();
+                }
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (this.Enabled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter))
+            {
+                this.Expanded = !this.Expanded;
+                e.Handled = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            InvalidateHeader();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            _headerPressed = false;
+            InvalidateHeader();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            // No-op: OnPaint paints the entire surface in the double buffer.
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (this.Width <= 2 || this.Height <= 2) return;
+            Graphics g = e.Graphics;
+            Color parentBg = ThemeHelper.ResolveParentBackColor(this, _pal.Bg);
+            using (SolidBrush clearBr = new SolidBrush(parentBg))
+            {
+                g.FillRectangle(clearBr, this.ClientRectangle);
+            }
+
+            int rad = _pal.CardRadius > 0 ? _pal.CardRadius : 8;
+            Rectangle outer = new Rectangle(0, 0, this.Width - 1, this.Height - 1);
+            Color borderCol = (_headerHovered || (this.Focused && this.ShowFocusCues)) ? _pal.BorderStrong : _pal.Border;
+
+            SmoothingMode prev = g.SmoothingMode;
+            try
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath outerPath = ThemeHelper.CreateRoundedRect(outer, rad))
+                {
+                    using (SolidBrush cardBr = new SolidBrush(_pal.Card))
+                    {
+                        g.FillPath(cardBr, outerPath);
+                    }
+
+                    if (_headerHovered || _headerPressed)
+                    {
+                        Color hTint = _headerPressed ? _pal.Elevated : _pal.BtnHover;
+                        GraphicsState st = g.Save();
+                        try
+                        {
+                            g.SetClip(outerPath, CombineMode.Intersect);
+                            using (SolidBrush hb = new SolidBrush(hTint))
+                            {
+                                g.FillRectangle(hb, 0, 0, this.Width, _headerHeight);
+                            }
+                        }
+                        finally
+                        {
+                            g.Restore(st);
+                        }
+                    }
+
+                    using (Pen bp = new Pen(borderCol, 1f))
+                    {
+                        g.DrawPath(bp, outerPath);
+                    }
+                }
+
+                if (_expanded)
+                {
+                    using (Pen divPen = new Pen(_pal.Border, 1f))
+                    {
+                        g.DrawLine(divPen, 12, _headerHeight, this.Width - 13, _headerHeight);
+                    }
+                }
+
+                // Rounded chevron pill on left
+                int chevSize = 22;
+                int chevX = 14;
+                int chevY = (_headerHeight - chevSize) / 2;
+                Rectangle chevRect = new Rectangle(chevX, chevY, chevSize, chevSize);
+                int chevRad = Math.Max(5, _pal.ControlRadius);
+                Color chevBg = _expanded ? _pal.AccentDim : _pal.Elevated;
+                Color chevBorder = _expanded ? _pal.Accent : _pal.BorderStrong;
+                Color chevFg = _expanded ? _pal.Accent : _pal.TextSecondary;
+                using (GraphicsPath cp = ThemeHelper.CreateRoundedRect(chevRect, chevRad))
+                using (SolidBrush cb = new SolidBrush(chevBg))
+                using (Pen cpen = new Pen(chevBorder, 1f))
+                {
+                    g.FillPath(cb, cp);
+                    g.DrawPath(cpen, cp);
+                }
+
+                float cx = chevRect.X + chevRect.Width / 2f;
+                float cy = chevRect.Y + chevRect.Height / 2f;
+                using (Pen ap = new Pen(chevFg, 1.7f))
+                {
+                    ap.StartCap = LineCap.Round;
+                    ap.EndCap = LineCap.Round;
+                    ap.LineJoin = LineJoin.Round;
+                    if (_expanded)
+                    {
+                        g.DrawLine(ap, cx - 3.5f, cy - 1.5f, cx, cy + 2.2f);
+                        g.DrawLine(ap, cx, cy + 2.2f, cx + 3.5f, cy - 1.5f);
+                    }
+                    else
+                    {
+                        g.DrawLine(ap, cx - 1.5f, cy - 3.5f, cx + 2.2f, cy);
+                        g.DrawLine(ap, cx + 2.2f, cy, cx - 1.5f, cy + 3.5f);
+                    }
+                }
+            }
+            finally
+            {
+                g.SmoothingMode = prev;
+            }
+
+            Font tFont = _titleFont ?? this.Font;
+            Font sFont = _summaryFont ?? this.Font;
+
+            int textX = 44;
+            int rightPad = 14;
+            int availTextW = Math.Max(60, this.Width - textX - rightPad);
+            int titleW = availTextW;
+            if (!string.IsNullOrEmpty(_summaryText))
+            {
+                Size titleMeasured = TextRenderer.MeasureText(_title, tFont, new Size(availTextW, _headerHeight), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                int desiredTitleW = Math.Min(titleMeasured.Width + 8, Math.Max(120, availTextW / 2));
+                titleW = desiredTitleW;
+
+                int sumX = textX + titleW + 8;
+                int sumW = Math.Max(40, this.Width - rightPad - sumX);
+                Rectangle sumRect = new Rectangle(sumX, 0, sumW, _headerHeight);
+                TextRenderer.DrawText(
+                    g,
+                    _summaryText,
+                    sFont,
+                    sumRect,
+                    _pal.Muted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix
+                );
+            }
+
+            Rectangle titleRect = new Rectangle(textX, 0, titleW, _headerHeight);
+            TextRenderer.DrawText(
+                g,
+                _title,
+                tFont,
+                titleRect,
+                _pal.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix
+            );
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _ownsFonts)
+            {
+                if (_titleFont != null) { try { _titleFont.Dispose(); } catch { } _titleFont = null; }
+                if (_summaryFont != null) { try { _summaryFont.Dispose(); } catch { } _summaryFont = null; }
+            }
+            base.Dispose(disposing);
         }
     }
 }

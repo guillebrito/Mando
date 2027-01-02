@@ -107,6 +107,16 @@ namespace Mando
         private static T AwaitOp<T>(Windows.Foundation.IAsyncOperation<T> op)
         {
             if (op == null) return default(T);
+            if (op.Status == Windows.Foundation.AsyncStatus.Completed)
+            {
+                try { return op.GetResults(); }
+                finally { try { op.Close(); } catch { } }
+            }
+            if (op.Status != Windows.Foundation.AsyncStatus.Started)
+            {
+                try { op.Close(); } catch { }
+                return default(T);
+            }
             object sync = new object();
             bool done = false;
             bool disposed = false;
@@ -160,6 +170,16 @@ namespace Mando
         private static uint AwaitLoad(DataReaderLoadOperation op)
         {
             if (op == null) return 0;
+            if (op.Status == Windows.Foundation.AsyncStatus.Completed)
+            {
+                try { return op.GetResults(); }
+                finally { try { op.Close(); } catch { } }
+            }
+            if (op.Status != Windows.Foundation.AsyncStatus.Started)
+            {
+                try { op.Close(); } catch { }
+                return 0;
+            }
             object sync = new object();
             bool done = false;
             bool disposed = false;
@@ -787,7 +807,14 @@ namespace Mando
                 {
                     lock (LockObj)
                     {
+                        DateTime nowUtc = DateTime.UtcNow;
+                        if (Playing && DurationSec > 0)
+                        {
+                            double dt = (nowUtc - LastTimelineUtc).TotalSeconds;
+                            if (dt > 0) PositionSec = ClampPosition(PositionSec + dt * EffectivePlaybackRate, DurationSec);
+                        }
                         Playing = false;
+                        LastTimelineUtc = nowUtc;
                     }
                     Program.InvalidateStatsCache();
                     return true;
@@ -818,6 +845,7 @@ namespace Mando
                     lock (LockObj)
                     {
                         Playing = true;
+                        LastTimelineUtc = DateTime.UtcNow;
                     }
                     Program.InvalidateStatsCache();
                     return true;
@@ -845,57 +873,15 @@ namespace Mando
 
         public static bool SeekBy(double deltaSec)
         {
-            try
-            {
-                GlobalSystemMediaTransportControlsSession session = PickSession();
-                if (session == null) return false;
-                GlobalSystemMediaTransportControlsSessionTimelineProperties tl = session.GetTimelineProperties();
-                DateTime nowBefore = DateTime.UtcNow;
-                double preRawPos = tl != null ? tl.Position.TotalSeconds : -1;
-                DateTime preUpdatedUtc = DateTime.MinValue;
-                TryGetValidUpdatedUtc(tl, nowBefore, out preUpdatedUtc);
-                double cur = preRawPos >= 0 ? preRawPos : 0;
-                double end = tl != null ? tl.EndTime.TotalSeconds : 0;
-                lock (LockObj)
-                {
-                    if (HasSession && DurationSec > 0)
-                    {
-                        double est = PositionSec;
-                        if (Playing)
-                        {
-                            double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
-                            if (dt > 0) est += dt * EffectivePlaybackRate;
-                        }
-                        if (est >= 0) cur = est;
-                        if (end <= 0) end = DurationSec;
-                    }
-                }
-                double target = cur + deltaSec;
-                if (target < 0) target = 0;
-                if (end > 0 && target > end) target = end;
-                long ticks = (long)(target * 10000000.0);
-                bool ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks));
-                if (ok)
-                {
-                    lock (LockObj)
-                    {
-                        DateTime nowUtc = DateTime.UtcNow;
-                        PositionSec = target;
-                        LastTimelineUtc = nowUtc;
-                        SeekHoldUntilUtc = nowUtc.AddSeconds(1.8);
-                        SeekHoldRawPos = preRawPos;
-                        SeekHoldSmtcUpdatedUtc = preUpdatedUtc;
-                        ResetRateEstimatorLocked();
-                    }
-                    Program.InvalidateStatsCache();
-                }
-                return ok;
-            }
-            catch { }
-            return false;
+            return SeekInternal(true, deltaSec);
         }
 
         public static bool SeekTo(double posSec)
+        {
+            return SeekInternal(false, posSec);
+        }
+
+        private static bool SeekInternal(bool isRelative, double value)
         {
             try
             {
@@ -907,11 +893,34 @@ namespace Mando
                 DateTime preUpdatedUtc = DateTime.MinValue;
                 TryGetValidUpdatedUtc(tl, nowBefore, out preUpdatedUtc);
                 double end = tl != null ? tl.EndTime.TotalSeconds : 0;
-                lock (LockObj)
+                double target;
+                if (isRelative)
                 {
-                    if (end <= 0 && DurationSec > 0) end = DurationSec;
+                    double cur = preRawPos >= 0 ? preRawPos : 0;
+                    lock (LockObj)
+                    {
+                        if (HasSession && DurationSec > 0)
+                        {
+                            double est = PositionSec;
+                            if (Playing)
+                            {
+                                double dt = (DateTime.UtcNow - LastTimelineUtc).TotalSeconds;
+                                if (dt > 0) est += dt * EffectivePlaybackRate;
+                            }
+                            if (est >= 0) cur = est;
+                            if (end <= 0) end = DurationSec;
+                        }
+                    }
+                    target = cur + value;
                 }
-                double target = posSec;
+                else
+                {
+                    lock (LockObj)
+                    {
+                        if (end <= 0 && DurationSec > 0) end = DurationSec;
+                    }
+                    target = value;
+                }
                 if (target < 0) target = 0;
                 if (end > 0 && target > end) target = end;
                 long ticks = (long)(target * 10000000.0);

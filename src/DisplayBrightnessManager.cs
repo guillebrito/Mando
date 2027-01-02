@@ -315,9 +315,6 @@ namespace Mando
         private static bool GameOverridePrimary = false;
         private static string ActiveNonSwgohGameName = "";
 
-        private static readonly object TitleCacheLock = new object();
-        private static Dictionary<string, string> GameTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
         private static bool IsOnUiThread()
         {
             Control mc = MarshalControl;
@@ -595,7 +592,7 @@ namespace Mando
                     string id = info.Id ?? "";
                     if (IsSwgohText(id)) continue;
 
-                    string title = ResolveGameTitle(id);
+                    string title = GameLauncherManager.GetGameTitleById(id);
                     if (IsSwgohText(title)) continue;
 
                     hasNonSwgoh = true;
@@ -634,30 +631,6 @@ namespace Mando
             if (lower.IndexOf("galaxy of heroes", StringComparison.Ordinal) >= 0) return true;
             if (lower.IndexOf("galaxyofheroes", StringComparison.Ordinal) >= 0) return true;
             return false;
-        }
-
-        private static string ResolveGameTitle(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return "";
-            lock (TitleCacheLock)
-            {
-                string cached;
-                if (GameTitleCache.TryGetValue(id, out cached) && !string.IsNullOrEmpty(cached))
-                {
-                    return cached;
-                }
-            }
-            string direct = GameLauncherManager.GetGameTitleById(id);
-            if (!string.IsNullOrEmpty(direct))
-            {
-                lock (TitleCacheLock)
-                {
-                    if (GameTitleCache.Count > 256) GameTitleCache.Clear();
-                    GameTitleCache[id] = direct;
-                }
-                return direct;
-            }
-            return "";
         }
 
         private static Dictionary<string, string> QueryWmiMonitorNames()

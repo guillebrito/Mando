@@ -45,10 +45,6 @@
     let pcWasConnectedOnceForTv = false;
     let manualUsbReconnectPending = false;
 
-    function getNativeServerUrl() {
-      return IS_NATIVE_APK ? USB_SERVER_URL : '';
-    }
-
     function apiUrl(path) {
       if (!path) return path;
       if (!IS_NATIVE_APK || !String(path).startsWith('/api/')) return path;
@@ -470,7 +466,8 @@
     let mediaClockLastBarPct = -1;
     let pipClockLastIntSec = -1;
     let pipClockLastBarPct = -1;
-    let mediaClockRafId = null;
+    let mediaClockIntervalId = null;
+    let mediaClockIntervalMs = 0;
     let mediaScrubbing = false;
     let mediaScrubRatio = 0;
     let mediaScrubCommitUntil = 0;
@@ -778,7 +775,6 @@
     let inFlight = false;
     let goalReturnTimer = null;
     let goalReturnPage = null;
-    let isGoalTempJump = false;
     let isGoalAutoScroll = false;
     let goalAutoScrollTimer = null;
 
@@ -796,7 +792,6 @@
         if (goalReturnPage === null) {
           goalReturnPage = currentPageIdx;
         }
-        isGoalTempJump = true;
         isGoalAutoScroll = true;
         clearTimeout(goalAutoScrollTimer);
         goalAutoScrollTimer = setTimeout(() => { isGoalAutoScroll = false; }, 700);
@@ -846,7 +841,6 @@
       document.body.dataset.page = String(idx);
       updatePageDots(idx);
       handlePageChange(idx);
-      isGoalTempJump = false;
     }
 
     function handlePageChange(idx) {
@@ -876,7 +870,7 @@
           }
         }
       } else if (prev === 2) {
-        if (typeof stopClockTimer === 'function') stopClockTimer();
+        if (typeof startClockTimer === 'function') startClockTimer();
         if (typeof stopAutoRotateTimer === 'function') stopAutoRotateTimer();
       }
       if (typeof syncSsePage === 'function' && typeof isSseHealthy === 'function' && isSseHealthy()) {
@@ -990,12 +984,14 @@
     }
 
     function openPowerModal() {
-      document.getElementById('powerModal').classList.add('open');
+      const pm = document.getElementById('powerModal');
+      if (pm) pm.classList.add('open');
       if (typeof syncHwBrightnessUI === 'function') syncHwBrightnessUI();
       if (typeof startAutoCurveLivePoll === 'function') startAutoCurveLivePoll();
     }
     function closePowerModal() {
-      document.getElementById('powerModal').classList.remove('open');
+      const pm = document.getElementById('powerModal');
+      if (pm) pm.classList.remove('open');
       if (typeof stopAutoCurveLivePoll === 'function') stopAutoCurveLivePoll();
     }
     function toggleVolPopover(ev) {
@@ -1093,9 +1089,13 @@
       return (prefixSvg || '') + bolt + icon + '<span>' + p + '%</span>';
     }
 
+    let lastBattPillSig = '';
     function renderBatteryPills(pct, charging) {
       const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       const chg = !!charging;
+      const sig = p + ':' + (chg ? 1 : 0);
+      if (sig === lastBattPillSig) return;
+      lastBattPillSig = sig;
       const cls = 'batt-pill' + getPhoneBatteryPillStateClass(p, chg);
       const showBolt = chg && p < 100;
       const html = buildBatteryPillInnerHtml(p, showBolt, '');
@@ -1990,6 +1990,7 @@
           battHealthPollTimer = null;
           return;
         }
+        if (appHidden || document.hidden || standbyBlackoutActive) return;
         renderBatteryHealthModal(readBatteryDetailsNow());
       }, 2000);
     };
@@ -2297,7 +2298,7 @@
       pollPhoneMicStatus();
       clearInterval(audioHubTimer);
       audioHubTimer = setInterval(() => {
-        if (appHidden || document.hidden || pcOfflineMode) return;
+        if (appHidden || document.hidden || standbyBlackoutActive || pcOfflineMode) return;
         if (modal.classList.contains('open')) {
           loadAudioHubDevices(true);
           loadAudioHubInputs(true);
@@ -2662,13 +2663,27 @@
           clearTimeout(widgetsPollTimer);
           widgetsPollTimer = null;
         }
+        if (typeof stopClockTimer === 'function') stopClockTimer();
+        if (typeof stopAutoRotateTimer === 'function') stopAutoRotateTimer();
+        if (typeof pipActiveMode !== 'undefined' && pipActiveMode && typeof stopPipMode === 'function') {
+          stopPipMode(true);
+        }
+        if (typeof stopAcCalibrateLoop === 'function') stopAcCalibrateLoop(true);
+        if (typeof _stopBtAutoRefresh === 'function') _stopBtAutoRefresh();
         if (typeof stopStadiumLiveLoop === 'function') stopStadiumLiveLoop();
       } else if (!appHidden && !document.hidden) {
+        if (typeof startClockTimer === 'function') startClockTimer();
+        if (typeof syncAutoRotateUI === 'function') syncAutoRotateUI();
+        if (currentPageIdx === 3 && typeof startPipMode === 'function') startPipMode();
         if (typeof resumeStatsTransport === 'function') resumeStatsTransport();
         if (typeof pollWidgets === 'function') pollWidgets();
         if (typeof syncStadiumLiveLoopState === 'function') syncStadiumLiveLoopState();
         if (typeof renderMediaProgressDOM === 'function') renderMediaProgressDOM(true);
         if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
+        if (typeof _isBtModalOpen === 'function' && _isBtModalOpen() && typeof _startBtAutoRefresh === 'function') {
+          _startBtAutoRefresh();
+          if (typeof loadBluetoothDevices === 'function') loadBluetoothDevices(true);
+        }
       }
       const curtain = document.getElementById('standbyCurtain');
       if (!curtain) return;
@@ -2747,6 +2762,12 @@
       if (hasClass('hivePopup', 'show')) {
         if (!safeCall(window.minimizeHivePopup)) {
           document.getElementById('hivePopup').classList.remove('show');
+        }
+        return true;
+      }
+      if (hasClass('acCalibrateModal', 'open')) {
+        if (!safeCall(typeof closeAcCalibrateModal === 'function' ? closeAcCalibrateModal : null)) {
+          document.getElementById('acCalibrateModal').classList.remove('open');
         }
         return true;
       }
@@ -2840,8 +2861,11 @@
       } catch (e) {}
     }
 
+    let lastPlayIconState = null;
     function updatePlayIcon(playing) {
       const p = !!playing;
+      if (p === lastPlayIconState) return;
+      lastPlayIconState = p;
       const playIcon = document.getElementById('playIcon');
       const pauseIcon = document.getElementById('pauseIcon');
       if (playIcon) playIcon.style.display = p ? 'none' : 'block';
@@ -2854,8 +2878,12 @@
       if (playerCard) playerCard.classList.toggle('is-playing', p);
     }
 
-    function updateMicUI(muted) {
+    let lastMicMuteState = null;
+    function updateMicUI(muted, force) {
       const m = !!muted;
+      renderHeaderMicMuteIndicator(m);
+      if (!force && m === lastMicMuteState) return;
+      lastMicMuteState = m;
       const btn = document.getElementById('micBtn');
       const lbl = document.getElementById('micLabel');
       if (m) {
@@ -2865,7 +2893,6 @@
         if (btn) btn.classList.remove('active-mute');
         if (lbl) lbl.textContent = 'Mute Mic';
       }
-      renderHeaderMicMuteIndicator(m);
     }
 
     function onVolInput(val) {
@@ -2894,8 +2921,12 @@
       } catch (e) {}
     }
 
-    function updateVolMuteUI(muted) {
+    let lastVolMuteState = null;
+    function updateVolMuteUI(muted, force) {
       const m = !!muted;
+      renderHeaderSpkMuteIndicator(m);
+      if (!force && m === lastVolMuteState) return;
+      lastVolMuteState = m;
       const btn = document.getElementById('volMuteBtn');
       if (btn) btn.className = m ? 'vol-btn muted' : 'vol-btn';
       const w1 = document.getElementById('volWave1');
@@ -2912,7 +2943,11 @@
       if (railMute) railMute.classList.toggle('muted', m);
       const vmBtn = document.getElementById('btn-volmute');
       if (vmBtn) vmBtn.classList.toggle('active-mute', m);
-      renderHeaderSpkMuteIndicator(m);
+    }
+
+    function resetDeckAudioUiCache() {
+      lastMicMuteState = null;
+      lastVolMuteState = null;
     }
 
     function fmtTime(sec) {
@@ -2973,13 +3008,18 @@
       }
     });
     document.addEventListener('fullscreenchange', updateFsHint);
-    document.addEventListener('visibilitychange', () => {
-      syncWeatherAnimState();
-      if (document.visibilityState === 'visible') {
-        enterFullscreenAndWakeLock();
-      }
-    });
     updateFsHint();
+
+    function setTextIfDiff(el, val) {
+      if (!el) return;
+      const s = String(val);
+      if (el.textContent !== s) el.textContent = s;
+    }
+
+    function setWidthIfDiff(el, w) {
+      if (!el) return;
+      if (el.style.width !== w) el.style.width = w;
+    }
 
     function setTemp(el, val, warmAt, hotAt) {
       const nextVal = (val !== null && val !== undefined) ? String(val) : '--';
@@ -2996,27 +3036,70 @@
       }
     }
 
+    const _chartLastSig = {};
     function drawAreaChart(lineId, areaId, history, w, h, fixedMax) {
       const line = document.getElementById(lineId);
       const area = document.getElementById(areaId);
       if (!line || !area) return;
-      if (history.length < 2) {
-        line.setAttribute('points', '');
-        area.setAttribute('d', '');
+      const len = history.length;
+      if (len < 2) {
+        if (_chartLastSig[lineId] !== '') {
+          _chartLastSig[lineId] = '';
+          line.setAttribute('points', '');
+          area.setAttribute('d', '');
+        }
         return;
       }
-      const maxV = fixedMax ? fixedMax : Math.max(60, ...history) * 1.12;
-      const startSlot = MAX_PTS - history.length;
-      const pts = history.map((v, i) => {
-        const x = ((startSlot + i) / (MAX_PTS - 1)) * w;
-        const clamped = Math.max(0, Math.min(maxV, v));
-        const y = h - (clamped / maxV) * (h - 6) - 2;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      });
-      line.setAttribute('points', pts.join(' '));
-      const firstX = pts[0].split(',')[0];
-      const lastX = pts[pts.length - 1].split(',')[0];
-      area.setAttribute('d', `M ${firstX},${h} L ${pts.join(' L ')} L ${lastX},${h} Z`);
+      const sig = len + ':' + history[0] + ':' + history[len - 1] + ':' + history[len >> 1];
+      if (_chartLastSig[lineId] === sig && len === MAX_PTS && history[len - 1] === history[len - 2]) {
+        // Check full equality only when endpoints & midpoint match to avoid stale draw on identical flatlines
+        let allEq = true;
+        const prevArr = line._lastPtsArr;
+        if (!prevArr || prevArr.length !== len) {
+          allEq = false;
+        } else {
+          for (let i = 0; i < len; i++) {
+            if (prevArr[i] !== history[i]) { allEq = false; break; }
+          }
+        }
+        if (allEq) return;
+      }
+      _chartLastSig[lineId] = sig;
+      line._lastPtsArr = history.slice();
+
+      let maxV = fixedMax;
+      if (!maxV) {
+        maxV = 60;
+        for (let i = 0; i < len; i++) {
+          if (history[i] > maxV) maxV = history[i];
+        }
+        maxV *= 1.12;
+      }
+      const startSlot = MAX_PTS - len;
+      const invMaxX = w / (MAX_PTS - 1);
+      const scaleY = (h - 6) / maxV;
+      let ptsStr = '';
+      let areaStr = '';
+      let firstX = '';
+      let lastX = '';
+      for (let i = 0; i < len; i++) {
+        const xStr = ((startSlot + i) * invMaxX).toFixed(1);
+        const v = history[i];
+        const clamped = v < 0 ? 0 : (v > maxV ? maxV : v);
+        const yStr = (h - clamped * scaleY - 2).toFixed(1);
+        const pair = xStr + ',' + yStr;
+        if (i === 0) {
+          firstX = xStr;
+          ptsStr = pair;
+          areaStr = 'M ' + xStr + ',' + h + ' L ' + pair;
+        } else {
+          ptsStr += ' ' + pair;
+          areaStr += ' L ' + pair;
+        }
+        if (i === len - 1) lastX = xStr;
+      }
+      line.setAttribute('points', ptsStr);
+      area.setAttribute('d', areaStr + ' L ' + lastX + ',' + h + ' Z');
     }
 
     function computeRollingFpsStats(samples) {
@@ -3091,23 +3174,61 @@
       }).join('');
     }
 
+    let _p0Dom = null;
+    function getPage0Dom() {
+      if (_p0Dom) return _p0Dom;
+      _p0Dom = {
+        fpsVal: document.getElementById('fpsVal'),
+        ftVal: document.getElementById('ftVal'),
+        fpsBadge: document.getElementById('fpsBadge'),
+        fpsAvg: document.getElementById('fpsAvg'),
+        fpsMin: document.getElementById('fpsMin'),
+        fpsMax: document.getElementById('fpsMax'),
+        fps1Low: document.getElementById('fps1Low'),
+        fps01Low: document.getElementById('fps01Low'),
+        gpuName: document.getElementById('gpuName'),
+        gpuUsage: document.getElementById('gpuUsage'),
+        gpuTemp: document.getElementById('gpuTemp'),
+        vramText: document.getElementById('vramText'),
+        vramPct: document.getElementById('vramPct'),
+        vramBar: document.getElementById('vramBar'),
+        gpuClock: document.getElementById('gpuClock'),
+        gpuPower: document.getElementById('gpuPower'),
+        gpuFan: document.getElementById('gpuFan'),
+        totalPower: document.getElementById('totalPower'),
+        cpuName: document.getElementById('cpuName'),
+        cpuUsage: document.getElementById('cpuUsage'),
+        cpuTemp: document.getElementById('cpuTemp'),
+        cpuClock: document.getElementById('cpuClock'),
+        cpuPower: document.getElementById('cpuPower'),
+        ramText: document.getElementById('ramText'),
+        ramPct: document.getElementById('ramPct'),
+        ramBar: document.getElementById('ramBar'),
+        ramSpeed: document.getElementById('ramSpeed')
+      };
+      return _p0Dom;
+    }
+
     function renderPage0Stats(d) {
       if (!d) return;
       renderBluetoothBatteryPills(d.btBatteries);
-      const fpsEl = document.getElementById('fpsVal');
-      const ftEl = document.getElementById('ftVal');
-      const badge = document.getElementById('fpsBadge');
+      const el = getPage0Dom();
+      const fpsEl = el.fpsVal;
+      const ftEl = el.ftVal;
+      const badge = el.fpsBadge;
 
       if (d.fps !== null && d.fps > 0) {
         drawAreaChart('fpsLine', 'fpsArea', fpsHistory, 200, 70, null);
-        fpsEl.textContent = Math.round(d.fps);
+        setTextIfDiff(fpsEl, Math.round(d.fps));
         const ftTxt = d.frametime !== null ? String(d.frametime) : '--';
-        if (ftEl.dataset.lastVal !== ftTxt) {
+        if (ftEl && ftEl.dataset.lastVal !== ftTxt) {
           ftEl.dataset.lastVal = ftTxt;
           ftEl.innerHTML = ftTxt + '<span>ms</span>';
         }
-        badge.textContent = d.activeApp ? d.activeApp.toUpperCase() : 'ACTIVO';
-        badge.className = 'pill live';
+        if (badge) {
+          setTextIfDiff(badge, d.activeApp ? d.activeApp.toUpperCase() : 'ACTIVO');
+          if (badge.className !== 'pill live') badge.className = 'pill live';
+        }
 
         const needCalc = !(d.fpsAvg !== null && d.fpsAvg > 0 &&
           d.fpsMin !== null && d.fpsMin > 0 &&
@@ -3121,27 +3242,29 @@
         const p1V  = (d.fps1Low !== null && d.fps1Low > 0) ? Math.round(d.fps1Low) : (calc ? calc.p1 : null);
         const p01V = (d.fps01Low !== null && d.fps01Low > 0) ? Math.round(d.fps01Low) : (calc ? calc.p01 : null);
 
-        document.getElementById('fpsAvg').textContent = avgV !== null ? avgV : '--';
-        document.getElementById('fpsMin').textContent = minV !== null ? minV : '--';
-        document.getElementById('fpsMax').textContent = maxV !== null ? maxV : '--';
-        document.getElementById('fps1Low').textContent = p1V !== null ? p1V : '--';
-        document.getElementById('fps01Low').textContent = p01V !== null ? p01V : '--';
+        setTextIfDiff(el.fpsAvg, avgV !== null ? avgV : '--');
+        setTextIfDiff(el.fpsMin, minV !== null ? minV : '--');
+        setTextIfDiff(el.fpsMax, maxV !== null ? maxV : '--');
+        setTextIfDiff(el.fps1Low, p1V !== null ? p1V : '--');
+        setTextIfDiff(el.fps01Low, p01V !== null ? p01V : '--');
       } else {
         if (noGameTicks > 12) {
           drawAreaChart('fpsLine', 'fpsArea', fpsHistory, 200, 70, null);
         }
-        fpsEl.textContent = '--';
-        if (ftEl.dataset.lastVal !== '--') {
+        setTextIfDiff(fpsEl, '--');
+        if (ftEl && ftEl.dataset.lastVal !== '--') {
           ftEl.dataset.lastVal = '--';
           ftEl.innerHTML = '--<span>ms</span>';
         }
-        document.getElementById('fpsAvg').textContent = '--';
-        document.getElementById('fpsMin').textContent = '--';
-        document.getElementById('fpsMax').textContent = '--';
-        document.getElementById('fps1Low').textContent = '--';
-        document.getElementById('fps01Low').textContent = '--';
-        badge.textContent = d.afterburner ? 'ESPERANDO JUEGO' : 'ABRÍ AFTERBURNER';
-        badge.className = 'pill off';
+        setTextIfDiff(el.fpsAvg, '--');
+        setTextIfDiff(el.fpsMin, '--');
+        setTextIfDiff(el.fpsMax, '--');
+        setTextIfDiff(el.fps1Low, '--');
+        setTextIfDiff(el.fps01Low, '--');
+        if (badge) {
+          setTextIfDiff(badge, d.afterburner ? 'ESPERANDO JUEGO' : 'ABRÍ AFTERBURNER');
+          if (badge.className !== 'pill off') badge.className = 'pill off';
+        }
       }
 
       const gpu = d.gpu || {};
@@ -3149,38 +3272,38 @@
       const ram = d.ram || {};
 
       // GPU
-      document.getElementById('gpuName').textContent = (gpu.name || 'NVIDIA GPU').replace('NVIDIA GeForce ', '');
-      document.getElementById('gpuUsage').textContent = (gpu.usage !== null && gpu.usage !== undefined) ? `${gpu.usage}%` : '--%';
+      setTextIfDiff(el.gpuName, (gpu.name || 'NVIDIA GPU').replace('NVIDIA GeForce ', ''));
+      setTextIfDiff(el.gpuUsage, (gpu.usage !== null && gpu.usage !== undefined) ? `${gpu.usage}%` : '--%');
       if (gpu.usage !== null && gpu.usage !== undefined) {
         drawAreaChart('gpuLine', 'gpuArea', gpuHistory, 240, 100, 100);
       }
-      setTemp(document.getElementById('gpuTemp'), gpu.temp, 70, 80);
+      if (el.gpuTemp) setTemp(el.gpuTemp, gpu.temp, 70, 80);
 
       if (gpu.vramUsedGB !== null && gpu.vramUsedGB !== undefined && gpu.vramTotalGB !== null && gpu.vramTotalGB > 0) {
         const vPct = Math.min(100, Math.round((gpu.vramUsedGB / gpu.vramTotalGB) * 100));
-        document.getElementById('vramText').textContent = `${gpu.vramUsedGB} / ${gpu.vramTotalGB} GB`;
-        document.getElementById('vramPct').textContent = `${vPct}%`;
-        document.getElementById('vramBar').style.width = `${vPct}%`;
+        setTextIfDiff(el.vramText, `${gpu.vramUsedGB} / ${gpu.vramTotalGB} GB`);
+        setTextIfDiff(el.vramPct, `${vPct}%`);
+        setWidthIfDiff(el.vramBar, `${vPct}%`);
       }
-      document.getElementById('gpuClock').textContent = (gpu.clock !== null && gpu.clock !== undefined) ? `${gpu.clock} MHz` : '--';
-      document.getElementById('gpuPower').textContent = (gpu.power !== null && gpu.power !== undefined) ? `${gpu.power} W` : '--';
-      const gpuFanEl = document.getElementById('gpuFan');
+      setTextIfDiff(el.gpuClock, (gpu.clock !== null && gpu.clock !== undefined) ? `${gpu.clock} MHz` : '--');
+      setTextIfDiff(el.gpuPower, (gpu.power !== null && gpu.power !== undefined) ? `${gpu.power} W` : '--');
+      const gpuFanEl = el.gpuFan;
       if (gpuFanEl) {
         if (gpu.fan !== null && gpu.fan !== undefined) {
-          gpuFanEl.textContent = gpu.fan === 0 ? 'FAN 0% (0dB)' : `FAN ${gpu.fan}%`;
+          setTextIfDiff(gpuFanEl, gpu.fan === 0 ? 'FAN 0% (0dB)' : `FAN ${gpu.fan}%`);
           gpuFanEl.classList.toggle('spinning', gpu.fan > 0);
         } else {
-          gpuFanEl.textContent = 'FAN --';
+          setTextIfDiff(gpuFanEl, 'FAN --');
           gpuFanEl.classList.remove('spinning');
         }
       }
-      const totPwrEl = document.getElementById('totalPower');
+      const totPwrEl = el.totalPower;
       if (totPwrEl) {
         if ((gpu.power !== null && gpu.power !== undefined) || (cpu.power !== null && cpu.power !== undefined)) {
           const totW = Math.round((gpu.power || 0) + (cpu.power || 0));
-          totPwrEl.textContent = `${totW} W`;
+          setTextIfDiff(totPwrEl, `${totW} W`);
         } else {
-          totPwrEl.textContent = '-- W';
+          setTextIfDiff(totPwrEl, '-- W');
         }
       }
 
@@ -3190,25 +3313,25 @@
       renderNetRow('netUp', '↑', Number(netObj.upMbps) || 0, 50, true);
 
       // CPU
-      document.getElementById('cpuName').textContent = (cpu.name || 'CPU').replace(/\s+with Radeon.*/i, '').replace(/Processor/i, '').trim();
-      document.getElementById('cpuUsage').textContent = (cpu.usage !== null && cpu.usage !== undefined) ? `${cpu.usage}%` : '--%';
+      setTextIfDiff(el.cpuName, (cpu.name || 'CPU').replace(/\s+with Radeon.*/i, '').replace(/Processor/i, '').trim());
+      setTextIfDiff(el.cpuUsage, (cpu.usage !== null && cpu.usage !== undefined) ? `${cpu.usage}%` : '--%');
       if (cpu.usage !== null && cpu.usage !== undefined) {
         drawAreaChart('cpuLine', 'cpuArea', cpuHistory, 240, 100, 100);
       }
-      setTemp(document.getElementById('cpuTemp'), cpu.temp, 75, 85);
-      document.getElementById('cpuClock').textContent = (cpu.clock !== null && cpu.clock !== undefined) ? `${cpu.clock} MHz` : '--';
-      document.getElementById('cpuPower').textContent = (cpu.power !== null && cpu.power !== undefined) ? `${cpu.power} W` : '--';
+      if (el.cpuTemp) setTemp(el.cpuTemp, cpu.temp, 75, 85);
+      setTextIfDiff(el.cpuClock, (cpu.clock !== null && cpu.clock !== undefined) ? `${cpu.clock} MHz` : '--');
+      setTextIfDiff(el.cpuPower, (cpu.power !== null && cpu.power !== undefined) ? `${cpu.power} W` : '--');
 
       // RAM
       if (ram.usedGB !== null && ram.usedGB !== undefined && ram.totalGB !== null && ram.totalGB !== undefined) {
-        document.getElementById('ramText').textContent = `${ram.usedGB} / ${ram.totalGB} GB`;
-        document.getElementById('ramPct').textContent = `${ram.percent}%`;
-        document.getElementById('ramBar').style.width = `${ram.percent}%`;
+        setTextIfDiff(el.ramText, `${ram.usedGB} / ${ram.totalGB} GB`);
+        setTextIfDiff(el.ramPct, `${ram.percent}%`);
+        setWidthIfDiff(el.ramBar, `${ram.percent}%`);
       }
-      const ramSpdEl = document.getElementById('ramSpeed');
+      const ramSpdEl = el.ramSpeed;
       if (ramSpdEl && ram.speedMHz !== null && ram.speedMHz > 0) {
-        ramSpdEl.textContent = `${ram.speedMHz} MHz`;
-        ramSpdEl.style.display = 'inline-block';
+        setTextIfDiff(ramSpdEl, `${ram.speedMHz} MHz`);
+        if (ramSpdEl.style.display !== 'inline-block') ramSpdEl.style.display = 'inline-block';
       }
 
       // DISKS (dynamic fixed drives)
@@ -3304,11 +3427,12 @@
       if (typeof updateDiscordVoiceUI === 'function') updateDiscordVoiceUI(d.discord);
       if (d.audio) {
         if (!volDragging) {
-          document.getElementById('volSlider').value = d.audio.volume;
-          document.getElementById('volVal').textContent = d.audio.volume + '%';
-          updateVolSliderFill(d.audio.volume);
-          const railVol = document.getElementById('railVolVal');
-          if (railVol) railVol.textContent = Math.max(0, Math.min(100, Math.round(Number(d.audio.volume) || 0))) + '%';
+          const vol = Math.max(0, Math.min(100, Math.round(Number(d.audio.volume) || 0)));
+          const volStr = String(vol);
+          const slider = document.getElementById('volSlider');
+          if (slider && slider.value !== volStr) slider.value = volStr;
+          setTextIfDiff(document.getElementById('volVal'), vol + '%');
+          updateVolSliderFill(vol);
         }
         updateVolMuteUI(d.audio.muted);
         updateMicUI(d.audio.micMuted);
@@ -3324,17 +3448,19 @@
         const railFb = document.getElementById('railCoverFallback');
 
         const setCoversVisible = (show) => {
-          if (img) img.style.display = show ? 'block' : 'none';
-          if (fb) fb.style.display = show ? 'none' : 'block';
-          if (railImg) railImg.style.display = show ? 'block' : 'none';
-          if (railFb) railFb.style.display = show ? 'none' : 'block';
+          const imgD = show ? 'block' : 'none';
+          const fbD = show ? 'none' : 'block';
+          if (img && img.style.display !== imgD) img.style.display = imgD;
+          if (fb && fb.style.display !== fbD) fb.style.display = fbD;
+          if (railImg && railImg.style.display !== imgD) railImg.style.display = imgD;
+          if (railFb && railFb.style.display !== fbD) railFb.style.display = fbD;
         };
 
         if (m.active && m.title) {
-          document.getElementById('trackTitle').textContent = m.title;
-          document.getElementById('trackArtist').textContent = m.artist || 'YouTube Music';
-          document.getElementById('mediaSource').textContent = m.source || 'YOUTUBE MUSIC';
-          document.getElementById('mediaDur').textContent = fmtTime(lastMediaDurationSec || m.duration);
+          setTextIfDiff(document.getElementById('trackTitle'), m.title);
+          setTextIfDiff(document.getElementById('trackArtist'), m.artist || 'YouTube Music');
+          setTextIfDiff(document.getElementById('mediaSource'), m.source || 'YOUTUBE MUSIC');
+          setTextIfDiff(document.getElementById('mediaDur'), fmtTime(lastMediaDurationSec || m.duration));
           if (!mediaScrubbing) {
             renderMediaProgressDOM(false);
           }
@@ -3382,12 +3508,12 @@
           const mTrack = document.getElementById('mediaBarTrack');
           if (mTrack) mTrack.classList.remove('is-scrubbing');
           lastCoverVersion = -1;
-          document.getElementById('trackTitle').textContent = 'Sin reproducción';
-          document.getElementById('trackArtist').textContent = 'Abrí YouTube Music en tu PC';
-          document.getElementById('mediaSource').textContent = 'YOUTUBE MUSIC';
-          document.getElementById('mediaPos').textContent = '0:00';
-          document.getElementById('mediaDur').textContent = '0:00';
-          document.getElementById('mediaBar').style.width = '0%';
+          setTextIfDiff(document.getElementById('trackTitle'), 'Sin reproducción');
+          setTextIfDiff(document.getElementById('trackArtist'), 'Abrí YouTube Music en tu PC');
+          setTextIfDiff(document.getElementById('mediaSource'), 'YOUTUBE MUSIC');
+          setTextIfDiff(document.getElementById('mediaPos'), '0:00');
+          setTextIfDiff(document.getElementById('mediaDur'), '0:00');
+          setWidthIfDiff(document.getElementById('mediaBar'), '0%');
           mediaClockLastIntSec = -1;
           mediaClockLastBarPct = -1;
           setCoversVisible(false);
@@ -3452,8 +3578,6 @@
         if (force || intSec !== pipClockLastIntSec) {
           const pipTimeEl = document.getElementById('pipTime');
           if (pipTimeEl) pipTimeEl.textContent = fmtTime(intSec) + ' / ' + fmtTime(dur);
-          const pipCurEl = document.getElementById('pipTimeCur');
-          if (pipCurEl) pipCurEl.textContent = fmtTime(intSec);
           pipClockLastIntSec = intSec;
         }
       }
@@ -3468,23 +3592,28 @@
     }
 
     function stopMediaClockLoop() {
-      if (mediaClockRafId !== null) {
-        cancelAnimationFrame(mediaClockRafId);
-        mediaClockRafId = null;
+      if (mediaClockIntervalId !== null) {
+        clearInterval(mediaClockIntervalId);
+        mediaClockIntervalId = null;
+        mediaClockIntervalMs = 0;
       }
     }
 
-    function mediaClockFrame() {
-      mediaClockRafId = null;
-      if (!shouldRunMediaClockLoop()) return;
+    function mediaClockTick() {
+      if (!shouldRunMediaClockLoop()) {
+        stopMediaClockLoop();
+        return;
+      }
       renderMediaProgressDOM(false);
-      mediaClockRafId = requestAnimationFrame(mediaClockFrame);
     }
 
     function syncMediaClockLoop() {
       if (shouldRunMediaClockLoop()) {
-        if (mediaClockRafId === null) {
-          mediaClockRafId = requestAnimationFrame(mediaClockFrame);
+        const desiredMs = (typeof ecoModeOn !== 'undefined' && ecoModeOn) ? 500 : 250;
+        if (mediaClockIntervalId === null || mediaClockIntervalMs !== desiredMs) {
+          stopMediaClockLoop();
+          mediaClockIntervalMs = desiredMs;
+          mediaClockIntervalId = setInterval(mediaClockTick, desiredMs);
         }
       } else {
         stopMediaClockLoop();
@@ -3784,12 +3913,14 @@
     window.addEventListener('beforeunload', closeSse);
     window.addEventListener('pagehide', closeSse);
 
+    let lastConnStatusSig = '';
     function setConnStatusUI(connected, afterburner) {
+      const sig = (connected ? '1' : '0') + ':' + (afterburner ? '1' : '0');
+      if (sig === lastConnStatusSig) return;
+      lastConnStatusSig = sig;
       const dot1 = document.getElementById('connDot');
       const dot2 = document.getElementById('connDot2');
       const dot3 = document.getElementById('connDot3');
-      const txt1 = document.getElementById('connText');
-      const txt2 = document.getElementById('connText2');
       const badge1 = document.getElementById('connBadge1');
       const badge2 = document.getElementById('connBadge2');
       const badge3 = document.getElementById('connBadge3');
@@ -3797,14 +3928,6 @@
         if (dot1) dot1.className = 'status-dot';
         if (dot2) dot2.className = 'status-dot';
         if (dot3) dot3.className = 'status-dot';
-        if (txt1) {
-          txt1.textContent = afterburner ? 'AB + LIVE' : 'LIVE';
-          txt1.style.display = '';
-        }
-        if (txt2) {
-          txt2.textContent = '';
-          txt2.style.display = 'none';
-        }
         if (badge1) {
           badge1.classList.remove('is-disconnected');
           badge1.title = afterburner ? 'Conectado (Afterburner + USB)' : 'Conectado por USB';
@@ -3821,14 +3944,6 @@
         if (dot1) dot1.className = 'status-dot err';
         if (dot2) dot2.className = 'status-dot err';
         if (dot3) dot3.className = 'status-dot err';
-        if (txt1) {
-          txt1.textContent = '';
-          txt1.style.display = 'none';
-        }
-        if (txt2) {
-          txt2.textContent = '';
-          txt2.style.display = 'none';
-        }
         if (badge1) {
           badge1.classList.add('is-disconnected');
           badge1.title = 'Desconectado · Tocá para reconectar';

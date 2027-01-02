@@ -91,11 +91,9 @@
           renderMediaProgressDOM(false);
         } else {
           const tmEl = document.getElementById('pipTime');
-          const curEl = document.getElementById('pipTimeCur');
           const barEl = document.getElementById('pipScrubFill');
           const pos = Number(media.position) || 0;
           if (tmEl) tmEl.textContent = `${fmtTime(pos)} / ${fmtTime(pipMediaDuration)}`;
-          if (curEl) curEl.textContent = fmtTime(pos);
           if (barEl) {
             const pct = pipMediaDuration > 0 ? Math.min(100, Math.max(0, (pos / pipMediaDuration) * 100)) : 0;
             barEl.style.width = pct.toFixed(2) + '%';
@@ -154,7 +152,7 @@
     }
 
     async function pollPipStatus() {
-      if (!pipActiveMode || pipPollInFlight || appHidden || document.hidden) return;
+      if (!pipActiveMode || pipPollInFlight || appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       pipPollInFlight = true;
       try {
         const res = await apiFetch('/api/pip/status', { cache: 'no-store' });
@@ -373,6 +371,7 @@
           stopAutoCurveLivePoll();
           return;
         }
+        if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
         syncAutoCurveUI();
       }, 650);
     }
@@ -543,6 +542,7 @@
       try { localStorage.setItem(ECO_MODE_KEY, ecoModeOn ? '1' : '0'); } catch (e) {}
       applyEcoModeUI();
       if (typeof schedulePoll === 'function') schedulePoll(false);
+      if (typeof syncMediaClockLoop === 'function') syncMediaClockLoop();
       showToast(ecoModeOn ? 'Modo Ahorro activado' : 'Modo Ahorro desactivado');
     }
 
@@ -554,7 +554,7 @@
     const OLED_SHIFT_PTS = [[0, 0], [1, 0], [2, 1], [1, 2], [0, 1], [-1, 1], [-2, 0], [-1, -1]];
     let oledShiftIdx = 0;
     setInterval(() => {
-      if (appHidden || document.hidden) return;
+      if (appHidden || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       const pg = document.getElementById('pager');
       if (!pg) return;
       if (ecoModeOn || currentPageIdx === 3) {
@@ -625,7 +625,10 @@
         if (typeof stopClockTimer === 'function') stopClockTimer();
         if (typeof stopAutoRotateTimer === 'function') stopAutoRotateTimer();
         if (pipActiveMode) stopPipMode(true);
+        if (typeof stopAcCalibrateLoop === 'function') stopAcCalibrateLoop(true);
+        if (typeof _stopBtAutoRefresh === 'function') _stopBtAutoRefresh();
       } else if (!standbyBlackoutActive) {
+        if (typeof enterFullscreenAndWakeLock === 'function') enterFullscreenAndWakeLock();
         if (typeof startClockTimer === 'function') startClockTimer();
         else if (currentPageIdx === 2 && typeof updateClock === 'function') updateClock();
         if (typeof syncAutoRotateUI === 'function') syncAutoRotateUI();
@@ -1280,16 +1283,14 @@
     }
 
     function renderAcTimersList(st) {
-      const wrap = document.getElementById('acTimersWrap');
       const banner = document.getElementById('acTimerActiveBanner');
       const emptyEl = document.getElementById('acTimersEmpty');
       const txt = document.getElementById('acTimerActiveText');
       const cancelAllBtn = document.getElementById('acTimerCancelAllBtn');
       const list = document.getElementById('acTimersList');
-      if (!wrap && !banner && !list && !emptyEl) return;
+      if (!banner && !list && !emptyEl) return;
 
       const count = st && st.count ? st.count : 0;
-      if (wrap) wrap.style.display = 'flex';
       if (banner) banner.style.display = 'flex';
       if (emptyEl) emptyEl.style.display = count === 0 ? 'flex' : 'none';
       if (txt) {
@@ -1344,31 +1345,11 @@
       });
     }
 
-    function applySingleTimerBtn(btn, count, soonest) {
-      if (!btn) return;
-      btn.classList.remove('is-armed-off', 'is-armed-on');
-      if (count > 0 && soonest) {
-        const isOff = soonest.action !== 'on';
-        btn.classList.add(isOff ? 'is-armed-off' : 'is-armed-on');
-        if (count >= 2) {
-          btn.textContent = count + ' Timers';
-        } else {
-          const minsLeft = Math.max(1, Math.ceil((soonest.remainingSec || 0) / 60));
-          const shortLbl = minsLeft >= 60
-            ? (Math.floor(minsLeft / 60) + 'h' + (minsLeft % 60 > 0 ? (minsLeft % 60) : ''))
-            : (minsLeft + 'm');
-          btn.textContent = (isOff ? 'Apagar ' : 'Prender ') + shortLbl;
-        }
-      } else {
-        btn.textContent = 'Timer';
-      }
-    }
-
     function syncHeaderTimerBgLoop(hasActiveTimers) {
       if (hasActiveTimers) {
         if (!headerTimerBgInterval) {
           headerTimerBgInterval = setInterval(function () {
-            if ((typeof appHidden !== 'undefined' && appHidden) || document.hidden) return;
+            if ((typeof appHidden !== 'undefined' && appHidden) || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
             refreshAcTimerBadge();
           }, 10000);
         }
@@ -1384,8 +1365,6 @@
       const unifiedCnt = document.getElementById('irTimersUnifiedCnt');
       if (unifiedBtn) unifiedBtn.classList.toggle('has-timers', st.count > 0);
       if (unifiedCnt) unifiedCnt.textContent = st.count > 0 ? String(st.count) : '';
-      applySingleTimerBtn(document.getElementById('acTimerOpenBtn'), st.acCount, st.acSoonest);
-      applySingleTimerBtn(document.getElementById('tvTimerOpenBtn'), st.tvCount, st.tvSoonest);
       renderAcTimersList(st);
       if (typeof window.updateHeaderTimerBadges === 'function') {
         window.updateHeaderTimerBadges(st);
@@ -1406,7 +1385,7 @@
     function startAcTimerUiTick() {
       clearInterval(acTimerUiInterval);
       acTimerUiInterval = setInterval(() => {
-        if ((typeof appHidden !== 'undefined' && appHidden) || document.hidden) return;
+        if ((typeof appHidden !== 'undefined' && appHidden) || document.hidden || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
         const irEl = document.getElementById('irRemoteModal');
         const tmEl = document.getElementById('acTimerModal');
         const irOpen = !!(irEl && irEl.classList.contains('open'));
@@ -1531,10 +1510,6 @@
       const modal = document.getElementById('acTimerModal');
       if (modal) modal.classList.add('open');
       startAcTimerUiTick();
-    }
-
-    function openAcTimerModal() {
-      openIrTimerModal('ac');
     }
 
     function closeAcTimerModal() {
@@ -1693,9 +1668,9 @@
       });
       if (IS_NATIVE_APK) {
         setInterval(function () {
-          if (document.hidden || (typeof appHidden !== 'undefined' && appHidden)) return;
+          if (document.hidden || (typeof appHidden !== 'undefined' && appHidden) || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
           syncAcStateFromNativeAndRender();
-        }, 5000);
+        }, 15000);
       }
     })();
 
@@ -2284,8 +2259,7 @@
       const iconSig = buttons.map(b => [b.id, b.kind, b.target, b.icon || ''].join(':')).join('|');
       const iconsChanged = !fromLocalCache && !!lastCustomIconsSig && iconSig !== lastCustomIconsSig;
       if (!fromLocalCache) lastCustomIconsSig = iconSig;
-      const isCollapsed = (typeof playerCollapsed !== 'undefined' && !!playerCollapsed);
-      const sig = buttons.map(b => [b.id, b.label, b.kind, b.target, b.enabled ? 1 : 0, b.icon || '', b.monitor || '', b.color || '', b.collapsedOnly ? 1 : 0].join(':')).join('|') + '#' + (isCollapsed ? 'C' : 'E');
+      const sig = buttons.map(b => [b.id, b.label, b.kind, b.target, b.enabled ? 1 : 0, b.icon || '', b.monitor || '', b.color || ''].join(':')).join('|');
       if (sig === lastCustomButtonsSig) {
         if (iconsChanged && typeof syncSwgohIconSrc === 'function') syncSwgohIconSrc(true);
         return;
@@ -2293,7 +2267,7 @@
       lastCustomButtonsSig = sig;
 
       const enabledList = buttons.filter(b => b && b.id && b.enabled !== false);
-      const visibleList = enabledList.filter(b => isCollapsed || !b.collapsedOnly);
+      const visibleList = enabledList;
       const frag = document.createDocumentFragment();
       visibleList.forEach(b => {
         const key = String(b.id);
@@ -2358,16 +2332,19 @@
 
       container.innerHTML = '';
       container.appendChild(frag);
-      const vmBtn = document.getElementById('btn-volmute');
-      if (vmBtn) vmBtn.classList.toggle('active-mute', !!(typeof lastStatsData !== 'undefined' && lastStatsData && lastStatsData.audio && lastStatsData.audio.muted));
+      if (typeof resetDeckAudioUiCache === 'function') resetDeckAudioUiCache();
+      if (typeof lastStatsData !== 'undefined' && lastStatsData && lastStatsData.audio) {
+        if (typeof updateVolMuteUI === 'function') updateVolMuteUI(lastStatsData.audio.muted, true);
+        if (typeof updateMicUI === 'function') updateMicUI(lastStatsData.audio.micMuted, true);
+      }
       syncBrightDeckLabel();
       lastGamesBtnRenderSig = '';
       syncGamesButtonIcon(lastGamesBtnRunningList, lastGamesBtnFallbackPlat);
-      // Adjust grid cleanly for expanded (4 cols) vs collapsed rail (6 cols)
-      container.style.gridTemplateColumns = '';
-      const cols = isCollapsed ? 6 : 4;
+      // Keep all enabled buttons visible in both expanded and collapsed modes
+      const cols = visibleList.length <= 12 ? 4 : (visibleList.length <= 15 ? 5 : 6);
+      container.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
       const rows = Math.max(3, Math.ceil(visibleList.length / cols));
-      container.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+      container.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
       bindDiscordLongPress();
       if (typeof syncSwgohIconSrc === 'function') {
         syncSwgohIconSrc(iconsChanged);
@@ -4884,12 +4861,13 @@
 
     function _startBtAutoRefresh() {
       _stopBtAutoRefresh();
-      if (document.hidden) return;
+      if (document.hidden || (typeof appHidden !== 'undefined' && appHidden) || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive)) return;
       _btAutoRefreshTimer = setInterval(() => {
         if (!_isBtModalOpen()) {
           _stopBtAutoRefresh();
           return;
         }
+        if (document.hidden || (typeof appHidden !== 'undefined' && appHidden) || (typeof standbyBlackoutActive !== 'undefined' && standbyBlackoutActive) || (typeof pcOfflineMode !== 'undefined' && pcOfflineMode)) return;
         loadBluetoothDevices(true);
       }, BT_AUTO_REFRESH_MS);
     }

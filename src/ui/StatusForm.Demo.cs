@@ -15,7 +15,6 @@ namespace Mando
         private Panel DemoHeaderDiv;
 
         private CardPanel DemoStateCard;
-        private Label DemoStateHeadingLbl;
         private CardPanel DemoStateBadge;
         private Label DemoStateBadgeLbl;
         private FlatToggle DemoModeToggle;
@@ -32,7 +31,6 @@ namespace Mando
         private FlowLayoutPanel DemoGroupGamesFlow;
         private Panel DemoEventsDiv2;
         private Label DemoGroupControlLbl;
-        private FlowLayoutPanel DemoGroupControlFlow;
 
         private FlatButton DemoGoalBtn;
         private FlatButton DemoYellowBtn;
@@ -45,7 +43,7 @@ namespace Mando
         private FlatButton DemoResetBtn;
 
         private List<FlatButton> DemoAllButtons = new List<FlatButton>();
-        private Label DemoSummaryHeadingLbl;
+        private CollapsibleSection DemoSummarySection;
         private Label DemoSummaryBodyLbl;
 
         private bool SuppressDemoEvent = false;
@@ -60,8 +58,8 @@ namespace Mando
             DemoAllButtons.Clear();
 
             DemoColumn = new Panel();
-            DemoColumn.Location = new Point(24, 24);
-            DemoColumn.Size = new Size(720, 560);
+            DemoColumn.Location = new Point(20, 14);
+            DemoColumn.Size = new Size(760, 520);
             DemoColumn.BackColor = Color.Transparent;
             DemoRootTab.Controls.Add(DemoColumn);
 
@@ -75,7 +73,7 @@ namespace Mando
 
             DemoSubLbl = new Label();
             DemoSubLbl.Text = "Probá telemetría, voz en Discord, música y partidos en vivo sin tocar datos reales.";
-            DemoSubLbl.Font = BodyFont;
+            DemoSubLbl.Font = MetaFont;
             DemoSubLbl.ForeColor = Palette.Muted;
             DemoSubLbl.AutoSize = false;
             DemoColumn.Controls.Add(DemoSubLbl);
@@ -85,7 +83,7 @@ namespace Mando
             DemoHeaderDiv.BackColor = Palette.Border;
             DemoColumn.Controls.Add(DemoHeaderDiv);
 
-            // --- Card 1: Estado del simulador ---
+            // --- Card 1: Estado del simulador (compact 96px) ---
             DemoStateCard = new CardPanel();
             DemoStateCard.CornerRadius = Palette.CardRadius;
             DemoStateCard.BorderThickness = 1;
@@ -93,14 +91,6 @@ namespace Mando
             DemoStateCard.FillColor = Palette.Card;
             DemoStateCard.BorderColor = Palette.Border;
             DemoColumn.Controls.Add(DemoStateCard);
-
-            DemoStateHeadingLbl = new Label();
-            DemoStateHeadingLbl.Text = "ESTADO DEL SIMULADOR";
-            DemoStateHeadingLbl.Font = MetaBoldFont;
-            DemoStateHeadingLbl.ForeColor = Palette.Muted;
-            DemoStateHeadingLbl.BackColor = Palette.Card;
-            DemoStateHeadingLbl.AutoSize = true;
-            DemoStateCard.Controls.Add(DemoStateHeadingLbl);
 
             DemoStateBadge = new CardPanel();
             DemoStateBadge.CornerRadius = Palette.ControlRadius;
@@ -151,7 +141,7 @@ namespace Mando
                 : "Simulador inactivo. Activá el modo Demo o dispará un evento.";
             DemoStateCard.Controls.Add(DemoFeedbackLbl);
 
-            // --- Card 2: Eventos de prueba (3 sub-rows separated by 1px dividers) ---
+            // --- Card 2: Eventos de prueba (3 compact sub-rows separated by 1px dividers) ---
             DemoEventsCard = new CardPanel();
             DemoEventsCard.CornerRadius = Palette.CardRadius;
             DemoEventsCard.BorderThickness = 1;
@@ -173,6 +163,7 @@ namespace Mando
             DemoEventsHintLbl.Font = MetaFont;
             DemoEventsHintLbl.ForeColor = Palette.Muted;
             DemoEventsHintLbl.BackColor = Palette.Card;
+            DemoEventsHintLbl.TextAlign = ContentAlignment.MiddleRight;
             DemoEventsHintLbl.AutoSize = false;
             DemoEventsCard.Controls.Add(DemoEventsHintLbl);
 
@@ -181,13 +172,13 @@ namespace Mando
             DemoEventsCard.Controls.Add(DemoGroupFutbolLbl);
 
             DemoGroupFutbolFlow = MakeDemoFlow();
-            DemoGoalBtn = MakeDemoActionButton("+ Gol", "primary", 88);
+            DemoGoalBtn = MakeDemoActionButton("+ Gol", "primary", 86);
             DemoGoalBtn.Click += delegate { TriggerDemoEvent("goal"); };
-            DemoYellowBtn = MakeDemoActionButton("Amarilla", "secondary", 96);
+            DemoYellowBtn = MakeDemoActionButton("Amarilla", "secondary", 92);
             DemoYellowBtn.Click += delegate { TriggerDemoEvent("yellow"); };
-            DemoRedBtn = MakeDemoActionButton("Roja", "secondary", 82);
+            DemoRedBtn = MakeDemoActionButton("Roja", "secondary", 80);
             DemoRedBtn.Click += delegate { TriggerDemoEvent("red"); };
-            DemoFinalBtn = MakeDemoActionButton("Final", "secondary", 82);
+            DemoFinalBtn = MakeDemoActionButton("Final", "secondary", 80);
             DemoFinalBtn.Click += delegate { TriggerDemoEvent("final"); };
             DemoGroupFutbolFlow.Controls.Add(DemoGoalBtn);
             DemoGroupFutbolFlow.Controls.Add(DemoYellowBtn);
@@ -205,13 +196,13 @@ namespace Mando
             DemoEventsCard.Controls.Add(DemoGroupGamesLbl);
 
             DemoGroupGamesFlow = MakeDemoFlow();
-            DemoGameStartBtn = MakeDemoActionButton("Iniciar juego", "secondary", 118);
+            DemoGameStartBtn = MakeDemoActionButton("Iniciar juego", "secondary", 112);
             DemoGameStartBtn.Click += delegate { TriggerDemoEvent("game_start"); };
-            DemoGameEndBtn = MakeDemoActionButton("Fin de juego", "secondary", 118);
+            DemoGameEndBtn = MakeDemoActionButton("Fin de juego", "secondary", 112);
             DemoGameEndBtn.Click += delegate { TriggerDemoEvent("game_end"); };
-            DemoDiscordVoiceBtn = MakeDemoActionButton("Voz Discord", "secondary", 114);
+            DemoDiscordVoiceBtn = MakeDemoActionButton("Voz Discord", "secondary", 110);
             DemoDiscordVoiceBtn.Click += delegate { TriggerDemoEvent("discord_voice"); };
-            DemoDiscordDeafenBtn = MakeDemoActionButton("Ensordecer", "secondary", 110);
+            DemoDiscordDeafenBtn = MakeDemoActionButton("Ensordecer", "secondary", 106);
             DemoDiscordDeafenBtn.Click += delegate { TriggerDemoEvent("discord_deafen"); };
             DemoGroupGamesFlow.Controls.Add(DemoGameStartBtn);
             DemoGroupGamesFlow.Controls.Add(DemoGameEndBtn);
@@ -224,23 +215,23 @@ namespace Mando
             DemoEventsDiv2.BackColor = Palette.Border;
             DemoEventsCard.Controls.Add(DemoEventsDiv2);
 
-            // Sub-row 3: Control
-            DemoGroupControlLbl = MakeDemoGroupLabel("Control");
+            // Sub-row 3: Control (inline label + button)
+            DemoGroupControlLbl = MakeDemoGroupLabel("Control del simulador");
             DemoEventsCard.Controls.Add(DemoGroupControlLbl);
 
-            DemoGroupControlFlow = MakeDemoFlow();
             DemoResetBtn = MakeDemoActionButton("Reiniciar Demo", "danger", 132);
             DemoResetBtn.Click += delegate { TriggerDemoEvent("reset"); };
-            DemoGroupControlFlow.Controls.Add(DemoResetBtn);
-            DemoEventsCard.Controls.Add(DemoGroupControlFlow);
+            DemoEventsCard.Controls.Add(DemoResetBtn);
 
-            // --- Section 3: Concise summary (no box soup) ---
-            DemoSummaryHeadingLbl = new Label();
-            DemoSummaryHeadingLbl.Text = "Qué incluye la simulación";
-            DemoSummaryHeadingLbl.Font = MetaBoldFont;
-            DemoSummaryHeadingLbl.ForeColor = Palette.TextSecondary;
-            DemoSummaryHeadingLbl.AutoSize = true;
-            DemoColumn.Controls.Add(DemoSummaryHeadingLbl);
+            // --- Section 3: Collapsible summary (collapsed by default) ---
+            DemoSummarySection = MakeCollapsibleSection(
+                DemoColumn,
+                "Qué incluye la simulación",
+                "Telemetría, Discord voz, Fútbol en vivo, Clima y Reproductor",
+                104,
+                false
+            );
+            DemoSummarySection.ExpandedChanged += delegate { LayoutDemoTab(); };
 
             DemoSummaryBodyLbl = new Label();
             DemoSummaryBodyLbl.Text =
@@ -250,8 +241,9 @@ namespace Mando
                 "• Clima en Tucumán con pronóstico por hora y canción activa en el reproductor.";
             DemoSummaryBodyLbl.Font = MetaFont;
             DemoSummaryBodyLbl.ForeColor = Palette.Muted;
+            DemoSummaryBodyLbl.BackColor = Palette.Card;
             DemoSummaryBodyLbl.AutoSize = false;
-            DemoColumn.Controls.Add(DemoSummaryBodyLbl);
+            DemoSummarySection.BodyPanel.Controls.Add(DemoSummaryBodyLbl);
 
             DemoRootTab.Resize += delegate { LayoutDemoTab(); };
 
@@ -290,8 +282,8 @@ namespace Mando
             btn.Variant = variant;
             btn.Font = (variant == "primary" || variant == "danger") ? BodyBoldFont : BodyFont;
             Size measured = TextRenderer.MeasureText(text, btn.Font);
-            btn.Size = new Size(Math.Max(width, measured.Width + 24), 34);
-            btn.Margin = new Padding(0, 0, 8, 8);
+            btn.Size = new Size(Math.Max(width, measured.Width + 22), 32);
+            btn.Margin = new Padding(0, 0, 8, 6);
             btn.Cursor = Cursors.Hand;
             btn.ApplyPalette(Palette);
             DemoAllButtons.Add(btn);
@@ -301,107 +293,107 @@ namespace Mando
         private void LayoutDemoTab()
         {
             if (DemoRootTab == null || DemoColumn == null) return;
-            int availW = DemoRootTab.ClientSize.Width - 48;
-            if (availW < 420) availW = 420;
-            int colW = Math.Min(760, availW);
+            int pad = 20;
+            int availW = DemoRootTab.ClientSize.Width - pad * 2;
+            if (availW < 640) availW = 640;
+            int colW = Math.Min(860, availW);
 
             DemoColumn.SuspendLayout();
             try
             {
-                DemoColumn.Location = new Point(24 + DemoRootTab.AutoScrollPosition.X, 24 + DemoRootTab.AutoScrollPosition.Y);
+                DemoColumn.Location = new Point(pad + DemoRootTab.AutoScrollPosition.X, 8 + DemoRootTab.AutoScrollPosition.Y);
                 DemoColumn.Width = colW;
 
                 int y = 0;
 
                 // Header
                 DemoTitleLbl.Location = new Point(0, y);
-                y += DemoTitleLbl.PreferredHeight + 4;
+                y = Math.Max(34, DemoTitleLbl.PreferredHeight + 1);
                 DemoSubLbl.Location = new Point(0, y);
-                DemoSubLbl.Size = new Size(colW, MeasureWrappedHeight(DemoSubLbl.Text, BodyFont, colW) + 2);
-                y += DemoSubLbl.Height + 12;
+                DemoSubLbl.Size = new Size(colW, 18);
+                y += 21;
 
                 DemoHeaderDiv.Location = new Point(0, y);
                 DemoHeaderDiv.Size = new Size(colW, 1);
-                y += 17;
+                y += 12;
 
                 // Card 1: Estado del simulador
-                int cardPad = 20;
+                int cardPad = 18;
                 int innerW = colW - cardPad * 2;
                 DemoStateCard.Location = new Point(0, y);
                 DemoStateCard.Width = colW;
 
-                int cy = 18;
-                DemoStateHeadingLbl.Location = new Point(cardPad, cy + 3);
-                DemoStateBadge.Location = new Point(colW - cardPad - DemoStateBadge.Width, cy);
-                cy += 28;
+                DemoModeToggle.Location = new Point(cardPad, 12);
+                DemoModeToggle.Size = new Size(Math.Max(220, innerW - DemoStateBadge.Width - 12), 26);
+                DemoStateBadge.Location = new Point(colW - cardPad - DemoStateBadge.Width, 14);
 
-                DemoModeToggle.Location = new Point(cardPad, cy);
-                DemoModeToggle.Size = new Size(innerW, 28);
-                cy += 38;
-
-                DemoStateDiv.Location = new Point(cardPad, cy);
+                DemoStateDiv.Location = new Point(cardPad, 46);
                 DemoStateDiv.Size = new Size(innerW, 1);
-                cy += 13;
 
-                int fbH = Math.Max(22, MeasureWrappedHeight(DemoFeedbackLbl.Text, BodyFont, innerW) + 4);
-                DemoFeedbackLbl.Location = new Point(cardPad, cy);
+                int fbH = Math.Max(20, MeasureWrappedHeight(DemoFeedbackLbl.Text, BodyFont, innerW) + 2);
+                DemoFeedbackLbl.Location = new Point(cardPad, 55);
                 DemoFeedbackLbl.Size = new Size(innerW, fbH);
-                cy += fbH + 18;
 
-                DemoStateCard.Height = cy;
-                y += DemoStateCard.Height + 16;
+                DemoStateCard.Height = 55 + fbH + 12;
+                y += DemoStateCard.Height + 12;
 
                 // Card 2: Eventos de prueba
                 DemoEventsCard.Location = new Point(0, y);
                 DemoEventsCard.Width = colW;
 
-                int ey = 18;
-                DemoEventsHeadingLbl.Location = new Point(cardPad, ey);
-                ey += DemoEventsHeadingLbl.PreferredHeight + 4;
-                int hintH = Math.Max(18, MeasureWrappedHeight(DemoEventsHintLbl.Text, MetaFont, innerW) + 2);
-                DemoEventsHintLbl.Location = new Point(cardPad, ey);
-                DemoEventsHintLbl.Size = new Size(innerW, hintH);
-                ey += hintH + 16;
+                int ey = 12;
+                DemoEventsHeadingLbl.Location = new Point(cardPad, ey + 2);
+                int hintX = cardPad + DemoEventsHeadingLbl.PreferredWidth + 12;
+                DemoEventsHintLbl.Location = new Point(hintX, ey + 1);
+                DemoEventsHintLbl.Size = new Size(Math.Max(160, colW - cardPad - hintX), 18);
+                ey += 26;
 
                 ey = LayoutDemoEventGroup(DemoGroupFutbolLbl, DemoGroupFutbolFlow, cardPad, innerW, ey);
                 DemoEventsDiv1.Location = new Point(cardPad, ey);
                 DemoEventsDiv1.Size = new Size(innerW, 1);
-                ey += 15;
+                ey += 10;
 
                 ey = LayoutDemoEventGroup(DemoGroupGamesLbl, DemoGroupGamesFlow, cardPad, innerW, ey);
                 DemoEventsDiv2.Location = new Point(cardPad, ey);
                 DemoEventsDiv2.Size = new Size(innerW, 1);
-                ey += 15;
+                ey += 10;
 
-                ey = LayoutDemoEventGroup(DemoGroupControlLbl, DemoGroupControlFlow, cardPad, innerW, ey);
-                DemoEventsCard.Height = ey + 8;
-                y += DemoEventsCard.Height + 16;
+                DemoGroupControlLbl.Location = new Point(cardPad, ey + 6);
+                DemoResetBtn.Location = new Point(colW - cardPad - DemoResetBtn.Width, ey);
+                ey += DemoResetBtn.Height + 12;
 
-                // Section 3: Summary
-                DemoSummaryHeadingLbl.Location = new Point(2, y);
-                y += DemoSummaryHeadingLbl.PreferredHeight + 6;
-                int sumH = MeasureWrappedHeight(DemoSummaryBodyLbl.Text, MetaFont, colW - 4) + 8;
-                DemoSummaryBodyLbl.Location = new Point(2, y);
-                DemoSummaryBodyLbl.Size = new Size(colW - 4, sumH);
-                y += sumH + 24;
+                DemoEventsCard.Height = ey;
+                y += DemoEventsCard.Height + 12;
+
+                // Section 3: Collapsible summary
+                if (DemoSummarySection != null)
+                {
+                    int sumTextW = Math.Max(240, colW - 34);
+                    int sumH = MeasureWrappedHeight(DemoSummaryBodyLbl.Text, MetaFont, sumTextW) + 6;
+                    DemoSummaryBodyLbl.SetBounds(16, 10, sumTextW, sumH);
+                    DemoSummarySection.BodyHeight = sumH + 18;
+                    int secH = DemoSummarySection.GetPreferredHeight();
+                    DemoSummarySection.SetBounds(0, y, colW, secH);
+                    y += secH + 12;
+                }
 
                 DemoColumn.Height = y;
             }
             finally
             {
-                DemoColumn.ResumeLayout();
+                DemoColumn.ResumeLayout(true);
             }
+            SyncTabScrollReset(DemoRootTab, 8 + DemoColumn.Height);
         }
 
         private int LayoutDemoEventGroup(Label lbl, FlowLayoutPanel flow, int cardPad, int innerW, int startY)
         {
             lbl.Location = new Point(cardPad, startY);
-            int y = startY + lbl.PreferredHeight + 8;
+            int y = startY + lbl.PreferredHeight + 5;
 
-            // Compute wrapped height for buttons inside flow
             int rows = 1;
             int rowX = 0;
-            int maxBtnH = 34;
+            int maxBtnH = 32;
             for (int i = 0; i < flow.Controls.Count; i++)
             {
                 Control c = flow.Controls[i];
@@ -414,10 +406,10 @@ namespace Mando
                 rowX += bw;
                 if (c.Height > maxBtnH) maxBtnH = c.Height;
             }
-            int flowH = rows * (maxBtnH + 8);
+            int flowH = rows * (maxBtnH + 6);
             flow.Location = new Point(cardPad, y);
             flow.Size = new Size(innerW, flowH);
-            return y + flowH + 6;
+            return y + flowH + 4;
         }
 
         private static int MeasureWrappedHeight(string text, Font font, int maxWidth)
@@ -479,11 +471,6 @@ namespace Mando
                 DemoStateCard.CornerRadius = Palette.CardRadius;
                 DemoStateCard.Invalidate();
             }
-            if (DemoStateHeadingLbl != null)
-            {
-                DemoStateHeadingLbl.ForeColor = Palette.Muted;
-                DemoStateHeadingLbl.BackColor = Palette.Card;
-            }
             if (DemoModeToggle != null)
             {
                 DemoModeToggle.ApplyPalette(Palette);
@@ -518,7 +505,6 @@ namespace Mando
             if (DemoGroupControlLbl != null) { DemoGroupControlLbl.ForeColor = Palette.Text; DemoGroupControlLbl.BackColor = Palette.Card; }
             if (DemoGroupFutbolFlow != null) DemoGroupFutbolFlow.BackColor = Palette.Card;
             if (DemoGroupGamesFlow != null) DemoGroupGamesFlow.BackColor = Palette.Card;
-            if (DemoGroupControlFlow != null) DemoGroupControlFlow.BackColor = Palette.Card;
             if (DemoEventsDiv1 != null) DemoEventsDiv1.BackColor = Palette.Border;
             if (DemoEventsDiv2 != null) DemoEventsDiv2.BackColor = Palette.Border;
 
@@ -527,8 +513,12 @@ namespace Mando
                 DemoAllButtons[i].ApplyPalette(Palette);
             }
 
-            if (DemoSummaryHeadingLbl != null) DemoSummaryHeadingLbl.ForeColor = Palette.TextSecondary;
-            if (DemoSummaryBodyLbl != null) DemoSummaryBodyLbl.ForeColor = Palette.Muted;
+            if (DemoSummarySection != null) DemoSummarySection.ApplyPalette(Palette);
+            if (DemoSummaryBodyLbl != null)
+            {
+                DemoSummaryBodyLbl.ForeColor = Palette.Muted;
+                DemoSummaryBodyLbl.BackColor = Palette.Card;
+            }
 
             LastSyncedDemoBadgeState = -1;
             UpdateDemoStateBadge(DemoSimulator.Enabled);

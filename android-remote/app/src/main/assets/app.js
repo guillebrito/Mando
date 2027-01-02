@@ -38,7 +38,6 @@
 
   const state = {
     hubUrl: '',
-    hubName: 'Mando Hub',
     hubReachable: false,
     hubScanning: false,
     pcOnline: false,
@@ -51,6 +50,11 @@
     pendingPowerAction: null,
     consecutiveHubErrors: 0,
     lastAutoRescanMs: 0,
+    lastPcStats: null,
+    lastDisksSignature: '',
+    acReqGen: 0,
+    timersDomSig: '',
+    timerSubEls: [],
 
     // Media smooth interpolation state
     media: {
@@ -107,7 +111,7 @@
   let statusPollTimer = null;
   let irPollTimer = null;
   let timerCountdownInterval = null;
-  let mediaRafId = null;
+  let mediaProgressTimer = null;
   let toastTimer = null;
   let volDebounceTimer = null;
   let statusAbort = null;
@@ -338,9 +342,15 @@
     if (tab === 'ir') {
       fetchIrState();
       scheduleIrPoll();
-    } else if (tab === 'media' && state.pcOnline && Date.now() - state.audio.devicesFetchedAt > 15000) {
-      fetchAudioDevices(false);
+    } else {
+      clearTimeout(irPollTimer);
+      if (tab === 'media' && state.pcOnline && Date.now() - state.audio.devicesFetchedAt > 15000) {
+        fetchAudioDevices(false);
+      } else if (tab === 'pc' && state.pcOnline && state.lastPcStats) {
+        renderPcHardwareStats(state.lastPcStats);
+      }
     }
+    syncTimerCountdownLoop();
     scheduleStatusPoll(150);
     syncMediaRaf();
   }
@@ -355,24 +365,53 @@
     dom.segTvBtn.setAttribute('aria-selected', sub === 'tv' ? 'true' : 'false');
     dom.irSubAc.classList.toggle('is-hidden', sub !== 'ac');
     dom.irSubTv.classList.toggle('is-hidden', sub !== 'tv');
+    if (sub === 'ac' && state.acTimers.length > 0) {
+      renderAcTimers();
+    }
+    syncTimerCountdownLoop();
   }
 
   // ==================== POLLING & STATUS ====================
+  function computeStatusPollIntervalMs() {
+    if (!state.hubReachable) {
+      const errs = Math.max(0, state.consecutiveHubErrors - 1);
+      return Math.min(12000, 3000 + errs * 2500);
+    }
+    if (!state.pcOnline) {
+      return state.activeTab === 'ir' ? 8000 : 4500;
+    }
+    return state.activeTab === 'ir' ? 5000 : 1500;
+  }
+
   function scheduleStatusPoll(delayMs) {
     clearTimeout(statusPollTimer);
-    if (!state.appVisible) return;
+    if (!state.appVisible || !state.hubUrl) return;
     const interval = typeof delayMs === 'number'
       ? delayMs
-      : (state.activeTab === 'ir' ? 4000 : 1500);
+      : computeStatusPollIntervalMs();
     statusPollTimer = setTimeout(pollHubStatus, interval);
   }
 
   function scheduleIrPoll() {
     clearTimeout(irPollTimer);
-    if (!state.appVisible || state.activeTab !== 'ir') return;
+    if (!state.appVisible || state.activeTab !== 'ir' || !state.hubUrl) return;
+    const delay = state.hubReachable ? 12000 : 18000;
     irPollTimer = setTimeout(() => {
       fetchIrState().finally(scheduleIrPoll);
-    }, 10000);
+    }, delay);
+  }
+
+  function syncTimerCountdownLoop() {
+    const shouldRun = state.appVisible
+      && state.activeTab === 'ir'
+      && state.irSubTab === 'ac'
+      && state.acTimers.length > 0;
+    if (shouldRun && !timerCountdownInterval) {
+      timerCountdownInterval = setInterval(renderAcTimers, 1000);
+    } else if (!shouldRun && timerCountdownInterval) {
+      clearInterval(timerCountdownInterval);
+      timerCountdownInterval = null;
+    }
   }
 
   async function pollHubStatus() {
@@ -383,20 +422,21 @@
       updateHubHeaderUI();
       renderMediaAvailability();
       renderPcAvailability();
-      scheduleStatusPoll(2500);
       return;
     }
 
     if (statusAbort) {
       try { statusAbort.abort(); } catch (_) {}
     }
-    statusAbort = new AbortController();
+    const ctrl = new AbortController();
+    statusAbort = ctrl;
 
     try {
       const resp = await hubFetchJson('/hub/pc/status', {
         timeoutMs: 2600,
-        controller: statusAbort
+        controller: ctrl
       });
+      if (statusAbort !== ctrl || !state.appVisible) return;
 
       if (resp.ok && resp.data && resp.data.ok !== false) {
         const d = resp.data;
@@ -419,6 +459,7 @@
             fetchAudioDevices(false);
           }
         } else {
+          state.media.renderedCoverKey = '';
           stopMediaRaf();
         }
 
@@ -429,11 +470,14 @@
         handleHubPollFailure();
       }
     } catch (err) {
-      if (err && err.name !== 'AbortError') {
+      if (statusAbort === ctrl && err && err.name !== 'AbortError') {
         handleHubPollFailure();
       }
     } finally {
-      scheduleStatusPoll();
+      if (statusAbort === ctrl) {
+        statusAbort = null;
+        scheduleStatusPoll();
+      }
     }
   }
 
@@ -503,34 +547,33 @@
     }
   }
 
-  function mediaRafTick(nowPerf) {
+  function mediaProgressTick() {
     const m = state.media;
     if (!state.appVisible || !state.pcOnline || state.activeTab !== 'media'
         || !m.active || !m.playing || m.duration <= 0 || m.scrubbing) {
-      mediaRafId = null;
+      stopMediaRaf();
       return;
     }
-    const pos = getEstimatedMediaPos(nowPerf);
+    const pos = getEstimatedMediaPos(performance.now());
     paintMediaBar(pos, m.duration);
-    mediaRafId = requestAnimationFrame(mediaRafTick);
   }
 
   function syncMediaRaf() {
     const m = state.media;
     const shouldRun = state.appVisible && state.pcOnline && state.activeTab === 'media'
       && m.active && m.playing && m.duration > 0 && !m.scrubbing;
-    if (shouldRun && !mediaRafId) {
-      mediaRafId = requestAnimationFrame(mediaRafTick);
-    } else if (!shouldRun && mediaRafId) {
-      cancelAnimationFrame(mediaRafId);
-      mediaRafId = null;
+    if (shouldRun && !mediaProgressTimer) {
+      mediaProgressTimer = setInterval(mediaProgressTick, 250);
+    } else if (!shouldRun && mediaProgressTimer) {
+      clearInterval(mediaProgressTimer);
+      mediaProgressTimer = null;
     }
   }
 
   function stopMediaRaf() {
-    if (mediaRafId) {
-      cancelAnimationFrame(mediaRafId);
-      mediaRafId = null;
+    if (mediaProgressTimer) {
+      clearInterval(mediaProgressTimer);
+      mediaProgressTimer = null;
     }
   }
 
@@ -791,12 +834,14 @@
     if (irAbort) {
       try { irAbort.abort(); } catch (_) {}
     }
-    irAbort = new AbortController();
+    const ctrl = new AbortController();
+    irAbort = ctrl;
     try {
       const res = await hubFetchJson('/hub/ir/state', {
         timeoutMs: 3000,
-        controller: irAbort
+        controller: ctrl
       });
+      if (irAbort !== ctrl) return;
       if (res.ok && res.data && res.data.ok !== false) {
         state.irLoaded = true;
         if (typeof res.data.hasIr === 'boolean') state.hasIr = res.data.hasIr;
@@ -807,10 +852,15 @@
         }
         renderAcState();
         renderAcTimers();
+        syncTimerCountdownLoop();
         updateHubHeaderUI();
       }
     } catch (_) {
       // ignore transient
+    } finally {
+      if (irAbort === ctrl) {
+        irAbort = null;
+      }
     }
   }
 
@@ -846,6 +896,7 @@
     renderAcState();
     vibrate(hapticStyle || 'light');
 
+    const reqGen = ++state.acReqGen;
     try {
       const res = await hubFetchJson('/hub/ir/ac', {
         method: 'POST',
@@ -860,19 +911,24 @@
           light: Boolean(state.ac.light),
           xfan: Boolean(state.ac.xfan)
         },
-        timeoutMs: 3500
+        timeoutMs: 8500
       });
+      if (reqGen !== state.acReqGen) return;
       if (res.ok && res.data && res.data.ok !== false) {
         if (res.data.ac) {
           Object.assign(state.ac, res.data.ac);
           renderAcState();
         }
+        if (res.data.confirmed === false && !res.data.noMic && !res.data.cancelled && res.data.message) {
+          showToast(res.data.message);
+        }
       } else {
         Object.assign(state.ac, prev);
         renderAcState();
-        showToast('El Mi A1 no pudo enviar la señal IR');
+        showToast((res.data && res.data.message) || 'El Mi A1 no pudo enviar la señal IR');
       }
     } catch (_) {
+      if (reqGen !== state.acReqGen) return;
       Object.assign(state.ac, prev);
       renderAcState();
       showToast('Sin respuesta del Mando Hub');
@@ -893,10 +949,28 @@
       .filter((t) => t.remainingSec > 0);
 
     if (!activeItems.length) {
-      dom.acTimersList.innerHTML = '<p class="timers-empty">Sin timers programados</p>';
+      if (state.timersDomSig !== 'empty') {
+        state.timersDomSig = 'empty';
+        state.timerSubEls = [];
+        dom.acTimersList.innerHTML = '<p class="timers-empty">Sin timers programados</p>';
+      }
+      if (list.length > 0) {
+        state.acTimers = [];
+        syncTimerCountdownLoop();
+      }
       return;
     }
 
+    const sig = activeItems.map((t) => `${t.id}:${t.action}:${t.mode}:${t.temp}`).join('|');
+    if (sig === state.timersDomSig && state.timerSubEls.length === activeItems.length) {
+      for (let i = 0; i < activeItems.length; i++) {
+        state.timerSubEls[i].textContent = `En ${formatCountdown(activeItems[i].remainingSec)}`;
+      }
+      return;
+    }
+
+    state.timersDomSig = sig;
+    state.timerSubEls = [];
     dom.acTimersList.innerHTML = '';
     activeItems.forEach((t) => {
       const row = document.createElement('div');
@@ -915,6 +989,7 @@
       const sub = document.createElement('span');
       sub.className = 'timer-item-sub';
       sub.textContent = `En ${formatCountdown(t.remainingSec)}`;
+      state.timerSubEls.push(sub);
 
       info.appendChild(title);
       info.appendChild(sub);
@@ -961,6 +1036,7 @@
           state.acTimers = res.data.timers;
           state.acTimersSyncedAt = Date.now();
           renderAcTimers();
+          syncTimerCountdownLoop();
         } else {
           fetchIrState();
         }
@@ -987,6 +1063,7 @@
           state.acTimers = res.data.timers;
           state.acTimersSyncedAt = Date.now();
           renderAcTimers();
+          syncTimerCountdownLoop();
         } else {
           fetchIrState();
         }
@@ -1056,9 +1133,17 @@
 
   function applyPcStats(pc) {
     if (!pc) return;
+    state.lastPcStats = pc;
     if (pc.theme) applyTheme(pc.theme);
     if (pc.media) applyMediaData(pc.media);
     if (pc.audio) applyAudioData(pc.audio);
+    if (state.activeTab === 'pc') {
+      renderPcHardwareStats(pc);
+    }
+  }
+
+  function renderPcHardwareStats(pc) {
+    if (!pc) return;
 
     // Active game / app
     const runningGames = Array.isArray(pc.runningGames) ? pc.runningGames : [];
@@ -1113,45 +1198,51 @@
       dom.ramDetail.textContent = `${Number(ram.usedGB).toFixed(1)} / ${Number(ram.totalGB).toFixed(0)} GB`;
     }
 
-    // Dynamic Disks
+    // Dynamic Disks (rebuild DOM only when disk signature changes)
     const disks = Array.isArray(pc.disks) ? pc.disks : [];
-    dom.disksCountPill.textContent = `${disks.length} ${disks.length === 1 ? 'disco' : 'discos'}`;
-    if (!disks.length) {
-      dom.disksList.innerHTML = '<p class="timers-empty">Sin información de discos</p>';
-    } else {
-      dom.disksList.innerHTML = '';
-      disks.forEach((d) => {
-        const pct = Math.max(0, Math.min(100, Math.round(Number(d.usedPct) || 0)));
-        const tone = pct >= 90 ? 'fill-danger' : (pct >= 78 ? 'fill-warn' : 'fill-accent');
+    const disksSig = disks
+      .map((d) => `${d.drive || ''}:${Math.round(Number(d.freeGB) || 0)}:${Math.round(Number(d.usedPct) || 0)}`)
+      .join('|');
+    if (disksSig !== state.lastDisksSignature) {
+      state.lastDisksSignature = disksSig;
+      dom.disksCountPill.textContent = `${disks.length} ${disks.length === 1 ? 'disco' : 'discos'}`;
+      if (!disks.length) {
+        dom.disksList.innerHTML = '<p class="timers-empty">Sin información de discos</p>';
+      } else {
+        dom.disksList.innerHTML = '';
+        disks.forEach((d) => {
+          const pct = Math.max(0, Math.min(100, Math.round(Number(d.usedPct) || 0)));
+          const tone = pct >= 90 ? 'fill-danger' : (pct >= 78 ? 'fill-warn' : 'fill-accent');
 
-        const item = document.createElement('div');
-        item.className = 'disk-item';
+          const item = document.createElement('div');
+          item.className = 'disk-item';
 
-        const top = document.createElement('div');
-        top.className = 'disk-row-top';
+          const top = document.createElement('div');
+          top.className = 'disk-row-top';
 
-        const drv = document.createElement('span');
-        drv.className = 'disk-drive';
-        drv.textContent = d.drive || 'Disco';
+          const drv = document.createElement('span');
+          drv.className = 'disk-drive';
+          drv.textContent = d.drive || 'Disco';
 
-        const sp = document.createElement('span');
-        sp.className = 'disk-space';
-        sp.textContent = `${Math.round(Number(d.freeGB) || 0)}GB · ${pct}%`;
+          const sp = document.createElement('span');
+          sp.className = 'disk-space';
+          sp.textContent = `${Math.round(Number(d.freeGB) || 0)}GB · ${pct}%`;
 
-        top.appendChild(drv);
-        top.appendChild(sp);
+          top.appendChild(drv);
+          top.appendChild(sp);
 
-        const track = document.createElement('div');
-        track.className = 'bar-track disk-bar-track';
-        const fill = document.createElement('div');
-        fill.className = `bar-fill disk-bar-fill ${tone}`;
-        fill.style.width = `${pct}%`;
-        track.appendChild(fill);
+          const track = document.createElement('div');
+          track.className = 'bar-track disk-bar-track';
+          const fill = document.createElement('div');
+          fill.className = `bar-fill disk-bar-fill ${tone}`;
+          fill.style.width = `${pct}%`;
+          track.appendChild(fill);
 
-        item.appendChild(top);
-        item.appendChild(track);
-        dom.disksList.appendChild(item);
-      });
+          item.appendChild(top);
+          item.appendChild(track);
+          dom.disksList.appendChild(item);
+        });
+      }
     }
   }
 
@@ -1180,17 +1271,31 @@
   };
 
   window.onRemoteVisibilityChange = function (visible) {
-    state.appVisible = Boolean(visible);
+    const next = Boolean(visible);
+    if (next === state.appVisible) return;
+    state.appVisible = next;
     if (state.appVisible) {
+      state.consecutiveHubErrors = 0;
       scheduleStatusPoll(80);
       if (state.activeTab === 'ir') {
         fetchIrState();
         scheduleIrPoll();
       }
+      syncTimerCountdownLoop();
       syncMediaRaf();
     } else {
       clearTimeout(statusPollTimer);
       clearTimeout(irPollTimer);
+      clearTimeout(volDebounceTimer);
+      if (statusAbort) {
+        try { statusAbort.abort(); } catch (_) {}
+        statusAbort = null;
+      }
+      if (irAbort) {
+        try { irAbort.abort(); } catch (_) {}
+        irAbort = null;
+      }
+      syncTimerCountdownLoop();
       stopMediaRaf();
     }
   };
@@ -1198,7 +1303,6 @@
   window.onHubDiscoveryEvent = function (info) {
     if (!info || typeof info !== 'object') return;
     state.hubScanning = Boolean(info.scanning);
-    if (info.hubName) state.hubName = info.hubName;
 
     const incomingUrl = info.hubUrl || '';
     const changed = incomingUrl && incomingUrl !== state.hubUrl;
@@ -1226,7 +1330,7 @@
   // ==================== EVENT BINDINGS ====================
   function cacheDom() {
     const ids = [
-      'hubStatusBtn', 'hubStatusDot', 'hubStatusLabel', 'mainScroll',
+      'hubStatusBtn', 'hubStatusLabel', 'mainScroll',
       'mediaOfflineCard', 'mediaOfflineTitle', 'mediaOfflineDesc', 'mediaLiveWrap',
       'btnGoIrFromMedia', 'btnOpenHubFromMedia',
       'mediaCoverImg', 'mediaCoverPlaceholder', 'mediaSourcePill', 'mediaTitle', 'mediaArtist',
@@ -1235,7 +1339,7 @@
       'iconPlay', 'iconPause',
       'btnMute', 'iconVolOn', 'iconVolMuted', 'volumeSlider', 'volumeValPill',
       'btnAudioOutput', 'audioOutputName',
-      'irHubWarnBanner', 'irHubWarnText', 'segAcBtn', 'segTvBtn', 'ir-sub-ac', 'ir-sub-tv',
+      'irHubWarnBanner', 'irHubWarnText', 'segAcBtn', 'segTvBtn',
       'acHeroCard', 'acStateBadge', 'btnAcPower', 'btnAcTempDown', 'btnAcTempUp', 'acTempValue',
       'acTimersList', 'btnAcTimerCustom',
       'pcActiveBanner', 'pcActiveAppName', 'pcFpsPill', 'pcOfflineCard', 'pcOfflineTitle', 'pcOfflineSub',
@@ -1539,7 +1643,6 @@
         const disc = JSON.parse(nativeBridge.getDiscoveryState());
         state.hubUrl = disc.hubUrl || nativeBridge.getHubUrl() || '';
         state.hubScanning = Boolean(disc.scanning);
-        if (disc.hubName) state.hubName = disc.hubName;
       } catch (_) {
         state.hubUrl = nativeBridge.getHubUrl ? (nativeBridge.getHubUrl() || '') : '';
       }
@@ -1555,13 +1658,6 @@
     if (state.hubUrl) {
       fetchIrState();
     }
-
-    // Live countdown refresh for active AC timers
-    timerCountdownInterval = setInterval(() => {
-      if (state.appVisible && state.activeTab === 'ir' && state.acTimers.length > 0) {
-        renderAcTimers();
-      }
-    }, 1000);
   }
 
   document.addEventListener('DOMContentLoaded', init);

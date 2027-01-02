@@ -281,8 +281,9 @@ namespace Mando
             lock (ClientLock)
             {
                 LastClientPollUtc = DateTime.UtcNow;
+                ClientWakeGen++;
+                Monitor.PulseAll(ClientLock);
             }
-            Interlocked.Increment(ref ClientWakeGen);
         }
 
         public static bool IsClientActive()
@@ -301,16 +302,20 @@ namespace Mando
 
         public static void WaitIdleOrWake(int timeoutMs)
         {
-            if (timeoutMs <= 0) return;
-            long startGen = Interlocked.Read(ref ClientWakeGen);
-            int remaining = timeoutMs;
-            while (remaining > 0 && Running)
+            if (timeoutMs <= 0 || !Running) return;
+            lock (ClientLock)
             {
-                if (IsClientActive()) return;
-                if (Interlocked.Read(ref ClientWakeGen) != startGen) return;
-                int slice = remaining > 200 ? 200 : remaining;
-                if (ShutdownEvent.WaitOne(slice)) return;
-                remaining -= slice;
+                if (!Running) return;
+                if (LastClientPollUtc != DateTime.MinValue &&
+                    (DateTime.UtcNow - LastClientPollUtc).TotalSeconds <= AppConfig.IdleTimeoutSeconds)
+                {
+                    return;
+                }
+                long startGen = ClientWakeGen;
+                if (Running && ClientWakeGen == startGen)
+                {
+                    Monitor.Wait(ClientLock, timeoutMs);
+                }
             }
         }
 
@@ -679,6 +684,15 @@ namespace Mando
         {
             Running = false;
             try { ShutdownEvent.Set(); } catch { }
+            try
+            {
+                lock (ClientLock)
+                {
+                    ClientWakeGen++;
+                    Monitor.PulseAll(ClientLock);
+                }
+            }
+            catch { }
             try { CloseAllSseClients(); } catch { }
             try { WidgetManager.WakeLoop(); } catch { }
             try { if (IndexWatcher != null) { IndexWatcher.EnableRaisingEvents = false; IndexWatcher.Dispose(); IndexWatcher = null; } } catch { }
@@ -947,17 +961,20 @@ namespace Mando
         {
             List<IntPtr> found = new List<IntPtr>();
             if (string.IsNullOrEmpty(className)) return found;
+            StringBuilder cb = new StringBuilder(128);
+            StringBuilder tb = string.IsNullOrEmpty(titleContains) ? null : new StringBuilder(256);
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
                 if (!IsWindowVisible(hWnd) || IsWindowCloaked(hWnd)) return true;
-                StringBuilder cb = new StringBuilder(128);
+                cb.Length = 0;
                 if (GetClassName(hWnd, cb, cb.Capacity) <= 0) return true;
                 if (!string.Equals(cb.ToString(), className, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!string.IsNullOrEmpty(titleContains))
+                if (tb != null)
                 {
                     int len = GetWindowTextLength(hWnd);
                     if (len <= 0) return true;
-                    StringBuilder tb = new StringBuilder(len + 1);
+                    tb.Length = 0;
+                    if (tb.Capacity < len + 1) tb.EnsureCapacity(len + 1);
                     GetWindowText(hWnd, tb, tb.Capacity);
                     if (tb.ToString().IndexOf(titleContains, StringComparison.OrdinalIgnoreCase) < 0) return true;
                 }
@@ -2302,6 +2319,10 @@ namespace Mando
             {
                 AppLogger.LogError("HandleAction:" + id, ex);
                 return "{\"ok\":false,\"message\":\"" + Esc(ex.Message) + "\"}";
+            }
+            finally
+            {
+                InvalidateStatsCache();
             }
         }
 
@@ -3992,8 +4013,22 @@ namespace Mando
         public static string Esc(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
-            StringBuilder sb = new StringBuilder(s.Length + 8);
-            for (int i = 0; i < s.Length; i++)
+            int len = s.Length;
+            int firstEsc = -1;
+            for (int i = 0; i < len; i++)
+            {
+                char c = s[i];
+                if (c == '\\' || c == '"' || c < 0x20)
+                {
+                    firstEsc = i;
+                    break;
+                }
+            }
+            if (firstEsc < 0) return s;
+
+            StringBuilder sb = new StringBuilder(len + 8);
+            if (firstEsc > 0) sb.Append(s, 0, firstEsc);
+            for (int i = firstEsc; i < len; i++)
             {
                 char c = s[i];
                 switch (c)

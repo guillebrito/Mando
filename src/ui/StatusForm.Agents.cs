@@ -31,21 +31,6 @@ namespace Mando
             }
         }
 
-        private sealed class DoubleBufferedCanvas : Panel
-        {
-            public DoubleBufferedCanvas()
-            {
-                this.DoubleBuffered = true;
-                this.SetStyle(
-                    ControlStyles.OptimizedDoubleBuffer |
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.UserPaint |
-                    ControlStyles.ResizeRedraw,
-                    true
-                );
-            }
-        }
-
         private sealed class HiveGuideLegendItem
         {
             public int Number;
@@ -139,13 +124,11 @@ namespace Mando
 
         // Card 1: Configuración
         private CardPanel AgentsConfigCard;
-        private Label AgentsConfigHeadingLbl;
         private Label AgentsSaveFeedbackLbl;
         private FlatToggle AgentsEnabledToggle;
         private Label AgentsQueenCaptionLbl;
         private FlatInputHost AgentsQueenHost;
         private TextBox AgentsQueenBox;
-        private Label AgentsQueenHintLbl;
         private FlatToggle AgentsShowTokensToggle;
         private FlatToggle AgentsQuotaAlertToggle;
         private Label AgentsQuotaPctLbl;
@@ -177,14 +160,11 @@ namespace Mando
         private FlatButton AgentsDemoFlowersBtn;
         private FlatButton AgentsDemoLiveBtn;
 
-        // Card 3: Guía visual y referencia
-        private CardPanel AgentsGuideCard;
-        private Label AgentsGuideHeadingLbl;
-        private Label AgentsGuideSubLbl;
+        // Section 3: Guía visual y referencia (CollapsibleSection, expanded by default)
+        private CollapsibleSection AgentsGuideSection;
         private FlatButton AgentsGuideHiveBtn;
         private FlatButton AgentsGuideFlowersBtn;
         private List<AgentFlowerSpec> AgentFlowerSpecs = new List<AgentFlowerSpec>();
-        private Panel AgentsBottomSpacer;
 
         private System.Windows.Forms.Timer AgentsSaveTimer;
         private System.Windows.Forms.Timer AgentsLiveTimer;
@@ -247,7 +227,7 @@ namespace Mando
         private void SyncAgentsLiveTimerState()
         {
             if (AgentsLiveTimer == null) return;
-            bool shouldRun = (this.Visible && ActiveTopTab == 7 && !this.IsDisposed && !this.Disposing);
+            bool shouldRun = (IsUiActiveForPolling() && ActiveTopTab == 7);
             if (shouldRun && !AgentsLiveTimer.Enabled)
             {
                 AgentsLiveTimer.Start();
@@ -326,7 +306,7 @@ namespace Mando
 
             AgentsColumn = new Panel();
             AgentsColumn.Location = new Point(0, 0);
-            AgentsColumn.Size = new Size(840, 1080);
+            AgentsColumn.Size = new Size(820, 580);
             AgentsColumn.BackColor = Palette.Bg;
             AgentsRootTab.Controls.Add(AgentsColumn);
 
@@ -335,13 +315,22 @@ namespace Mando
             AgentsPageTitleLbl.Font = DisplayFont;
             AgentsPageTitleLbl.ForeColor = Palette.Text;
             AgentsPageTitleLbl.BackColor = Palette.Bg;
-            AgentsPageTitleLbl.Location = new Point(28, 18);
+            AgentsPageTitleLbl.Location = new Point(20, 14);
             AgentsPageTitleLbl.AutoSize = true;
             AgentsColumn.Controls.Add(AgentsPageTitleLbl);
 
+            AgentsSaveFeedbackLbl = new Label();
+            AgentsSaveFeedbackLbl.Text = "";
+            AgentsSaveFeedbackLbl.Font = MetaBoldFont;
+            AgentsSaveFeedbackLbl.ForeColor = Palette.Accent;
+            AgentsSaveFeedbackLbl.BackColor = Palette.Bg;
+            AgentsSaveFeedbackLbl.TextAlign = ContentAlignment.MiddleRight;
+            AgentsSaveFeedbackLbl.AutoSize = false;
+            AgentsColumn.Controls.Add(AgentsSaveFeedbackLbl);
+
             AgentsPageSubLbl = new Label();
-            AgentsPageSubLbl.Text = "Configurá las abejitas en vivo, la Abeja Reina, alertas de cuota, pruebas rápidas y el muestrario de flores.";
-            AgentsPageSubLbl.Font = BodyFont;
+            AgentsPageSubLbl.Text = "Configurá las abejitas en vivo, la Abeja Reina, alertas de cuota, pruebas rápidas y muestrario de flores.";
+            AgentsPageSubLbl.Font = MetaFont;
             AgentsPageSubLbl.ForeColor = Palette.Muted;
             AgentsPageSubLbl.BackColor = Palette.Bg;
             AgentsPageSubLbl.AutoSize = false;
@@ -352,7 +341,7 @@ namespace Mando
             AgentsPageDivider.BackColor = Palette.Border;
             AgentsColumn.Controls.Add(AgentsPageDivider);
 
-            // ==================== CARD 1: CONFIGURACIÓN ====================
+            // ==================== CARD 1: CONFIGURACIÓN (compact 2-col 200px) ====================
             AgentsConfigCard = new CardPanel();
             AgentsConfigCard.CornerRadius = Palette.CardRadius;
             AgentsConfigCard.BorderThickness = 1;
@@ -360,23 +349,6 @@ namespace Mando
             AgentsConfigCard.FillColor = Palette.Card;
             AgentsConfigCard.BorderColor = Palette.Border;
             AgentsColumn.Controls.Add(AgentsConfigCard);
-
-            AgentsConfigHeadingLbl = new Label();
-            AgentsConfigHeadingLbl.Text = "Configuración de Agentes IA";
-            AgentsConfigHeadingLbl.Font = TitleFont;
-            AgentsConfigHeadingLbl.ForeColor = Palette.Text;
-            AgentsConfigHeadingLbl.BackColor = Palette.Card;
-            AgentsConfigHeadingLbl.AutoSize = true;
-            AgentsConfigCard.Controls.Add(AgentsConfigHeadingLbl);
-
-            AgentsSaveFeedbackLbl = new Label();
-            AgentsSaveFeedbackLbl.Text = "";
-            AgentsSaveFeedbackLbl.Font = MetaBoldFont;
-            AgentsSaveFeedbackLbl.ForeColor = Palette.Accent;
-            AgentsSaveFeedbackLbl.BackColor = Palette.Card;
-            AgentsSaveFeedbackLbl.TextAlign = ContentAlignment.MiddleRight;
-            AgentsSaveFeedbackLbl.AutoSize = false;
-            AgentsConfigCard.Controls.Add(AgentsSaveFeedbackLbl);
 
             AgentsEnabledToggle = new FlatToggle();
             AgentsEnabledToggle.LabelText = "Activar visualizador de abejitas en el celular";
@@ -392,10 +364,11 @@ namespace Mando
             AgentsConfigCard.Controls.Add(AgentsEnabledToggle);
 
             AgentsQueenCaptionLbl = new Label();
-            AgentsQueenCaptionLbl.Text = "Apodo de la Abeja Reina";
+            AgentsQueenCaptionLbl.Text = "Abeja Reina:";
             AgentsQueenCaptionLbl.Font = BodyFont;
             AgentsQueenCaptionLbl.ForeColor = Palette.Text;
             AgentsQueenCaptionLbl.BackColor = Palette.Card;
+            AgentsQueenCaptionLbl.TextAlign = ContentAlignment.MiddleRight;
             AgentsQueenCaptionLbl.AutoSize = false;
             AgentsConfigCard.Controls.Add(AgentsQueenCaptionLbl);
 
@@ -413,14 +386,10 @@ namespace Mando
             AgentsQueenHost.ApplyPalette(Palette);
             AgentsQueenHost.BindInput(AgentsQueenBox);
             AgentsConfigCard.Controls.Add(AgentsQueenHost);
-
-            AgentsQueenHintLbl = new Label();
-            AgentsQueenHintLbl.Text = "Si lo dejás vacío se usa «Abejita Reina».";
-            AgentsQueenHintLbl.Font = MetaFont;
-            AgentsQueenHintLbl.ForeColor = Palette.Muted;
-            AgentsQueenHintLbl.BackColor = Palette.Card;
-            AgentsQueenHintLbl.AutoSize = false;
-            AgentsConfigCard.Controls.Add(AgentsQueenHintLbl);
+            if (SharedToolTip != null)
+            {
+                SharedToolTip.SetToolTip(AgentsQueenBox, "Apodo de la Abeja Reina. Si lo dejás vacío se usa «Abejita Reina».");
+            }
 
             AgentsConfigDiv1 = new Panel();
             AgentsConfigDiv1.Height = 1;
@@ -612,30 +581,15 @@ namespace Mando
             AgentsDemoFlowersBtn = MakeAgentsSegmentedButton(AgentsLiveCard, "Ver 10 Flores", delegate { SetAgentsRemoteDemo("flowers"); });
             AgentsDemoLiveBtn = MakeAgentsSegmentedButton(AgentsLiveCard, "Volver a Vivo", delegate { SetAgentsRemoteDemo(""); });
 
-            // ==================== CARD 3: GUÍA VISUAL Y REFERENCIA ====================
-            AgentsGuideCard = new CardPanel();
-            AgentsGuideCard.CornerRadius = Palette.CardRadius;
-            AgentsGuideCard.BorderThickness = 1;
-            AgentsGuideCard.BackColor = Palette.Card;
-            AgentsGuideCard.FillColor = Palette.Card;
-            AgentsGuideCard.BorderColor = Palette.Border;
-            AgentsColumn.Controls.Add(AgentsGuideCard);
-
-            AgentsGuideHeadingLbl = new Label();
-            AgentsGuideHeadingLbl.Text = "Guía visual y referencia";
-            AgentsGuideHeadingLbl.Font = TitleFont;
-            AgentsGuideHeadingLbl.ForeColor = Palette.Text;
-            AgentsGuideHeadingLbl.BackColor = Palette.Card;
-            AgentsGuideHeadingLbl.AutoSize = true;
-            AgentsGuideCard.Controls.Add(AgentsGuideHeadingLbl);
-
-            AgentsGuideSubLbl = new Label();
-            AgentsGuideSubLbl.Text = "Abrí la guía anotada de la colmena móvil o el catálogo completo de flores por tarea.";
-            AgentsGuideSubLbl.Font = MetaFont;
-            AgentsGuideSubLbl.ForeColor = Palette.Muted;
-            AgentsGuideSubLbl.BackColor = Palette.Card;
-            AgentsGuideSubLbl.AutoSize = false;
-            AgentsGuideCard.Controls.Add(AgentsGuideSubLbl);
+            // ==================== SECTION 3: GUÍA VISUAL Y REFERENCIA (collapsible, open by default) ====================
+            AgentsGuideSection = MakeCollapsibleSection(
+                AgentsColumn,
+                "Guía visual y referencia",
+                "Colmena anotada · Catálogo de 10 flores",
+                54,
+                true
+            );
+            AgentsGuideSection.ExpandedChanged += delegate { LayoutAgentsView(); };
 
             AgentsGuideHiveBtn = new FlatButton();
             AgentsGuideHiveBtn.Text = "Guía de la Colmena";
@@ -643,7 +597,7 @@ namespace Mando
             AgentsGuideHiveBtn.Font = BodyBoldFont;
             AgentsGuideHiveBtn.ApplyPalette(Palette);
             AgentsGuideHiveBtn.Click += delegate { ShowHiveInfoGuideDialog(); };
-            AgentsGuideCard.Controls.Add(AgentsGuideHiveBtn);
+            AgentsGuideSection.BodyPanel.Controls.Add(AgentsGuideHiveBtn);
 
             AgentsGuideFlowersBtn = new FlatButton();
             AgentsGuideFlowersBtn.Text = "Ver las 10 flores";
@@ -651,17 +605,13 @@ namespace Mando
             AgentsGuideFlowersBtn.Font = BodyBoldFont;
             AgentsGuideFlowersBtn.ApplyPalette(Palette);
             AgentsGuideFlowersBtn.Click += delegate { ShowFlowersCatalogDialog(); };
-            AgentsGuideCard.Controls.Add(AgentsGuideFlowersBtn);
-
-            AgentsBottomSpacer = new Panel();
-            AgentsBottomSpacer.BackColor = Palette.Bg;
-            AgentsColumn.Controls.Add(AgentsBottomSpacer);
+            AgentsGuideSection.BodyPanel.Controls.Add(AgentsGuideFlowersBtn);
 
             AgentsLiveTimer = new System.Windows.Forms.Timer();
             AgentsLiveTimer.Interval = 1000;
             AgentsLiveTimer.Tick += delegate
             {
-                if (!this.Visible || ActiveTopTab != 7)
+                if (!IsUiActiveForPolling() || ActiveTopTab != 7)
                 {
                     AgentsLiveTimer.Stop();
                     return;
@@ -996,10 +946,16 @@ namespace Mando
             AgentFlowerSpecs.Add(new AgentFlowerSpec("orchid", "Docs / Git", "Orquídea turquesa", "README.md, notas y comandos Git", Color.FromArgb(20, 184, 166)));
             AgentFlowerSpecs.Add(new AgentFlowerSpec("sunflower", "Planificando", "Girasol dorado", "Planes, pasos y decisiones técnicas", Color.FromArgb(250, 204, 21)));
             AgentFlowerSpecs.Add(new AgentFlowerSpec("cosmic", "Otras cosas giga secretas", "Flor cósmica nocturna", "Tareas especiales o herramientas sin flor propia", Color.FromArgb(129, 140, 248)));
+        }
 
+        private void EnsureAgentFlowerSprites()
+        {
             for (int i = 0; i < AgentFlowerSpecs.Count; i++)
             {
-                AgentFlowerSpecs[i].Sprite = RenderAgentFlowerBitmap(AgentFlowerSpecs[i].Key);
+                if (AgentFlowerSpecs[i].Sprite == null)
+                {
+                    AgentFlowerSpecs[i].Sprite = RenderAgentFlowerBitmap(AgentFlowerSpecs[i].Key);
+                }
             }
         }
 
@@ -1438,7 +1394,6 @@ namespace Mando
                 dlg.KeyPreview = true;
                 dlg.Font = BodyFont;
                 dlg.HandleCreated += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
-                dlg.Load += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
                 dlg.KeyDown += delegate(object sender, KeyEventArgs e)
                 {
                     if (e.KeyCode == Keys.Escape)
@@ -1789,6 +1744,7 @@ namespace Mando
 
         private void ShowFlowersCatalogDialog()
         {
+            EnsureAgentFlowerSprites();
             using (Form dlg = new Form())
             {
                 dlg.Text = "Catálogo de las 10 flores — Mando";
@@ -1803,7 +1759,6 @@ namespace Mando
                 dlg.KeyPreview = true;
                 dlg.Font = BodyFont;
                 dlg.HandleCreated += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
-                dlg.Load += delegate { ThemeHelper.ApplyDarkTitleBar(dlg.Handle); };
                 dlg.KeyDown += delegate(object sender, KeyEventArgs e)
                 {
                     if (e.KeyCode == Keys.Escape)
@@ -2297,121 +2252,104 @@ namespace Mando
 
         private void LayoutAgentsView()
         {
-            if (AgentsRootTab == null || AgentsColumn == null || AgentsConfigCard == null || AgentsLiveCard == null || AgentsGuideCard == null) return;
+            if (AgentsRootTab == null || AgentsColumn == null || AgentsConfigCard == null || AgentsLiveCard == null || AgentsGuideSection == null) return;
 
-            int pad = 28;
+            int pad = 20;
             int availW = AgentsRootTab.ClientSize.Width;
-            int contentW = Math.Max(600, Math.Min(820, availW - pad * 2));
+            int contentW = Math.Max(640, Math.Min(860, availW - pad * 2));
             int colW = Math.Max(availW, pad * 2 + contentW);
-            int innerW = contentW - 40;
+            int innerW = contentW - 36;
 
             AgentsColumn.SuspendLayout();
             try
             {
-                AgentsPageTitleLbl.Location = new Point(pad, 18);
-                int subH = MeasureWrappedHeight(AgentsPageSubLbl.Text, BodyFont, contentW);
-                AgentsPageSubLbl.SetBounds(pad, 48, contentW, subH);
-
-                int divY = Math.Max(74, 48 + subH + 10);
+                AgentsPageTitleLbl.Location = new Point(pad, 8);
+                AgentsSaveFeedbackLbl.SetBounds(pad + contentW - 160, 16, 160, 18);
+                int subY = Math.Max(42, 8 + AgentsPageTitleLbl.PreferredHeight + 1);
+                AgentsPageSubLbl.SetBounds(pad, subY, contentW, 18);
+                int divY = subY + 21;
                 AgentsPageDivider.SetBounds(pad, divY, contentW, 1);
 
-                // Card 1: Configuración
-                int cfgY = divY + 18;
-                AgentsConfigHeadingLbl.Location = new Point(20, 14);
-                AgentsSaveFeedbackLbl.SetBounds(contentW - 20 - 160, 17, 160, 18);
+                // Card 1: Configuración (compact 2-column -> 200px)
+                int cfgY = divY + 10;
+                int colGap = 20;
+                int halfW = Math.Max(200, (innerW - colGap) / 2);
+                int rightX = 18 + halfW + colGap;
 
-                int y = 48;
-                AgentsEnabledToggle.SetBounds(20, y, innerW, 28);
-                y += 38;
+                // Row 1: Enabled toggle (left) + Queen name inline (right)
+                AgentsEnabledToggle.SetBounds(18, 12, halfW, 26);
+                int qLblW = 84;
+                int qHostW = Math.Max(110, halfW - qLblW - 6);
+                AgentsQueenCaptionLbl.SetBounds(rightX, 15, qLblW, 20);
+                AgentsQueenHost.SetBounds(rightX + qLblW + 6, 11, qHostW, 28);
 
-                int qLabelW = 174;
-                int qHostW = 206;
-                int qHostX = 20 + qLabelW;
-                int qHintX = qHostX + qHostW + 12;
-                int qHintW = Math.Max(80, 20 + innerW - qHintX);
-                AgentsQueenCaptionLbl.SetBounds(20, y + 6, qLabelW, 20);
-                AgentsQueenHost.SetBounds(qHostX, y, qHostW, 30);
-                AgentsQueenHintLbl.SetBounds(qHintX, y + 7, qHintW, 18);
-                y += 42;
+                AgentsConfigDiv1.SetBounds(18, 46, innerW, 1);
 
-                AgentsConfigDiv1.SetBounds(20, y, innerW, 1);
-                y += 14;
+                // Row 2: Tokens + Task labels
+                AgentsShowTokensToggle.SetBounds(18, 54, halfW, 24);
+                AgentsShowLabelsToggle.SetBounds(rightX, 54, halfW, 24);
 
-                int colGap = 24;
-                int halfW = Math.Max(180, (innerW - colGap) / 2);
-                AgentsShowTokensToggle.SetBounds(20, y, halfW, 26);
-                AgentsShowLabelsToggle.SetBounds(20 + halfW + colGap, y, halfW, 26);
-                y += 36;
+                // Row 3: Quota alert + Quota threshold slider
+                AgentsQuotaAlertToggle.SetBounds(18, 86, halfW, 24);
+                AgentsQuotaPctLbl.SetBounds(rightX, 82, halfW, 18);
+                AgentsQuotaPctSlider.SetBounds(rightX, 100, halfW, 22);
 
-                AgentsQuotaAlertToggle.SetBounds(20, y, halfW, 26);
-                AgentsQuotaPctLbl.SetBounds(20 + halfW + colGap, y - 4, halfW, 18);
-                AgentsQuotaPctSlider.SetBounds(20 + halfW + colGap, y + 14, halfW, 24);
-                y += 48;
+                AgentsConfigDiv2.SetBounds(18, 130, innerW, 1);
 
-                AgentsConfigDiv2.SetBounds(20, y, innerW, 1);
-                y += 14;
+                // Row 4: Max inactive flowers + Flight speed
+                AgentsMaxFlowersLbl.SetBounds(18, 140, halfW, 18);
+                AgentsMaxFlowersSlider.SetBounds(18, 160, halfW, 22);
 
-                AgentsMaxFlowersLbl.SetBounds(20, y, halfW, 18);
-                AgentsMaxFlowersSlider.SetBounds(20, y + 20, halfW, 24);
+                AgentsSpeedLbl.SetBounds(rightX, 140, halfW, 18);
+                int sGap = 6;
+                int sBtnW = Math.Max(56, (halfW - sGap * 2) / 3);
+                AgentsSpeedSlowBtn.SetBounds(rightX, 160, sBtnW, 28);
+                AgentsSpeedNormalBtn.SetBounds(rightX + sBtnW + sGap, 160, sBtnW, 28);
+                AgentsSpeedFastBtn.SetBounds(rightX + (sBtnW + sGap) * 2, 160, halfW - (sBtnW + sGap) * 2, 28);
 
-                int speedX = 20 + halfW + colGap;
-                AgentsSpeedLbl.SetBounds(speedX, y, halfW, 18);
-                int sGap = 8;
-                int sBtnW = Math.Max(60, (halfW - sGap * 2) / 3);
-                AgentsSpeedSlowBtn.SetBounds(speedX, y + 20, sBtnW, 30);
-                AgentsSpeedNormalBtn.SetBounds(speedX + sBtnW + sGap, y + 20, sBtnW, 30);
-                AgentsSpeedFastBtn.SetBounds(speedX + (sBtnW + sGap) * 2, y + 20, halfW - (sBtnW + sGap) * 2, 30);
-                y += 66;
+                int cfgH = 200;
+                AgentsConfigCard.SetBounds(pad, cfgY, contentW, cfgH);
 
-                AgentsConfigCard.SetBounds(pad, cfgY, contentW, y);
+                // Card 2: Estado en vivo y pruebas rápidas (144px)
+                int liveY = cfgY + cfgH + 10;
+                AgentsLiveHeadingLbl.Location = new Point(18, 9);
+                int liveSubX = 18 + AgentsLiveHeadingLbl.PreferredWidth + 12;
+                AgentsLiveSubLbl.SetBounds(liveSubX, 13, Math.Max(140, contentW - 18 - liveSubX), 18);
 
-                // Card 2: Estado en vivo y pruebas rápidas
-                int liveY = cfgY + y + 16;
-                AgentsLiveHeadingLbl.Location = new Point(20, 14);
-                int liveSubH = MeasureWrappedHeight(AgentsLiveSubLbl.Text, MetaFont, innerW);
-                AgentsLiveSubLbl.SetBounds(20, 40, innerW, liveSubH);
-
-                int boxY = 40 + liveSubH + 12;
-                int boxH = 58;
-                AgentsLiveBox.SetBounds(20, boxY, innerW, boxH);
-                AgentsLiveDot.Location = new Point(16, 18);
-                AgentsLivePrimaryLbl.Location = new Point(32, 12);
-                AgentsLiveSecondaryLbl.SetBounds(32, 33, Math.Max(180, innerW - 48), 18);
+                int boxY = 39;
+                int boxH = 52;
+                AgentsLiveBox.SetBounds(18, boxY, innerW, boxH);
+                AgentsLiveDot.Location = new Point(14, 15);
+                AgentsLivePrimaryLbl.Location = new Point(30, 9);
+                AgentsLiveSecondaryLbl.SetBounds(30, 29, Math.Max(160, innerW - 44), 17);
                 LayoutAgentsLiveBoxBadge();
 
-                int btnY = boxY + boxH + 14;
-                int btnGap = 8;
-                int pBtnW = Math.Max(92, (innerW - btnGap * 4) / 5);
+                int btnY = boxY + boxH + 10;
+                int btnGap = 6;
+                int pBtnW = Math.Max(88, (innerW - btnGap * 4) / 5);
                 int pBtnWLast = innerW - (pBtnW + btnGap) * 4;
-                AgentsDemoQueenBtn.SetBounds(20, btnY, pBtnW, 34);
-                AgentsDemoSwarmBtn.SetBounds(20 + (pBtnW + btnGap) * 1, btnY, pBtnW, 34);
-                AgentsDemoStatesBtn.SetBounds(20 + (pBtnW + btnGap) * 2, btnY, pBtnW, 34);
-                AgentsDemoFlowersBtn.SetBounds(20 + (pBtnW + btnGap) * 3, btnY, pBtnW, 34);
-                AgentsDemoLiveBtn.SetBounds(20 + (pBtnW + btnGap) * 4, btnY, pBtnWLast, 34);
+                AgentsDemoQueenBtn.SetBounds(18, btnY, pBtnW, 30);
+                AgentsDemoSwarmBtn.SetBounds(18 + (pBtnW + btnGap) * 1, btnY, pBtnW, 30);
+                AgentsDemoStatesBtn.SetBounds(18 + (pBtnW + btnGap) * 2, btnY, pBtnW, 30);
+                AgentsDemoFlowersBtn.SetBounds(18 + (pBtnW + btnGap) * 3, btnY, pBtnW, 30);
+                AgentsDemoLiveBtn.SetBounds(18 + (pBtnW + btnGap) * 4, btnY, pBtnWLast, 30);
                 SyncAgentsDemoButtonFonts();
 
-                int liveH = btnY + 34 + 18;
+                int liveH = btnY + 30 + 12;
                 AgentsLiveCard.SetBounds(pad, liveY, contentW, liveH);
 
-                // Card 3: Guía visual y referencia (compacta)
-                int guideY = liveY + liveH + 16;
-                AgentsGuideHeadingLbl.Location = new Point(20, 14);
-                int guideSubH = MeasureWrappedHeight(AgentsGuideSubLbl.Text, MetaFont, innerW);
-                AgentsGuideSubLbl.SetBounds(20, 40, innerW, guideSubH);
-
-                int gBtnY = 40 + guideSubH + 14;
+                // Section 3: Guía visual y referencia (CollapsibleSection, open by default)
+                int guideY = liveY + liveH + 10;
+                int secInnerW = contentW - 30;
                 int gGap = 12;
-                int gBtnW = Math.Max(140, (innerW - gGap) / 2);
-                AgentsGuideHiveBtn.SetBounds(20, gBtnY, gBtnW, 38);
-                AgentsGuideFlowersBtn.SetBounds(20 + gBtnW + gGap, gBtnY, innerW - gBtnW - gGap, 38);
+                int gBtnW = Math.Max(140, (secInnerW - gGap) / 2);
+                AgentsGuideHiveBtn.SetBounds(14, 10, gBtnW, 34);
+                AgentsGuideFlowersBtn.SetBounds(14 + gBtnW + gGap, 10, secInnerW - gBtnW - gGap, 34);
+                AgentsGuideSection.BodyHeight = 54;
+                int guideH = AgentsGuideSection.GetPreferredHeight();
+                AgentsGuideSection.SetBounds(pad, guideY, contentW, guideH);
 
-                int guideH = gBtnY + 38 + 18;
-                AgentsGuideCard.SetBounds(pad, guideY, contentW, guideH);
-
-                int bottomY = guideY + guideH + 16;
-                AgentsBottomSpacer.SetBounds(pad, bottomY, 10, 14);
-
-                int totalH = bottomY + 22;
+                int totalH = guideY + guideH + 12;
                 if (AgentsColumn.Width != colW || AgentsColumn.Height != totalH)
                 {
                     AgentsColumn.Size = new Size(colW, totalH);
@@ -2419,8 +2357,9 @@ namespace Mando
             }
             finally
             {
-                AgentsColumn.ResumeLayout(false);
+                AgentsColumn.ResumeLayout(true);
             }
+            SyncTabScrollReset(AgentsRootTab, AgentsColumn.Height);
         }
 
         private void ApplyAgentsTheme()
@@ -2438,8 +2377,12 @@ namespace Mando
                 AgentsPageSubLbl.ForeColor = Palette.Muted;
                 AgentsPageSubLbl.BackColor = Palette.Bg;
             }
+            if (AgentsSaveFeedbackLbl != null)
+            {
+                AgentsSaveFeedbackLbl.BackColor = Palette.Bg;
+                AgentsSaveFeedbackLbl.ForeColor = (AgentsSaveFeedbackLbl.Text == "Guardando...") ? Palette.Muted : Palette.Accent;
+            }
             if (AgentsPageDivider != null) AgentsPageDivider.BackColor = Palette.Border;
-            if (AgentsBottomSpacer != null) AgentsBottomSpacer.BackColor = Palette.Bg;
 
             // Card 1
             if (AgentsConfigCard != null)
@@ -2450,16 +2393,6 @@ namespace Mando
                 AgentsConfigCard.CornerRadius = Palette.CardRadius;
                 AgentsConfigCard.Invalidate();
             }
-            if (AgentsConfigHeadingLbl != null)
-            {
-                AgentsConfigHeadingLbl.ForeColor = Palette.Text;
-                AgentsConfigHeadingLbl.BackColor = Palette.Card;
-            }
-            if (AgentsSaveFeedbackLbl != null)
-            {
-                AgentsSaveFeedbackLbl.BackColor = Palette.Card;
-                AgentsSaveFeedbackLbl.ForeColor = (AgentsSaveFeedbackLbl.Text == "Guardando...") ? Palette.Muted : Palette.Accent;
-            }
             if (AgentsEnabledToggle != null) AgentsEnabledToggle.ApplyPalette(Palette);
             if (AgentsQueenCaptionLbl != null)
             {
@@ -2467,11 +2400,6 @@ namespace Mando
                 AgentsQueenCaptionLbl.BackColor = Palette.Card;
             }
             if (AgentsQueenHost != null) AgentsQueenHost.ApplyPalette(Palette);
-            if (AgentsQueenHintLbl != null)
-            {
-                AgentsQueenHintLbl.ForeColor = Palette.Muted;
-                AgentsQueenHintLbl.BackColor = Palette.Card;
-            }
             if (AgentsConfigDiv1 != null) AgentsConfigDiv1.BackColor = Palette.Border;
             if (AgentsConfigDiv2 != null) AgentsConfigDiv2.BackColor = Palette.Border;
             if (AgentsShowTokensToggle != null) AgentsShowTokensToggle.ApplyPalette(Palette);
@@ -2549,25 +2477,8 @@ namespace Mando
                 AgentsDemoBadgeLbl.BackColor = Palette.AccentDim;
             }
 
-            // Card 3: Guía visual y referencia
-            if (AgentsGuideCard != null)
-            {
-                AgentsGuideCard.BackColor = Palette.Card;
-                AgentsGuideCard.FillColor = Palette.Card;
-                AgentsGuideCard.BorderColor = Palette.Border;
-                AgentsGuideCard.CornerRadius = Palette.CardRadius;
-                AgentsGuideCard.Invalidate();
-            }
-            if (AgentsGuideHeadingLbl != null)
-            {
-                AgentsGuideHeadingLbl.ForeColor = Palette.Text;
-                AgentsGuideHeadingLbl.BackColor = Palette.Card;
-            }
-            if (AgentsGuideSubLbl != null)
-            {
-                AgentsGuideSubLbl.ForeColor = Palette.Muted;
-                AgentsGuideSubLbl.BackColor = Palette.Card;
-            }
+            // Section 3: Guía visual y referencia
+            if (AgentsGuideSection != null) AgentsGuideSection.ApplyPalette(Palette);
             if (AgentsGuideHiveBtn != null)
             {
                 AgentsGuideHiveBtn.Variant = "primary";

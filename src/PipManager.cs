@@ -117,15 +117,18 @@ namespace Mando
             int foundW = 0;
             int foundH = 0;
 
+            StringBuilder cls = new StringBuilder(128);
+            StringBuilder ttl = new StringBuilder(256);
+
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
                 if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
 
-                StringBuilder cls = new StringBuilder(128);
+                cls.Length = 0;
                 GetClassName(hWnd, cls, cls.Capacity);
                 if (!cls.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)) return true;
 
-                StringBuilder ttl = new StringBuilder(256);
+                ttl.Length = 0;
                 GetWindowText(hWnd, ttl, ttl.Capacity);
                 string sTitle = ttl.ToString();
                 if (!IsChromePipTitle(sTitle)) return true;
@@ -335,9 +338,7 @@ namespace Mando
 
                 for (int y = 0; y < h; y += yStep)
                 {
-                    IntPtr rowPtr = (bd.Stride >= 0)
-                        ? new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride)
-                        : new IntPtr(bd.Scan0.ToInt64() + (long)(h - 1 - y) * absStride);
+                    IntPtr rowPtr = new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride);
                     Marshal.Copy(rowPtr, rowBuf, 0, rowBytes);
                     for (int x = 0; x < rowBytes; x += xStep)
                     {

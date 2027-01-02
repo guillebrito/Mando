@@ -40,12 +40,14 @@ public class MainActivity extends Activity {
     private static final String START_URL = "http://appassets.androidplatform.net/assets/index.html";
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
 
+    private FrameLayout rootLayout;
     private WebView webView;
     private RemoteBridge bridge;
     private WebViewAssetLoader assetLoader;
     private long lastBackPressMs = 0L;
     private int safeTopDp = 0;
     private int safeBottomDp = 0;
+    private boolean webViewPaused = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
         configureEdgeToEdgeWindow();
 
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackgroundColor(DEFAULT_BG_COLOR);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -219,7 +222,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (webView == null) {
+        if (webView == null || webViewPaused) {
             handleExitBackPress();
             return;
         }
@@ -260,7 +263,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) {
+        if (webView != null && webViewPaused) {
+            webViewPaused = false;
             webView.resumeTimers();
             webView.onResume();
         }
@@ -274,7 +278,8 @@ public class MainActivity extends Activity {
         if (bridge != null) {
             bridge.onHostPause();
         }
-        if (webView != null) {
+        if (webView != null && !webViewPaused) {
+            webViewPaused = true;
             webView.onPause();
             webView.pauseTimers();
         }
@@ -283,17 +288,22 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (rootLayout != null) {
+            rootLayout.setOnApplyWindowInsetsListener(null);
+            rootLayout = null;
+        }
         if (bridge != null) {
             bridge.destroy();
             bridge = null;
         }
         if (webView != null) {
             try {
+                webView.stopLoading();
+                webView.removeJavascriptInterface("MandoRemote");
+                webView.setWebViewClient(null);
+                webView.loadUrl("about:blank");
                 ViewGroup parent = (ViewGroup) webView.getParent();
                 if (parent != null) parent.removeView(webView);
-                webView.stopLoading();
-                webView.setWebViewClient(null);
-                webView.removeJavascriptInterface("MandoRemote");
                 webView.destroy();
             } catch (Exception ignored) {
             }

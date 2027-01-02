@@ -71,7 +71,15 @@ namespace Mando
             copyItem.Click += delegate
             {
                 string primary = "http://127.0.0.1:" + Program.Port;
-                try { Clipboard.SetText(primary); } catch { }
+                try
+                {
+                    Clipboard.SetText(primary);
+                    if (TrayIcon != null)
+                    {
+                        TrayIcon.ShowBalloonTip(1500, "Mando Desktop", "URL USB copiada: " + primary, ToolTipIcon.Info);
+                    }
+                }
+                catch { }
             };
             TrayMenu.Items.Add(copyItem);
 

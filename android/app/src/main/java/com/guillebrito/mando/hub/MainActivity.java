@@ -67,10 +67,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final float LIGHT_RAMP_MS_PER_UNIT = 32000f;
     private static final long LIGHT_RAMP_STEP_MS = 60L;
     private static final long LUX_PUSH_MIN_INTERVAL_MS = 1500L;
-    private static final long LUX_PUSH_HEARTBEAT_MS = 8000L;
+    private static final long LUX_PUSH_HEARTBEAT_MS = 15000L;
+    private static final int LIGHT_SENSOR_PERIOD_US = 500000;
     private static final float LUX_PUSH_MIN_REL_CHANGE = 0.12f;
     private static final float LUX_PUSH_MIN_ABS_CHANGE = 3.0f;
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
+    private static final long STANDBY_WEBVIEW_PAUSE_DELAY_MS = 280L;
 
     private WebView webView;
     private MandoBridge bridge;
@@ -90,7 +92,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long lastLuxPushMs = 0L;
     private boolean luxFlushScheduled = false;
     private long lastBackPressMs = 0L;
-    private float lightPendingTarget = -1f;
     private int lightPendingDir = 0;
     private long lightPendingSinceMs = 0L;
     private float lightRampStart = -1f;
@@ -108,7 +109,17 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean inStandbyBlackout = false;
     private boolean sleepScheduled = false;
     private boolean isResumed = false;
+    private boolean webViewPaused = false;
     private volatile boolean suppressNextResumeWake = false;
+
+    private final Runnable standbyPauseWebViewRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (inStandbyBlackout && !isFinishing() && !isDestroyed()) {
+                pauseWebViewIfNeeded();
+            }
+        }
+    };
 
     private final Runnable disconnectSleepRunnable = new Runnable() {
         @Override
@@ -180,7 +191,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         public void run() {
             luxFlushScheduled = false;
             if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
-                    || bridge == null || lightLastRawLux < 0f) {
+                    || bridge == null || !bridge.isPcOnline() || lightLastRawLux < 0f) {
                 return;
             }
             maybePushAmbientLuxToPc(lightLastRawLux, true);
@@ -191,7 +202,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override
         public void run() {
             if (!isResumed || isFinishing() || isDestroyed() || inStandbyBlackout
-                    || !lightRegistered || bridge == null || lightLastRawLux < 0f) {
+                    || !lightRegistered || bridge == null || !bridge.isPcOnline() || lightLastRawLux < 0f) {
                 return;
             }
             long elapsed = SystemClock.elapsedRealtime() - lastLuxPushMs;
@@ -291,7 +302,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = (request != null) ? request.getUrl() : null;
                 if (uri != null && ASSET_ORIGIN.equalsIgnoreCase(uri.getHost())) {
                     String path = uri.getPath();
                     if (path != null && path.startsWith("/ui/") && !path.contains("..")) {
@@ -357,7 +368,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (webView == null) {
+        if (webView == null || webViewPaused || inStandbyBlackout) {
             handleExitBackPress();
             return;
         }
@@ -464,6 +475,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             @Override
             public void run() {
                 if (isFinishing() || isDestroyed()) return;
+                mainHandler.removeCallbacks(standbyPauseWebViewRunnable);
+                resumeWebViewIfNeeded();
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     setShowWhenLocked(true);
@@ -484,15 +497,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 synchronized (wakeLockGuard) {
-                    if (wakeLock != null && wakeLock.isHeld()) {
-                        wakeLock.release();
+                    if (wakeLock == null) {
+                        wakeLock = pm.newWakeLock(
+                                PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                                        | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                                        | PowerManager.ON_AFTER_RELEASE,
+                                "mando:usb_wake");
+                        wakeLock.setReferenceCounted(false);
                     }
-                    wakeLock = pm.newWakeLock(
-                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                                    | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                                    | PowerManager.ON_AFTER_RELEASE,
-                            "mando:usb_wake");
-                    wakeLock.setReferenceCounted(false);
                     wakeLock.acquire(8000L);
                 }
             }
@@ -525,6 +537,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         cancelDisconnectSleepInternal(hadPending);
         if (hadPending) {
             inStandbyBlackout = false;
+            mainHandler.removeCallbacks(standbyPauseWebViewRunnable);
+            resumeWebViewIfNeeded();
             restoreScreenOffTimeout();
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             if (bridge != null) {
@@ -544,12 +558,39 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private void pauseWebViewIfNeeded() {
+        if (webView != null && !webViewPaused) {
+            webViewPaused = true;
+            try {
+                webView.onPause();
+                webView.pauseTimers();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void resumeWebViewIfNeeded() {
+        if (webView != null && webViewPaused) {
+            webViewPaused = false;
+            try {
+                webView.resumeTimers();
+                webView.onResume();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     void enterStandbySleep() {
         if (isFinishing() || isDestroyed()) return;
         if (!isResumed && !isScreenInteractive()) return;
         inStandbyBlackout = true;
         unregisterProximitySensor();
         unregisterLightSensor();
+        synchronized (wakeLockGuard) {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                try { wakeLock.release(); } catch (Exception ignored) {}
+            }
+        }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -558,8 +599,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Exception ignored) {
         }
         if (bridge != null) {
-            bridge.notifyStandbyBlackout(true);
+            bridge.notifyStandbyBlackoutImmediate(true);
         }
+        mainHandler.removeCallbacks(standbyPauseWebViewRunnable);
+        mainHandler.postDelayed(standbyPauseWebViewRunnable, STANDBY_WEBVIEW_PAUSE_DELAY_MS);
         try {
             if (Settings.System.canWrite(this)) {
                 SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -567,7 +610,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     int currentTimeout = Settings.System.getInt(
                             getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, -1);
                     if (currentTimeout > 1000) {
-                        prefs.edit().putInt(KEY_SAVED_SCREEN_TIMEOUT, currentTimeout).commit();
+                        prefs.edit().putInt(KEY_SAVED_SCREEN_TIMEOUT, currentTimeout).apply();
                     }
                 }
                 Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 1000);
@@ -588,7 +631,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (Settings.System.canWrite(this)) {
                 Settings.System.putInt(
                         getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, saved);
-                prefs.edit().remove(KEY_SAVED_SCREEN_TIMEOUT).commit();
+                prefs.edit().remove(KEY_SAVED_SCREEN_TIMEOUT).apply();
             }
         } catch (Exception ignored) {
         }
@@ -684,12 +727,12 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
         applyImmersiveFullscreen();
-        if (webView != null) {
-            webView.resumeTimers();
-            webView.onResume();
-        }
-        if (bridge != null) {
-            bridge.notifyVisibility(true);
+        if (!inStandbyBlackout) {
+            mainHandler.removeCallbacks(standbyPauseWebViewRunnable);
+            resumeWebViewIfNeeded();
+            if (bridge != null) {
+                bridge.notifyVisibility(true);
+            }
         }
         if (!batteryReceiverRegistered) {
             Intent sticky = registerLocalReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -747,10 +790,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             wifiReceiverRegistered = false;
         }
-        if (webView != null) {
-            webView.onPause();
-            webView.pauseTimers();
-        }
+        mainHandler.removeCallbacks(standbyPauseWebViewRunnable);
+        pauseWebViewIfNeeded();
         super.onPause();
     }
 
@@ -847,7 +888,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
                 try {
                     lightRegistered = sensorManager.registerListener(
-                            this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL);
+                            this, lightSensor, LIGHT_SENSOR_PERIOD_US);
                 } catch (Exception ignored) {
                     lightRegistered = false;
                 }
@@ -926,8 +967,21 @@ public class MainActivity extends Activity implements SensorEventListener {
         mainHandler.post(lightRampRunnable);
     }
 
+    public void onPcOnlineChanged(boolean online) {
+        if (online) {
+            if (isResumed && !isFinishing() && !isDestroyed() && !inStandbyBlackout
+                    && lightRegistered && lightLastRawLux >= 0f && bridge != null) {
+                maybePushAmbientLuxToPc(lightLastRawLux, true);
+            }
+        } else {
+            mainHandler.removeCallbacks(luxFlushRunnable);
+            mainHandler.removeCallbacks(luxHeartbeatRunnable);
+            luxFlushScheduled = false;
+        }
+    }
+
     private void maybePushAmbientLuxToPc(float lux, boolean force) {
-        if (bridge == null || lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) {
+        if (bridge == null || !bridge.isPcOnline() || lux < 0f || Float.isNaN(lux) || Float.isInfinite(lux)) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -970,7 +1024,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         long now = SystemClock.elapsedRealtime();
         lightLastRawLux = lux;
         maybePushAmbientLuxToPc(lux, false);
-        float scale = (bridge != null) ? bridge.getAutoBrightnessScale() : 1.0f;
+        float scale = bridge.getAutoBrightnessScale();
         float target = luxToBrightness(lux, scale);
         if (!lightHasAppliedInitial) {
             lightHasAppliedInitial = true;
@@ -1000,15 +1054,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (dir != lightPendingDir) {
             lightPendingDir = dir;
             lightPendingSinceMs = now;
-            lightPendingTarget = target;
             mainHandler.removeCallbacks(lightConfirmRunnable);
             mainHandler.postDelayed(lightConfirmRunnable, effectiveDelay);
         } else {
-            lightPendingTarget = target;
             if ((now - lightPendingSinceMs) >= delay && touchRemain == 0L) {
                 mainHandler.removeCallbacks(lightConfirmRunnable);
                 lightPendingDir = 0;
-                animateWindowBrightness(lightPendingTarget, false);
+                animateWindowBrightness(target, false);
             }
         }
     }

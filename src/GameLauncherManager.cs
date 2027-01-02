@@ -207,7 +207,19 @@ namespace Mando
         {
             string low = (fileName ?? "").ToLowerInvariant();
             if (!low.EndsWith(".exe")) return true;
-            if (low == "gamelaunchhelper.exe") return true;
+            return IsJunkProcNameLower(low.Substring(0, low.Length - 4));
+        }
+
+        private static bool IsJunkProcName(string procName)
+        {
+            if (string.IsNullOrEmpty(procName)) return true;
+            return IsJunkProcNameLower(procName.ToLowerInvariant());
+        }
+
+        private static bool IsJunkProcNameLower(string low)
+        {
+            if (string.IsNullOrEmpty(low)) return true;
+            if (low == "gamelaunchhelper") return true;
             if (low.Contains("crashhandler") || low.Contains("crashreport") || low.Contains("crashsender")) return true;
             if (low.Contains("unins") || low.Contains("cleanup") || low.Contains("touchup")) return true;
             if (low.Contains("vc_redist") || low.Contains("vcredist") || low.Contains("dxsetup") || low.Contains("directx")) return true;
@@ -851,7 +863,7 @@ namespace Mando
                 {
                     string procName = kv.Value;
                     if (string.IsNullOrEmpty(procName) || IgnoredRunningProcNames.Contains(procName)) continue;
-                    if (IsJunkExeName(procName + ".exe")) continue;
+                    if (IsJunkProcName(procName)) continue;
 
                     string imgPath;
                     bool cacheHit = false;
@@ -952,43 +964,6 @@ namespace Mando
                 }
             }
             return "";
-        }
-
-        public static List<string> GetCachedGameTitlesSnapshot()
-        {
-            List<string> titles = new List<string>();
-            bool triggerScan = false;
-            lock (LibraryLock)
-            {
-                if (CachedGames.Count == 0)
-                {
-                    if (LastLibraryScanUtc == DateTime.MinValue &&
-                        Interlocked.CompareExchange(ref AsyncInitialScanStarted, 1, 0) == 0)
-                    {
-                        triggerScan = true;
-                    }
-                }
-                else
-                {
-                    for (int i = 0; i < CachedGames.Count; i++)
-                    {
-                        GameEntry g = CachedGames[i];
-                        if (g != null && !string.IsNullOrEmpty(g.Title))
-                        {
-                            string t = g.Title.Trim();
-                            if (t.Length > 0) titles.Add(t);
-                        }
-                    }
-                }
-            }
-            if (triggerScan)
-            {
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try { EnsureLibraryFresh(); } catch { }
-                });
-            }
-            return titles;
         }
 
         public static string GetLibraryJson()

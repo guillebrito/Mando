@@ -2005,7 +2005,13 @@
     }
   }
 
+  var cachedViewportBounds = null;
+  function invalidateViewportBounds() {
+    cachedViewportBounds = null;
+  }
+
   function getViewportBounds() {
+    if (cachedViewportBounds) return cachedViewportBounds;
     var w = window.innerWidth || document.documentElement.clientWidth || 800;
     var h = window.innerHeight || document.documentElement.clientHeight || 360;
     var minX = HIVE_SAFE_MIN_X;
@@ -2014,7 +2020,8 @@
     var maxY = h - HIVE_SAFE_MAX_PAD_Y;
     if (maxX < minX) { minX = w * 0.5; maxX = w * 0.5; }
     if (maxY < minY) { minY = h * 0.5; maxY = h * 0.5; }
-    return { w: w, h: h, minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+    cachedViewportBounds = { w: w, h: h, minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+    return cachedViewportBounds;
   }
 
   function applyBeeTransform(bee, renderX, renderY, facing, tiltDeg, isFlipped) {
@@ -2059,6 +2066,7 @@
     if (!bee.isError) {
       bee.isError = true;
       bee.fallen = false;
+      bee.fallenRendered = false;
       bee.fallVy = 0;
       bee.hasBounced = false;
       if (bee.el) bee.el.classList.remove('is-fallen');
@@ -2072,6 +2080,7 @@
     var wasError = bee.isError;
     bee.isError = false;
     bee.fallen = false;
+    bee.fallenRendered = false;
     bee.fallVy = 0;
     bee.hasBounced = false;
     if (bee.el) {
@@ -2780,18 +2789,21 @@
             } else {
               bee.fallVy = 0;
               bee.fallen = true;
+              bee.fallenRendered = false;
               if (bee.el) bee.el.classList.add('is-fallen');
             }
           }
           bee.tilt = 0;
-        } else {
+          var errRx = clamp(bee.x, bounds.minX, bounds.maxX);
+          var errRy = clamp(bee.y, bounds.minY, floorY);
+          applyBeeTransform(bee, errRx, errRy, bee.facing, 0, true);
+        } else if (!bee.fallenRendered) {
           bee.y = floorY;
           bee.fallVy = 0;
           bee.tilt = 0;
+          bee.fallenRendered = true;
+          applyBeeTransform(bee, clamp(bee.x, bounds.minX, bounds.maxX), floorY, bee.facing, 0, true);
         }
-        var errRx = clamp(bee.x, bounds.minX, bounds.maxX);
-        var errRy = clamp(bee.y, bounds.minY, floorY);
-        applyBeeTransform(bee, errRx, errRy, bee.facing, 0, true);
         remainingOrder.push(bee.id);
         continue;
       }
@@ -2904,6 +2916,13 @@
 
     if (!hiveLastFrameTs) hiveLastFrameTs = ts;
     var rawMs = ts - hiveLastFrameTs;
+    // Throttle animation to ~30fps in Eco Mode to save WebView CPU/GPU battery
+    if (typeof ecoModeOn !== 'undefined' && ecoModeOn && rawMs < 32) {
+      if (isHiveAnimating() && !hiveMinimized) {
+        hiveRafId = requestAnimationFrame(hiveFrame);
+      }
+      return;
+    }
     hiveLastFrameTs = ts;
     if (rawMs < 8) rawMs = 8;
     else if (rawMs > 50) rawMs = 50;
@@ -3061,9 +3080,11 @@
 
   var hiveResizeRafId = null;
   function onHiveResize() {
+    invalidateViewportBounds();
     if (hiveResizeRafId !== null) return;
     hiveResizeRafId = requestAnimationFrame(function () {
       hiveResizeRafId = null;
+      invalidateViewportBounds();
       if (!isHiveAnimating() || hiveMinimized) return;
       var bounds = getViewportBounds();
       var floorY = bounds.maxY - 6;
@@ -3073,6 +3094,7 @@
         bee.x = clamp(bee.x, bounds.minX, bounds.maxX);
         if (bee.isError && bee.fallen) {
           bee.y = floorY;
+          bee.fallenRendered = true;
           applyBeeTransform(bee, bee.x, bee.y, bee.facing, 0, true);
           continue;
         }

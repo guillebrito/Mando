@@ -26,7 +26,9 @@ public class PhoneMicService extends Service {
     private static final long WAKELOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L; // 4 hours safety cap
 
     private static volatile Runnable stopCallback = null;
+    private static volatile boolean serviceRunning = false;
     private PowerManager.WakeLock wakeLock = null;
+    private boolean stoppingFromAction = false;
 
     public static void setStopCallback(Runnable cb) {
         stopCallback = cb;
@@ -53,16 +55,11 @@ public class PhoneMicService extends Service {
     }
 
     public static void stop(Context ctx) {
-        if (ctx == null) return;
+        if (ctx == null || !serviceRunning) return;
+        serviceRunning = false;
         try {
-            Intent intent = new Intent(ctx, PhoneMicService.class);
-            intent.setAction(ACTION_STOP);
-            ctx.startService(intent);
+            ctx.stopService(new Intent(ctx, PhoneMicService.class));
         } catch (Throwable ignored) {
-            try {
-                ctx.stopService(new Intent(ctx, PhoneMicService.class));
-            } catch (Throwable ignored2) {
-            }
         }
     }
 
@@ -75,6 +72,8 @@ public class PhoneMicService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = (intent != null && intent.getAction() != null) ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
+            serviceRunning = false;
+            stoppingFromAction = true;
             Runnable cb = stopCallback;
             if (cb != null) {
                 try {
@@ -88,6 +87,8 @@ public class PhoneMicService extends Service {
             return START_NOT_STICKY;
         }
 
+        stoppingFromAction = false;
+        serviceRunning = true;
         ensureNotificationChannel();
         Notification notif = buildNotification();
         startForegroundCompat(notif);
@@ -97,7 +98,19 @@ public class PhoneMicService extends Service {
 
     @Override
     public void onDestroy() {
+        boolean wasRunning = serviceRunning;
+        serviceRunning = false;
         releaseWakeLock();
+        if (wasRunning && !stoppingFromAction) {
+            Runnable cb = stopCallback;
+            if (cb != null) {
+                try {
+                    cb.run();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        stoppingFromAction = false;
         super.onDestroy();
     }
 

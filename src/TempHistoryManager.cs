@@ -155,11 +155,20 @@ namespace Mando
 
         public static void Init()
         {
+            string prunedSnapshot = null;
+            long prunedGen = 0;
             lock (DataLock)
             {
                 if (Initialized) return;
                 Initialized = true;
-                LoadLocked();
+                if (LoadLocked())
+                {
+                    prunedSnapshot = BuildPersistJsonLocked(out prunedGen);
+                }
+            }
+            if (prunedSnapshot != null)
+            {
+                try { WritePersistJson(prunedSnapshot, prunedGen); } catch { }
             }
         }
 
@@ -385,18 +394,22 @@ namespace Mando
 
             // 2. Daily records (also feed weekly averages): drop older than 2 years (730 days)
             string cutoffDayKey = nowLocal.Date.AddDays(-RetentionDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            List<string> oldDays = new List<string>();
+            List<string> oldDays = null;
             foreach (KeyValuePair<string, DayRecord> kv in Days)
             {
                 if (string.CompareOrdinal(kv.Key, cutoffDayKey) < 0)
                 {
+                    if (oldDays == null) oldDays = new List<string>();
                     oldDays.Add(kv.Key);
                 }
             }
-            for (int i = 0; i < oldDays.Count; i++)
+            if (oldDays != null)
             {
-                Days.Remove(oldDays[i]);
-                changed = true;
+                for (int i = 0; i < oldDays.Count; i++)
+                {
+                    Days.Remove(oldDays[i]);
+                    changed = true;
+                }
             }
 
             return changed;
@@ -408,13 +421,19 @@ namespace Mando
             PerformanceCounter pc = null;
             try
             {
-                try
+                // Only create fallback PerformanceCounter + 250ms warmup if current snapshot lacks CPU usage
+                double probeCt, probeCu, probeGt, probeGu;
+                Program.ReadCurrentThermalSnapshot(out probeCt, out probeCu, out probeGt, out probeGu);
+                if (probeCu < 0)
                 {
-                    pc = new PerformanceCounter("Processor", "% Processor Time", "_Total");
-                    pc.NextValue();
-                    Thread.Sleep(250);
+                    try
+                    {
+                        pc = new PerformanceCounter("Processor", "% Processor Time", "_Total");
+                        pc.NextValue();
+                        Thread.Sleep(250);
+                    }
+                    catch { pc = null; }
                 }
-                catch { pc = null; }
 
                 RecentSample sample = CaptureAndRecord(false, pc);
                 if (sample == null)
@@ -751,39 +770,22 @@ namespace Mando
             }
         }
 
-        private static void SaveLocked()
-        {
-            long gen;
-            string json = BuildPersistJsonLocked(out gen);
-            WritePersistJson(json, gen);
-        }
-
-        private static double ExtractDouble(string json, string key, double defVal)
-        {
-            return JsonMini.ExtractDouble(json, key, defVal);
-        }
-
-        private static long ExtractLong(string json, string key, long defVal)
-        {
-            return JsonMini.ExtractLong(json, key, defVal);
-        }
-
         private static TierAccum ParseTierRaw(string obj)
         {
             TierAccum t = new TierAccum();
             if (string.IsNullOrEmpty(obj)) return t;
-            t.CpuSum = ExtractDouble(obj, "cs", 0);
+            t.CpuSum = JsonMini.ExtractDouble(obj, "cs", 0);
             t.CpuCnt = AppConfig.ExtractJsonInt(obj, "cc", 0);
-            t.CpuMax = ExtractDouble(obj, "cx", -1);
-            t.GpuSum = ExtractDouble(obj, "gs", 0);
+            t.CpuMax = JsonMini.ExtractDouble(obj, "cx", -1);
+            t.GpuSum = JsonMini.ExtractDouble(obj, "gs", 0);
             t.GpuCnt = AppConfig.ExtractJsonInt(obj, "gc", 0);
-            t.GpuMax = ExtractDouble(obj, "gx", -1);
+            t.GpuMax = JsonMini.ExtractDouble(obj, "gx", -1);
             if (t.CpuCnt < 0) t.CpuCnt = 0;
             if (t.GpuCnt < 0) t.GpuCnt = 0;
             return t;
         }
 
-        private static void LoadLocked()
+        private static bool LoadLocked()
         {
             Recent.Clear();
             Days.Clear();
@@ -794,18 +796,18 @@ namespace Mando
             try
             {
                 string path = HistoryPath;
-                if (!File.Exists(path)) return;
+                if (!File.Exists(path)) return false;
                 string txt = File.ReadAllText(path, Encoding.UTF8);
-                if (string.IsNullOrEmpty(txt)) return;
+                if (string.IsNullOrEmpty(txt)) return false;
 
-                LastSampleTsMs = ExtractLong(txt, "lastSampleTs", 0);
+                LastSampleTsMs = JsonMini.ExtractLong(txt, "lastSampleTs", 0);
 
                 List<string> recObjs = JsonMini.ExtractArrayObjects(txt, "recent");
                 for (int i = 0; i < recObjs.Count; i++)
                 {
                     string o = recObjs[i];
                     RecentSample s = new RecentSample();
-                    s.Ts = ExtractLong(o, "ts", 0);
+                    s.Ts = JsonMini.ExtractLong(o, "ts", 0);
                     s.Date = AppConfig.ExtractJsonString(o, "date") ?? "";
                     s.Time = AppConfig.ExtractJsonString(o, "time") ?? "";
                     string tier = (AppConfig.ExtractJsonString(o, "tier") ?? "medium").ToLowerInvariant();
@@ -814,10 +816,10 @@ namespace Mando
                     s.CpuTier = (cTier == "idle" || cTier == "high") ? cTier : "medium";
                     string gTier = (AppConfig.ExtractJsonString(o, "gpuTier") ?? s.Tier).ToLowerInvariant();
                     s.GpuTier = (gTier == "idle" || gTier == "high") ? gTier : "medium";
-                    s.CpuTemp = ExtractDouble(o, "cpuTemp", -1);
-                    s.GpuTemp = ExtractDouble(o, "gpuTemp", -1);
-                    s.CpuLoad = ExtractDouble(o, "cpuLoad", -1);
-                    s.GpuLoad = ExtractDouble(o, "gpuLoad", -1);
+                    s.CpuTemp = JsonMini.ExtractDouble(o, "cpuTemp", -1);
+                    s.GpuTemp = JsonMini.ExtractDouble(o, "gpuTemp", -1);
+                    s.CpuLoad = JsonMini.ExtractDouble(o, "cpuLoad", -1);
+                    s.GpuLoad = JsonMini.ExtractDouble(o, "gpuLoad", -1);
                     if (s.Ts > 0) Recent.Add(s);
                 }
                 while (Recent.Count > MaxRecentSamples) Recent.RemoveAt(0);
@@ -847,14 +849,12 @@ namespace Mando
                 {
                     LastSampleTsMs = LastLiveSample.Ts;
                 }
-                if (pruned)
-                {
-                    try { SaveLocked(); } catch { }
-                }
+                return pruned;
             }
             catch (Exception ex)
             {
                 AppLogger.LogError("TempHistoryManager.LoadLocked", ex);
+                return false;
             }
         }
     }

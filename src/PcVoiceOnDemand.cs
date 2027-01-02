@@ -750,9 +750,6 @@ namespace Mando
         private delegate int VoskRecognizerAcceptWaveformFn(IntPtr recognizer, byte[] data, int length);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate IntPtr VoskRecognizerPartialResultFn(IntPtr recognizer);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate IntPtr VoskRecognizerResultFn(IntPtr recognizer);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -765,7 +762,6 @@ namespace Mando
         private static readonly object WhisperServerLock = new object();
         private static readonly object WhisperPromptLock = new object();
         private static readonly object GameStateLock = new object();
-        private static readonly object GameTitleCacheLock = new object();
         private static readonly object ChimeLock = new object();
         private static readonly object DebounceLock = new object();
 
@@ -778,7 +774,6 @@ namespace Mando
         private static volatile bool HeavyGameRunning = false;
         private static string ActiveHeavyGameName = "";
         private static int GameReloadGen = 0;
-        private static Dictionary<string, string> GameTitleCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly IVoiceTranscriber WhisperTranscriber = new WhisperLocalTranscriber();
         private static readonly IVoiceTranscriber VoskTranscriber = new VoskFallbackTranscriber();
@@ -805,7 +800,6 @@ namespace Mando
         private static VoskRecognizerSetMaxAlternativesFn FnRecSetMaxAlt = null;
         private static VoskRecognizerFreeFn FnRecFree = null;
         private static VoskRecognizerAcceptWaveformFn FnRecAccept = null;
-        private static VoskRecognizerPartialResultFn FnRecPartial = null;
         private static VoskRecognizerResultFn FnRecResult = null;
         private static VoskRecognizerFinalResultFn FnRecFinal = null;
 
@@ -1047,7 +1041,7 @@ namespace Mando
                     string id = info.Id ?? "";
                     if (IsSwgohText(id)) continue;
 
-                    string title = ResolveGameTitle(id);
+                    string title = GameLauncherManager.GetGameTitleById(id);
                     if (IsSwgohText(title)) continue;
 
                     hasHeavy = true;
@@ -1115,30 +1109,6 @@ namespace Mando
             if (lower.IndexOf("galaxy of heroes", StringComparison.Ordinal) >= 0) return true;
             if (lower.IndexOf("galaxyofheroes", StringComparison.Ordinal) >= 0) return true;
             return false;
-        }
-
-        private static string ResolveGameTitle(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return "";
-            lock (GameTitleCacheLock)
-            {
-                string cached;
-                if (GameTitleCache.TryGetValue(id, out cached) && !string.IsNullOrEmpty(cached))
-                {
-                    return cached;
-                }
-            }
-            string direct = GameLauncherManager.GetGameTitleById(id);
-            if (!string.IsNullOrEmpty(direct))
-            {
-                lock (GameTitleCacheLock)
-                {
-                    if (GameTitleCache.Count > 256) GameTitleCache.Clear();
-                    GameTitleCache[id] = direct;
-                }
-                return direct;
-            }
-            return "";
         }
 
         public static void NotifyConfigChanged()
@@ -1671,7 +1641,16 @@ namespace Mando
             {
                 tcp = new TcpClient();
                 IAsyncResult ar = tcp.BeginConnect(WHISPER_SERVER_HOST, WHISPER_SERVER_PORT, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(150, false))
+                bool connected = false;
+                try
+                {
+                    connected = ar.AsyncWaitHandle.WaitOne(150, false);
+                }
+                finally
+                {
+                    try { ar.AsyncWaitHandle.Close(); } catch { }
+                }
+                if (!connected)
                 {
                     return false;
                 }
@@ -1838,57 +1817,10 @@ namespace Mando
         {
             text = "";
             if (string.IsNullOrEmpty(json)) return false;
-            int keyIdx = json.IndexOf("\"text\"", StringComparison.Ordinal);
-            if (keyIdx < 0) return false;
-            int colonIdx = json.IndexOf(':', keyIdx + 6);
-            if (colonIdx < 0) return false;
-            int pos = colonIdx + 1;
-            while (pos < json.Length && char.IsWhiteSpace(json[pos])) pos++;
-            if (pos >= json.Length || json[pos] != '"') return false;
-            pos++;
-
-            StringBuilder sb = new StringBuilder();
-            while (pos < json.Length)
-            {
-                char c = json[pos++];
-                if (c == '"')
-                {
-                    text = sb.ToString();
-                    return true;
-                }
-                if (c == '\\')
-                {
-                    if (pos >= json.Length) break;
-                    char esc = json[pos++];
-                    if (esc == '"') sb.Append('"');
-                    else if (esc == '\\') sb.Append('\\');
-                    else if (esc == '/') sb.Append('/');
-                    else if (esc == 'b') sb.Append('\b');
-                    else if (esc == 'f') sb.Append('\f');
-                    else if (esc == 'n') sb.Append('\n');
-                    else if (esc == 'r') sb.Append('\r');
-                    else if (esc == 't') sb.Append('\t');
-                    else if (esc == 'u' && pos + 4 <= json.Length)
-                    {
-                        string hex = json.Substring(pos, 4);
-                        int code;
-                        if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
-                        {
-                            sb.Append((char)code);
-                            pos += 4;
-                        }
-                    }
-                    else
-                    {
-                        sb.Append(esc);
-                    }
-                }
-                else
-                {
-                    sb.Append(c);
-                }
-            }
-            return false;
+            string extracted = JsonMini.ExtractString(json, "text");
+            if (extracted == null) return false;
+            text = extracted;
+            return true;
         }
 
         public static VoiceTranscriptionResult TranscribeExternalAudio(byte[] wavOrPcmBytes, string source)
@@ -2148,8 +2080,9 @@ namespace Mando
         {
             try
             {
-                bool btMicPresent = HasBluetoothHandsFreeMic();
-                bool wantActive = !ShuttingDown && AppConfig.VoiceBtButtonEnabled && btMicPresent;
+                bool btEnabled = !ShuttingDown && AppConfig.VoiceBtButtonEnabled;
+                bool btMicPresent = btEnabled && HasBluetoothHandsFreeMic();
+                bool wantActive = btEnabled && btMicPresent;
                 if (wantActive && ProxyPlayer == null)
                 {
                     MediaPlayer mp = new MediaPlayer();
@@ -2382,7 +2315,6 @@ namespace Mando
                         FnRecSetMaxAlt = LoadProc<VoskRecognizerSetMaxAlternativesFn>(lib, "vosk_recognizer_set_max_alternatives");
                         FnRecFree = LoadProc<VoskRecognizerFreeFn>(lib, "vosk_recognizer_free");
                         FnRecAccept = LoadProc<VoskRecognizerAcceptWaveformFn>(lib, "vosk_recognizer_accept_waveform");
-                        FnRecPartial = LoadProc<VoskRecognizerPartialResultFn>(lib, "vosk_recognizer_partial_result");
                         FnRecResult = LoadProc<VoskRecognizerResultFn>(lib, "vosk_recognizer_result");
                         FnRecFinal = LoadProc<VoskRecognizerFinalResultFn>(lib, "vosk_recognizer_final_result");
                     }
@@ -2419,51 +2351,7 @@ namespace Mando
         // ==================== SOFT CHIME (E5 -> A5, 110 ms) ====================
         private static byte[] BuildChimeWavBytes()
         {
-            const int sr = 22050;
-            const int totalSamples = (sr * 110) / 1000; // 2425 samples (110 ms)
-            const int splitSample = totalSamples / 2;
-            const int dataBytes = totalSamples * 2;
-            byte[] wav = new byte[44 + dataBytes];
-
-            using (MemoryStream ms = new MemoryStream(wav))
-            using (BinaryWriter bw = new BinaryWriter(ms))
-            {
-                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
-                bw.Write(36 + dataBytes);
-                bw.Write(Encoding.ASCII.GetBytes("WAVE"));
-                bw.Write(Encoding.ASCII.GetBytes("fmt "));
-                bw.Write(16);
-                bw.Write((short)1); // PCM
-                bw.Write((short)1); // mono
-                bw.Write(sr);
-                bw.Write(sr * 2);
-                bw.Write((short)2);
-                bw.Write((short)16);
-                bw.Write(Encoding.ASCII.GetBytes("data"));
-                bw.Write(dataBytes);
-
-                for (int i = 0; i < totalSamples; i++)
-                {
-                    bool firstTone = (i < splitSample);
-                    double freq = firstTone ? 659.25 : 880.0; // E5 -> A5
-                    int localIdx = firstTone ? i : (i - splitSample);
-                    int localLen = firstTone ? splitSample : (totalSamples - splitSample);
-                    double t = (double)i / (double)sr;
-
-                    double env = 1.0;
-                    int fadeIn = (sr * 8) / 1000;
-                    int fadeOut = (sr * 18) / 1000;
-                    if (localIdx < fadeIn) env = (double)localIdx / (double)fadeIn;
-                    else if (localIdx > localLen - fadeOut) env = (double)(localLen - localIdx) / (double)fadeOut;
-                    if (env < 0.0) env = 0.0;
-                    if (env > 1.0) env = 1.0;
-
-                    double s = Math.Sin(2.0 * Math.PI * freq * t) * 0.20 * env;
-                    short pcm = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, (int)Math.Round(s * 32767.0)));
-                    bw.Write(pcm);
-                }
-            }
-            return wav;
+            return BuildTwoToneWavBytes(659.25, 55, 0, 880.0, 55, 0.20);
         }
 
         private static byte[] BuildTwoToneWavBytes(double freq1, int dur1Ms, int gapMs, double freq2, int dur2Ms, double amp)
@@ -3020,23 +2908,6 @@ namespace Mando
             }
 
             return results;
-        }
-
-        private static string BuildPartialPreview(List<List<string>> finalizedSegments, string currentPartial)
-        {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < finalizedSegments.Count; i++)
-            {
-                if (finalizedSegments[i].Count == 0) continue;
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(finalizedSegments[i][0]);
-            }
-            if (!string.IsNullOrEmpty(currentPartial))
-            {
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(currentPartial);
-            }
-            return ConvertSpanishNumbersToDigits(sb.ToString());
         }
 
         private static List<string> BuildTopCandidates(List<List<string>> segments, int maxCount)

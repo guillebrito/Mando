@@ -261,10 +261,7 @@
       }
       voicePendingGamesSeq++;
       voiceIsListening = false;
-      if (voiceChainTimers.length) {
-        for (let ci = 0; ci < voiceChainTimers.length; ci++) clearTimeout(voiceChainTimers[ci]);
-        voiceChainTimers = [];
-      }
+      clearVoiceChainTimers();
       if (voiceLastSource === 'pc_mic' || voiceLastSource === 'bt_mic' || voiceLastSource === 'gamepad') {
         apiFetch('/api/voice/pc/cancel', { method: 'POST' }).catch(function () {});
       }
@@ -2361,6 +2358,8 @@
               }
             }
             if (retryCmd) {
+              lastVoiceExecNorm = dedupNorm;
+              lastVoiceExecTs = Date.now();
               executeVoiceCommandResult(retryCmd, retryText);
               resumeMediaAfterVoiceIfNeeded(retryText);
             } else {

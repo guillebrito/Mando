@@ -221,7 +221,7 @@ namespace Mando
             ListFrame.Margin = new Padding(0, 0, 0, 14);
             ListFrame.MinimumSize = new Size(0, 180);
 
-            PresetList = new ListBox();
+            PresetList = new SmoothListBox();
             PresetList.Dock = DockStyle.Fill;
             PresetList.BorderStyle = BorderStyle.None;
             PresetList.BackColor = Palette.Card;

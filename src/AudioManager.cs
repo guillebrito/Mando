@@ -385,9 +385,53 @@ namespace Mando
 
         public static string FindVirtualCableCaptureDeviceId()
         {
-            string id = FindCaptureDeviceIdByName("CABLE Output");
-            if (!string.IsNullOrEmpty(id)) return id;
-            return FindCaptureDeviceIdByName("VB-Audio Virtual Cable");
+            IMMDeviceEnumerator enumerator = null;
+            IMMDeviceCollection col = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                if (enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
+                    return "";
+                uint count;
+                if (col.GetCount(out count) < 0) return "";
+                string fallbackId = "";
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice d = null;
+                    try
+                    {
+                        if (col.Item(i, out d) >= 0 && d != null)
+                        {
+                            string id;
+                            if (d.GetId(out id) >= 0 && !string.IsNullOrEmpty(id))
+                            {
+                                string name = GetDeviceFriendlyName(d);
+                                if (string.IsNullOrEmpty(name)) continue;
+                                if (name.IndexOf("CABLE Output", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    return id;
+                                }
+                                if (string.IsNullOrEmpty(fallbackId) &&
+                                    name.IndexOf("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    fallbackId = id;
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseCom(d);
+                    }
+                }
+                return fallbackId;
+            }
+            catch { return ""; }
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(enumerator);
+            }
         }
 
         public static string GetPlaybackDevicesJson()
@@ -526,47 +570,7 @@ namespace Mando
 
         public static string FindPlaybackDeviceIdByName(string containsName)
         {
-            if (string.IsNullOrEmpty(containsName)) return "";
-            IMMDeviceEnumerator enumerator = null;
-            IMMDeviceCollection col = null;
-            try
-            {
-                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-                if (enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
-                    return "";
-                uint count;
-                if (col.GetCount(out count) < 0) return "";
-                for (uint i = 0; i < count; i++)
-                {
-                    IMMDevice d = null;
-                    try
-                    {
-                        if (col.Item(i, out d) >= 0 && d != null)
-                        {
-                            string id;
-                            if (d.GetId(out id) >= 0 && id != null)
-                            {
-                                string name = GetDeviceFriendlyName(d);
-                                if (!string.IsNullOrEmpty(name) && name.IndexOf(containsName, StringComparison.OrdinalIgnoreCase) >= 0)
-                                {
-                                    return id;
-                                }
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        ReleaseCom(d);
-                    }
-                }
-            }
-            catch { }
-            finally
-            {
-                ReleaseCom(col);
-                ReleaseCom(enumerator);
-            }
-            return "";
+            return FindDeviceIdByName(eRender, containsName);
         }
 
         public static string GetDefaultCaptureDeviceId()
@@ -600,13 +604,18 @@ namespace Mando
 
         public static string FindCaptureDeviceIdByName(string containsName)
         {
+            return FindDeviceIdByName(eCapture, containsName);
+        }
+
+        private static string FindDeviceIdByName(int dataFlow, string containsName)
+        {
             if (string.IsNullOrEmpty(containsName)) return "";
             IMMDeviceEnumerator enumerator = null;
             IMMDeviceCollection col = null;
             try
             {
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-                if (enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
+                if (enumerator.EnumAudioEndpoints(dataFlow, DEVICE_STATE_ACTIVE, out col) < 0 || col == null)
                     return "";
                 uint count;
                 if (col.GetCount(out count) < 0) return "";

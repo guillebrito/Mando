@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Mando
 {
@@ -66,17 +65,12 @@ namespace Mando
             Program.WriteFileAtomically(path, sb.ToString());
         }
 
-        private static long ExtractLong(string json, string key, long defaultValue)
-        {
-            return JsonMini.ExtractLong(json, key, defaultValue);
-        }
-
         private static string ExtractNumJson(string json, string key)
         {
             if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return "null";
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
-            if (!m.Success) return "null";
-            return m.Groups[1].Value;
+            double val = JsonMini.ExtractDouble(json, key, double.NaN);
+            if (double.IsNaN(val) || double.IsInfinity(val)) return "null";
+            return val.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
         public static string GetSessionsJson()
@@ -109,7 +103,7 @@ namespace Mando
                     return "{\"ok\":false,\"error\":\"Body vacio\"}";
                 }
                 string trimmed = rawJson.Trim();
-                if (trimmed.Length == 0 || trimmed[0] != '{')
+                if (!JsonMini.IsPlausibleJsonObject(trimmed))
                 {
                     return "{\"ok\":false,\"error\":\"JSON invalido\"}";
                 }
@@ -121,7 +115,7 @@ namespace Mando
 
                 string game = (AppConfig.ExtractJsonString(trimmed, "game") ?? "").Trim();
                 if (game.Length == 0) game = "Juego";
-                long endedAt = ExtractLong(trimmed, "endedAt", UnixTime.NowMs());
+                long endedAt = JsonMini.ExtractLong(trimmed, "endedAt", UnixTime.NowMs());
                 int durationSec = AppConfig.ExtractJsonInt(trimmed, "durationSec", 0);
                 if (durationSec < 0) durationSec = 0;
 
@@ -166,7 +160,7 @@ namespace Mando
                     string gClean = (game ?? "").Trim();
                     for (int i = 0; i < list.Count; i++)
                     {
-                        if (endedAt > 0 && ExtractLong(list[i], "endedAt", -1) == endedAt)
+                        if (endedAt > 0 && JsonMini.ExtractLong(list[i], "endedAt", -1) == endedAt)
                         {
                             idx = i;
                             break;

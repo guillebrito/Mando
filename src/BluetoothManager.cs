@@ -20,7 +20,6 @@ namespace Mando
         // Win32 / BluetoothAPIs.dll
         // ============================================================
         private const uint GENERIC_READ = 0x80000000;
-        private const uint GENERIC_WRITE = 0x40000000;
         private const uint IOCTL_BTH_DISCONNECT_DEVICE = 0x0041000C;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -265,13 +264,13 @@ namespace Mando
             IntPtr lpBuffer,
             uint nNumberOfBytesToRead,
             out uint lpNumberOfBytesRead,
-            ref NativeOverlapped lpOverlapped);
+            IntPtr lpOverlapped);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetOverlappedResult(
             SafeFileHandle hFile,
-            ref NativeOverlapped lpOverlapped,
+            IntPtr lpOverlapped,
             out uint lpNumberOfBytesTransferred,
             [MarshalAs(UnmanagedType.Bool)] bool bWait);
 
@@ -426,6 +425,16 @@ namespace Mando
         private static T AwaitOp<T>(IAsyncOperation<T> op, int timeoutMs)
         {
             if (op == null) return default(T);
+            if (op.Status == AsyncStatus.Completed)
+            {
+                try { return op.GetResults(); }
+                finally { try { op.Close(); } catch { } }
+            }
+            if (op.Status != AsyncStatus.Started)
+            {
+                try { op.Close(); } catch { }
+                return default(T);
+            }
             object sync = new object();
             bool done = false;
             bool disposed = false;
@@ -632,32 +641,27 @@ namespace Mando
         private static readonly object RadioCacheLock = new object();
         private static bool CachedRadioOn = false;
         private static DateTime CachedRadioUtc = DateTime.MinValue;
-        private const int RADIO_CACHE_TTL_MS = 2500;
+        private const int RADIO_CACHE_TTL_MS = 8000;
 
         private static void UpdateCachedRadioOn(bool on)
         {
+            bool turnedOff;
             lock (RadioCacheLock)
             {
+                turnedOff = (CachedRadioUtc != DateTime.MinValue && CachedRadioOn && !on);
                 CachedRadioOn = on;
                 CachedRadioUtc = DateTime.UtcNow;
             }
-            if (!on)
+            if (turnedOff)
             {
-                bool changed = false;
+                // Radio transitioned ON -> OFF: force battery cache refresh so BT devices clear
+                // while preserving any wired USB DualShock 4 battery readout.
                 lock (BatteryCacheLock)
                 {
-                    if (!string.Equals(CachedBatteriesJson, "[]", StringComparison.Ordinal))
-                    {
-                        changed = true;
-                    }
-                    CachedBatteriesJson = "[]";
-                    CachedBatteriesUtc = DateTime.UtcNow;
+                    CachedBatteriesUtc = DateTime.MinValue;
                     CachedBatteriesRadioOn = false;
                 }
-                if (changed)
-                {
-                    Program.InvalidateStatsCache();
-                }
+                RefreshConnectedBatteriesAsync();
             }
         }
 
@@ -785,81 +789,90 @@ namespace Mando
 
         private static void PopulateBatteries(Dictionary<string, BtDeviceEntry> devices)
         {
-            if (devices == null || devices.Count == 0) return;
+            PopulateBatteries(devices, false);
+        }
 
-            IntPtr devInfoSet = IntPtr.Zero;
-            try
+        private static void PopulateBatteries(Dictionary<string, BtDeviceEntry> devices, bool includeUsbWired)
+        {
+            if (devices == null) return;
+            if (!includeUsbWired && devices.Count == 0) return;
+
+            if (devices.Count > 0)
             {
-                devInfoSet = SetupDiGetClassDevs(IntPtr.Zero, null, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
-                if (devInfoSet == IntPtr.Zero || devInfoSet == INVALID_HANDLE_VALUE) return;
-
-                SP_DEVINFO_DATA data = new SP_DEVINFO_DATA();
-                data.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
-
-                StringBuilder idBuf = new StringBuilder(512);
-                byte[] propBuf = new byte[8];
-                DEVPROPKEY batKey = DEVPKEY_Bluetooth_Battery;
-
-                for (uint i = 0; SetupDiEnumDeviceInfo(devInfoSet, i, ref data); i++)
+                IntPtr devInfoSet = IntPtr.Zero;
+                try
                 {
-                    idBuf.Length = 0;
-                    int reqChars;
-                    if (!SetupDiGetDeviceInstanceIdW(devInfoSet, ref data, idBuf, idBuf.Capacity, out reqChars))
-                    {
-                        continue;
-                    }
-                    string instId = idBuf.ToString();
-                    if (string.IsNullOrEmpty(instId)) continue;
-                    if (!instId.StartsWith("BTH", StringComparison.OrdinalIgnoreCase)) continue;
+                    devInfoSet = SetupDiGetClassDevs(IntPtr.Zero, null, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+                    if (devInfoSet == IntPtr.Zero || devInfoSet == INVALID_HANDLE_VALUE) return;
 
-                    string matchedMac = null;
-                    foreach (string mac in devices.Keys)
+                    SP_DEVINFO_DATA data = new SP_DEVINFO_DATA();
+                    data.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+
+                    StringBuilder idBuf = new StringBuilder(512);
+                    byte[] propBuf = new byte[8];
+                    DEVPROPKEY batKey = DEVPKEY_Bluetooth_Battery;
+
+                    for (uint i = 0; SetupDiEnumDeviceInfo(devInfoSet, i, ref data); i++)
                     {
-                        if (instId.IndexOf(mac, StringComparison.OrdinalIgnoreCase) >= 0)
+                        idBuf.Length = 0;
+                        int reqChars;
+                        if (!SetupDiGetDeviceInstanceIdW(devInfoSet, ref data, idBuf, idBuf.Capacity, out reqChars))
                         {
-                            matchedMac = mac;
-                            break;
+                            continue;
+                        }
+                        string instId = idBuf.ToString();
+                        if (string.IsNullOrEmpty(instId)) continue;
+                        if (!instId.StartsWith("BTH", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string matchedMac = null;
+                        foreach (string mac in devices.Keys)
+                        {
+                            if (instId.IndexOf(mac, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                matchedMac = mac;
+                                break;
+                            }
+                        }
+                        if (matchedMac == null) continue;
+
+                        uint propType;
+                        uint reqSize;
+                        if (!SetupDiGetDevicePropertyW(devInfoSet, ref data, ref batKey, out propType, propBuf, (uint)propBuf.Length, out reqSize, 0))
+                        {
+                            continue;
+                        }
+
+                        int pct = -1;
+                        if (propType == DEVPROP_TYPE_BYTE && reqSize >= 1)
+                        {
+                            pct = propBuf[0];
+                        }
+                        else if (propType == DEVPROP_TYPE_UINT32 && reqSize >= 4)
+                        {
+                            uint v = BitConverter.ToUInt32(propBuf, 0);
+                            if (v <= 100) pct = (int)v;
+                        }
+
+                        if (pct >= 0 && pct <= 100)
+                        {
+                            devices[matchedMac].Battery = pct;
                         }
                     }
-                    if (matchedMac == null) continue;
-
-                    uint propType;
-                    uint reqSize;
-                    if (!SetupDiGetDevicePropertyW(devInfoSet, ref data, ref batKey, out propType, propBuf, (uint)propBuf.Length, out reqSize, 0))
-                    {
-                        continue;
-                    }
-
-                    int pct = -1;
-                    if (propType == DEVPROP_TYPE_BYTE && reqSize >= 1)
-                    {
-                        pct = propBuf[0];
-                    }
-                    else if (propType == DEVPROP_TYPE_UINT32 && reqSize >= 4)
-                    {
-                        uint v = BitConverter.ToUInt32(propBuf, 0);
-                        if (v <= 100) pct = (int)v;
-                    }
-
-                    if (pct >= 0 && pct <= 100)
-                    {
-                        devices[matchedMac].Battery = pct;
-                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                AppLogger.LogError("BluetoothManager.PopulateBatteries", ex);
-            }
-            finally
-            {
-                if (devInfoSet != IntPtr.Zero && devInfoSet != INVALID_HANDLE_VALUE)
+                catch (Exception ex)
                 {
-                    try { SetupDiDestroyDeviceInfoList(devInfoSet); } catch { }
+                    AppLogger.LogError("BluetoothManager.PopulateBatteries", ex);
+                }
+                finally
+                {
+                    if (devInfoSet != IntPtr.Zero && devInfoSet != INVALID_HANDLE_VALUE)
+                    {
+                        try { SetupDiDestroyDeviceInfoList(devInfoSet); } catch { }
+                    }
                 }
             }
 
-            PopulateHidGamepadBatteries(devices);
+            PopulateHidGamepadBatteries(devices, includeUsbWired);
         }
 
         private static bool ReadHidReportOverlapped(SafeFileHandle handle, int reportLen, int timeoutMs, out byte[] data, out int bytesRead)
@@ -871,32 +884,35 @@ namespace Mando
             byte[] buf = new byte[reportLen];
             GCHandle pinned = new GCHandle();
             IntPtr hEvent = IntPtr.Zero;
+            IntPtr ovPtr = IntPtr.Zero;
+            bool ioPending = false;
             try
             {
                 hEvent = CreateEventW(IntPtr.Zero, true, false, null);
                 if (hEvent == IntPtr.Zero) return false;
 
                 pinned = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                ovPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeOverlapped)));
                 NativeOverlapped ov = new NativeOverlapped();
                 ov.EventHandle = hEvent;
+                Marshal.StructureToPtr(ov, ovPtr, false);
 
                 uint read = 0;
-                bool ok = ReadFile(handle, pinned.AddrOfPinnedObject(), (uint)reportLen, out read, ref ov);
+                bool ok = ReadFile(handle, pinned.AddrOfPinnedObject(), (uint)reportLen, out read, ovPtr);
                 if (!ok)
                 {
                     int err = Marshal.GetLastWin32Error();
                     if (err != ERROR_IO_PENDING) return false;
+                    ioPending = true;
 
                     uint wait = WaitForSingleObject(hEvent, (uint)(timeoutMs > 0 ? timeoutMs : 350));
                     if (wait == WAIT_OBJECT_0)
                     {
-                        ok = GetOverlappedResult(handle, ref ov, out read, false);
+                        ok = GetOverlappedResult(handle, ovPtr, out read, false);
+                        ioPending = false;
                     }
                     else
                     {
-                        try { CancelIoEx(handle, IntPtr.Zero); } catch { }
-                        uint cancelRead = 0;
-                        try { GetOverlappedResult(handle, ref ov, out cancelRead, true); } catch { }
                         return false;
                     }
                 }
@@ -911,6 +927,16 @@ namespace Mando
             catch { }
             finally
             {
+                if (ioPending && ovPtr != IntPtr.Zero)
+                {
+                    try { CancelIoEx(handle, ovPtr); } catch { }
+                    uint cancelRead = 0;
+                    try { GetOverlappedResult(handle, ovPtr, out cancelRead, true); } catch { }
+                }
+                if (ovPtr != IntPtr.Zero)
+                {
+                    try { Marshal.FreeHGlobal(ovPtr); } catch { }
+                }
                 if (pinned.IsAllocated)
                 {
                     try { pinned.Free(); } catch { }
@@ -945,8 +971,8 @@ namespace Mando
                 return false;
             }
 
-            charging = (statusByte & 0x10) != 0;
             int level = statusByte & 0x0F;
+            charging = ((statusByte & 0x10) != 0) && (level <= 10);
             pct = (level >= 10) ? 100 : (level == 0 ? 5 : level * 10);
             return true;
         }
@@ -985,7 +1011,13 @@ namespace Mando
 
         private static void PopulateHidGamepadBatteries(Dictionary<string, BtDeviceEntry> devices)
         {
-            if (devices == null || devices.Count == 0) return;
+            PopulateHidGamepadBatteries(devices, false);
+        }
+
+        private static void PopulateHidGamepadBatteries(Dictionary<string, BtDeviceEntry> devices, bool includeUsbWired)
+        {
+            if (devices == null) return;
+            if (!includeUsbWired && devices.Count == 0) return;
 
             bool anyMissing = false;
             BtDeviceEntry singleGamepadFallback = null;
@@ -1001,10 +1033,12 @@ namespace Mando
                     missingGamepadCount++;
                 }
             }
-            if (!anyMissing) return;
+            if (!includeUsbWired && !anyMissing) return;
             if (missingGamepadCount != 1) singleGamepadFallback = null;
 
             IntPtr devInfoSet = IntPtr.Zero;
+            IntPtr detailPtr = IntPtr.Zero;
+            uint detailBufCap = 0;
             try
             {
                 Guid hidGuid;
@@ -1016,6 +1050,9 @@ namespace Mando
                 ifData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
                 DEVPROPKEY parentKey = DEVPKEY_Device_Parent;
                 byte[] parentBuf = new byte[1024];
+                int detailCbSize = IntPtr.Size == 8 ? 8 : 6;
+                detailBufCap = 1024;
+                detailPtr = Marshal.AllocHGlobal((int)detailBufCap);
 
                 for (uint i = 0; SetupDiEnumDeviceInterfaces(devInfoSet, IntPtr.Zero, ref hidGuid, i, ref ifData); i++)
                 {
@@ -1026,23 +1063,23 @@ namespace Mando
                     SetupDiGetDeviceInterfaceDetailW(devInfoSet, ref ifData, IntPtr.Zero, 0, out reqSize, ref devData);
                     if (reqSize == 0 || reqSize > 4096) continue;
 
-                    IntPtr detailPtr = Marshal.AllocHGlobal((int)reqSize);
-                    string path = null;
-                    try
-                    {
-                        Marshal.WriteInt32(detailPtr, IntPtr.Size == 8 ? 8 : 6);
-                        devData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
-                        if (!SetupDiGetDeviceInterfaceDetailW(devInfoSet, ref ifData, detailPtr, reqSize, out reqSize, ref devData))
-                        {
-                            continue;
-                        }
-                        path = Marshal.PtrToStringUni(new IntPtr(detailPtr.ToInt64() + 4));
-                    }
-                    finally
+                    if (reqSize > detailBufCap)
                     {
                         Marshal.FreeHGlobal(detailPtr);
+                        detailPtr = Marshal.AllocHGlobal((int)reqSize);
+                        detailBufCap = reqSize;
                     }
+
+                    Marshal.WriteInt32(detailPtr, detailCbSize);
+                    devData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                    if (!SetupDiGetDeviceInterfaceDetailW(devInfoSet, ref ifData, detailPtr, reqSize, out reqSize, ref devData))
+                    {
+                        continue;
+                    }
+                    string path = Marshal.PtrToStringUni(new IntPtr(detailPtr.ToInt64() + 4));
                     if (string.IsNullOrEmpty(path)) continue;
+                    // Fast pre-filter: Sony VID 0x054C always appears in USB/BT HID interface paths
+                    if (path.IndexOf("054c", StringComparison.OrdinalIgnoreCase) < 0) continue;
 
                     SafeFileHandle h = null;
                     try
@@ -1082,6 +1119,9 @@ namespace Mando
                             parentId = Encoding.Unicode.GetString(parentBuf, 0, len).TrimEnd('\0');
                         }
 
+                        bool isUsbParent = !string.IsNullOrEmpty(parentId) &&
+                                           parentId.IndexOf("USB\\", StringComparison.OrdinalIgnoreCase) >= 0;
+
                         BtDeviceEntry matched = null;
                         if (!string.IsNullOrEmpty(parentId))
                         {
@@ -1095,11 +1135,37 @@ namespace Mando
                                 }
                             }
                         }
-                        if (matched == null && singleGamepadFallback != null && !singleGamepadFallback.Battery.HasValue)
+                        if (matched == null && !isUsbParent && singleGamepadFallback != null && !singleGamepadFallback.Battery.HasValue)
                         {
                             matched = singleGamepadFallback;
                         }
-                        if (matched == null || !matched.Connected || matched.Battery.HasValue) continue;
+
+                        if (matched == null)
+                        {
+                            if (includeUsbWired && isUsbParent)
+                            {
+                                int usbPct;
+                                bool usbCharging;
+                                if (TryReadDs4Battery(h, caps, out usbPct, out usbCharging))
+                                {
+                                    string usbKey = "USB_DS4_" + attr.ProductID.ToString("X4");
+                                    if (!devices.ContainsKey(usbKey))
+                                    {
+                                        BtDeviceEntry usbEntry = new BtDeviceEntry();
+                                        usbEntry.Address = usbKey;
+                                        usbEntry.Name = "DualShock 4 (USB)";
+                                        usbEntry.Connected = true;
+                                        usbEntry.Battery = usbPct;
+                                        usbEntry.Charging = usbCharging;
+                                        usbEntry.Category = "gamepad";
+                                        devices[usbKey] = usbEntry;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (!matched.Connected || matched.Battery.HasValue) continue;
 
                         int pct;
                         bool charging;
@@ -1125,6 +1191,10 @@ namespace Mando
             }
             finally
             {
+                if (detailPtr != IntPtr.Zero)
+                {
+                    try { Marshal.FreeHGlobal(detailPtr); } catch { }
+                }
                 if (devInfoSet != IntPtr.Zero && devInfoSet != INVALID_HANDLE_VALUE)
                 {
                     try { SetupDiDestroyDeviceInfoList(devInfoSet); } catch { }
@@ -1375,28 +1445,25 @@ namespace Mando
                         CachedRadioOn = radioOn;
                         CachedRadioUtc = DateTime.UtcNow;
                     }
-                    if (!radioOn)
-                    {
-                        StoreBatteryCacheSnapshot("[]", false);
-                        return;
-                    }
-
                     string json = "[]";
                     try
                     {
-                        Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
                         Dictionary<string, BtDeviceEntry> connected = new Dictionary<string, BtDeviceEntry>(StringComparer.OrdinalIgnoreCase);
-                        foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
+                        if (radioOn)
                         {
-                            if (kv.Value != null && kv.Value.Connected)
+                            Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
+                            foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
                             {
-                                connected[kv.Key] = kv.Value;
+                                if (kv.Value != null && kv.Value.Connected)
+                                {
+                                    connected[kv.Key] = kv.Value;
+                                }
                             }
                         }
 
+                        PopulateBatteries(connected, true);
                         if (connected.Count > 0)
                         {
-                            PopulateBatteries(connected);
                             json = BuildConnectedBatteriesJsonFromMap(connected);
                         }
                     }
@@ -1406,7 +1473,7 @@ namespace Mando
                         json = "[]";
                     }
 
-                    StoreBatteryCacheSnapshot(json, true);
+                    StoreBatteryCacheSnapshot(json, radioOn);
                 }
                 finally
                 {
@@ -1437,24 +1504,14 @@ namespace Mando
             string currentJson;
             lock (BatteryCacheLock)
             {
-                if (!radioOn)
+                currentJson = CachedBatteriesJson;
+                if (CachedBatteriesRadioOn != radioOn || (now - CachedBatteriesUtc).TotalMilliseconds >= BATTERY_CACHE_TTL_MS)
                 {
-                    CachedBatteriesJson = "[]";
-                    CachedBatteriesUtc = now;
-                    CachedBatteriesRadioOn = false;
-                    currentJson = "[]";
-                    if ((now - radioUtc).TotalMilliseconds >= RADIO_BG_STALE_MS)
-                    {
-                        needRefresh = true;
-                    }
+                    needRefresh = true;
                 }
-                else
+                else if (!radioOn && (now - radioUtc).TotalMilliseconds >= RADIO_BG_STALE_MS)
                 {
-                    currentJson = CachedBatteriesJson;
-                    if (!CachedBatteriesRadioOn || (now - CachedBatteriesUtc).TotalMilliseconds >= BATTERY_CACHE_TTL_MS)
-                    {
-                        needRefresh = true;
-                    }
+                    needRefresh = true;
                 }
             }
             if (needRefresh)
@@ -1473,7 +1530,20 @@ namespace Mando
                 Program.SetBluetoothState(radioOn);
                 Dictionary<string, BtDeviceEntry> map = EnumerateDevices();
                 PopulateBatteries(map);
-                StoreBatteryCacheSnapshot(radioOn ? BuildConnectedBatteriesJsonFromMap(map) : "[]", radioOn);
+
+                Dictionary<string, BtDeviceEntry> statsMap = new Dictionary<string, BtDeviceEntry>(StringComparer.OrdinalIgnoreCase);
+                if (radioOn)
+                {
+                    foreach (KeyValuePair<string, BtDeviceEntry> kv in map)
+                    {
+                        if (kv.Value != null && kv.Value.Connected)
+                        {
+                            statsMap[kv.Key] = kv.Value;
+                        }
+                    }
+                }
+                PopulateHidGamepadBatteries(statsMap, true);
+                StoreBatteryCacheSnapshot(BuildConnectedBatteriesJsonFromMap(statsMap), radioOn);
 
                 List<BtDeviceEntry> list = new List<BtDeviceEntry>(map.Values);
                 list.Sort(delegate(BtDeviceEntry a, BtDeviceEntry b)
@@ -1637,6 +1707,8 @@ namespace Mando
                 BluetoothLEAdvertisementWatcher bleWatcher = null;
                 TypedEventHandler<BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementReceivedEventArgs> bleHandler = null;
                 bool bleSubscribed = false;
+                lock (DiscoverLock)
+                {
                 try
                 {
                     try
@@ -1685,7 +1757,6 @@ namespace Mando
                         AppLogger.LogError("BluetoothManager.DiscoverBleStart", ex);
                     }
 
-                    lock (DiscoverLock)
                     {
                         List<IntPtr> radios = OpenRadioHandles();
                         try
@@ -1775,6 +1846,7 @@ namespace Mando
                             try { bleWatcher.Received -= bleHandler; } catch { }
                         }
                     }
+                }
                 }
 
                 List<BtDeviceEntry> list;

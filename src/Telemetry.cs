@@ -295,7 +295,7 @@ namespace Mando
                     bool sentClose = false;
                     int closeAttempts = 0;
                     int cleanChecksAfterClose = 0;
-                    for (int i = 0; i < 60; i++)
+                    for (int i = 0; i < 60 && Running; i++)
                     {
                         if (i >= 3 && IsProcessRunning("SWGoH")) return;
 
@@ -311,7 +311,7 @@ namespace Mando
                                 }
                                 sentClose = true;
                                 closeAttempts++;
-                                Thread.Sleep(450);
+                                if (ShutdownEvent.WaitOne(450)) return;
                                 continue;
                             }
                         }
@@ -320,7 +320,7 @@ namespace Mando
                             cleanChecksAfterClose++;
                             if (cleanChecksAfterClose >= 5) return;
                         }
-                        Thread.Sleep(200);
+                        if (ShutdownEvent.WaitOne(200)) return;
                     }
                 }
                 catch { }
@@ -343,6 +343,7 @@ namespace Mando
             DateTime lastNetUtc = DateTime.MinValue;
             long prevRx = -1, prevTx = -1;
             double netDown = 0, netUp = 0;
+            MEMORYSTATUSEX mem = new MEMORYSTATUSEX();
 
             while (Running)
             {
@@ -489,7 +490,6 @@ namespace Mando
                         }
                     }
 
-                    MEMORYSTATUSEX mem = new MEMORYSTATUSEX();
                     double rUsed = 0, rTotal = 0, rPct = 0;
                     if (GlobalMemoryStatusEx(mem))
                     {
@@ -602,6 +602,7 @@ namespace Mando
 
             if (pids.Count == 0) return found;
 
+            StringBuilder sb = new StringBuilder(256);
             EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
                 if (!IsWindowVisible(hWnd) || IsWindowCloaked(hWnd)) return true;
@@ -611,10 +612,13 @@ namespace Mando
                 if (!pids.Contains(pid)) return true;
                 int len = GetWindowTextLength(hWnd);
                 if (len <= 0) return true;
-                StringBuilder sb = new StringBuilder(len + 1);
-                GetWindowText(hWnd, sb, sb.Capacity);
-                string title = sb.ToString();
-                if (!string.IsNullOrEmpty(titleContains) && title.IndexOf(titleContains, StringComparison.OrdinalIgnoreCase) < 0) return true;
+                if (!string.IsNullOrEmpty(titleContains))
+                {
+                    sb.Length = 0;
+                    if (sb.Capacity < len + 1) sb.EnsureCapacity(len + 1);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    if (sb.ToString().IndexOf(titleContains, StringComparison.OrdinalIgnoreCase) < 0) return true;
+                }
                 found.Add(hWnd);
                 return true;
             }, IntPtr.Zero);
@@ -1020,7 +1024,7 @@ namespace Mando
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                for (int i = 0; i < 200; i++)
+                for (int i = 0; i < 200 && Running; i++)
                 {
                     try
                     {
@@ -1028,7 +1032,7 @@ namespace Mando
                         if (wins != null && wins.Count > 0)
                         {
                             PlaceWindowOnScreen(wins[0], useSecondary, maximize);
-                            Thread.Sleep(180);
+                            if (ShutdownEvent.WaitOne(180)) return;
                             List<IntPtr> wins2 = finder();
                             if (wins2 != null && wins2.Count > 0)
                             {
@@ -1038,7 +1042,7 @@ namespace Mando
                         }
                     }
                     catch { }
-                    Thread.Sleep(40);
+                    if (ShutdownEvent.WaitOne(40)) return;
                 }
             });
         }
@@ -1244,13 +1248,20 @@ namespace Mando
             return Encoding.Default.GetString(data, offset, len).Trim();
         }
 
+        private static long NextAbProbeTicks = 0;
+        private static long NextRtssProbeTicks = 0;
+        private const long MmfMissingBackoffTicks = 3000L * TimeSpan.TicksPerMillisecond;
+
         private static void ReadAfterburner(Dictionary<string, double> ab)
         {
+            long nowTicks = DateTime.UtcNow.Ticks;
+            if (nowTicks < Interlocked.Read(ref NextAbProbeTicks)) return;
             try
             {
                 using (MemoryMappedFile mmf = MemoryMappedFile.OpenExisting("MAHMSharedMemory", MemoryMappedFileRights.Read))
                 using (MemoryMappedViewAccessor acc = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
                 {
+                    Interlocked.Exchange(ref NextAbProbeTicks, 0);
                     uint sig = acc.ReadUInt32(0);
                     if (sig != 0x4D41484D) return;
                     uint headerSize = acc.ReadUInt32(8);
@@ -1274,6 +1285,10 @@ namespace Mando
                     }
                 }
             }
+            catch (FileNotFoundException)
+            {
+                Interlocked.Exchange(ref NextAbProbeTicks, nowTicks + MmfMissingBackoffTicks);
+            }
             catch { }
         }
 
@@ -1282,11 +1297,14 @@ namespace Mando
             fps = -1;
             frametime = -1;
             appName = "";
+            long nowTicks = DateTime.UtcNow.Ticks;
+            if (nowTicks < Interlocked.Read(ref NextRtssProbeTicks)) return;
             try
             {
                 using (MemoryMappedFile mmf = MemoryMappedFile.OpenExisting("RTSSSharedMemoryV2", MemoryMappedFileRights.Read))
                 using (MemoryMappedViewAccessor acc = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
                 {
+                    Interlocked.Exchange(ref NextRtssProbeTicks, 0);
                     uint sig = acc.ReadUInt32(0);
                     if (sig != 0x52545353) return;
                     uint appEntrySize = acc.ReadUInt32(8);
@@ -1348,6 +1366,10 @@ namespace Mando
                     }
                 }
             }
+            catch (FileNotFoundException)
+            {
+                Interlocked.Exchange(ref NextRtssProbeTicks, nowTicks + MmfMissingBackoffTicks);
+            }
             catch { }
         }
 
@@ -1368,7 +1390,7 @@ namespace Mando
             gpuTemp = -1;
             gpuUsage = -1;
 
-            Dictionary<string, double> ab = new Dictionary<string, double>();
+            Dictionary<string, double> ab = new Dictionary<string, double>(32);
             ReadAfterburner(ab);
             if (ab.Count > 0)
             {
@@ -1468,7 +1490,7 @@ namespace Mando
 
         public static string GetStatusSummary()
         {
-            Dictionary<string, double> ab = new Dictionary<string, double>();
+            Dictionary<string, double> ab = new Dictionary<string, double>(32);
             ReadAfterburner(ab);
             bool nv;
             lock (StatsLock) { nv = NvAvailable; }
@@ -1532,7 +1554,7 @@ namespace Mando
             {
                 return DemoSimulator.BuildStatsJson(Interlocked.Read(ref CachedUiVersion), CurrentTheme, AppConfig.BuildClientConfigJson());
             }
-            Dictionary<string, double> ab = new Dictionary<string, double>();
+            Dictionary<string, double> ab = new Dictionary<string, double>(32);
             ReadAfterburner(ab);
             bool abActive = ab.Count > 0;
 

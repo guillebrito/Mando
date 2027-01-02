@@ -51,7 +51,6 @@ namespace Mando
         private UiPalette Palette;
         private List<AppConfig.CustomButtonConfig> Buttons = new List<AppConfig.CustomButtonConfig>();
         private int _selectedDataIndex = -1;
-        private bool _collapsedPreview = false;
 
         private readonly List<TileSlot> TileSlots = new List<TileSlot>();
         private readonly List<Rectangle> EmptySlots = new List<Rectangle>();
@@ -111,11 +110,6 @@ namespace Mando
             MetaFont = new Font("Segoe UI", 7.75f, FontStyle.Regular);
         }
 
-        public bool CollapsedPreview
-        {
-            get { return _collapsedPreview; }
-        }
-
         public int SelectedDataIndex
         {
             get { return _selectedDataIndex; }
@@ -148,16 +142,6 @@ namespace Mando
             _selectedDataIndex = selectedDataIndex;
             HoverSlot = -1;
             HoverChip = -1;
-            RecalculateLayout();
-            this.Invalidate();
-        }
-
-        public void SetCollapsedPreview(bool collapsed)
-        {
-            if (_collapsedPreview == collapsed) return;
-            CancelDragInternal(false);
-            _collapsedPreview = collapsed;
-            HoverSlot = -1;
             RecalculateLayout();
             this.Invalidate();
         }
@@ -249,7 +233,7 @@ namespace Mando
                 {
                     hiddenIndices.Add(i);
                 }
-                else if (_collapsedPreview || !b.CollapsedOnly)
+                else
                 {
                     visibleIndices.Add(i);
                 }
@@ -275,19 +259,9 @@ namespace Mando
             int innerH = Math.Max(40, BezelRect.Height - bezelPadTop - bezelPadBottom);
             int panelGap = 10;
 
-            int leftW;
-            if (_collapsedPreview)
-            {
-                leftW = (int)Math.Round(innerW * 0.085);
-                if (leftW < 44) leftW = 44;
-                if (leftW > 62) leftW = 62;
-            }
-            else
-            {
-                leftW = (int)Math.Round(innerW * 0.37);
-                if (leftW < 150) leftW = Math.Min(150, innerW / 2);
-                if (leftW > 260) leftW = 260;
-            }
+            int leftW = (int)Math.Round(innerW * 0.30);
+            if (leftW < 110) leftW = Math.Min(110, innerW / 2);
+            if (leftW > 185) leftW = 185;
 
             LeftPanelRect = new Rectangle(innerX, innerY, leftW, innerH);
             RightPanelRect = new Rectangle(
@@ -304,10 +278,10 @@ namespace Mando
                 Math.Max(20, RightPanelRect.Width - rightPad * 2),
                 Math.Max(20, RightPanelRect.Height - rightPad * 2 - headerH));
 
-            GridCols = _collapsedPreview ? 6 : 4;
+            GridCols = (visibleIndices.Count <= 12) ? 4 : ((visibleIndices.Count <= 15) ? 5 : 6);
             GridRows = Math.Max(3, (visibleIndices.Count + GridCols - 1) / GridCols);
 
-            int tileGap = _collapsedPreview ? 5 : 7;
+            int tileGap = (GridCols >= 6) ? 5 : 7;
             int availW = Math.Max(10, GridAreaRect.Width - tileGap * (GridCols - 1));
             int availH = Math.Max(10, GridAreaRect.Height - tileGap * (GridRows - 1));
             int tileW = availW / GridCols;
@@ -506,15 +480,8 @@ namespace Mando
                     }
                 }
 
-                // Left panel (media player or slim rail)
-                if (_collapsedPreview)
-                {
-                    DrawCollapsedRail(g, LeftPanelRect);
-                }
-                else
-                {
-                    DrawExpandedPlayer(g, LeftPanelRect);
-                }
+                // Left panel (compact media player)
+                DrawExpandedPlayer(g, LeftPanelRect);
 
                 // Right panel (grid)
                 DrawRightGridPanel(g, RightPanelRect);
@@ -688,69 +655,13 @@ namespace Mando
             }
         }
 
-        private void DrawCollapsedRail(Graphics g, Rectangle r)
-        {
-            DrawCardSurface(g, r, 10);
-
-            int pad = 7;
-            int size = Math.Max(24, Math.Min(36, r.Width - pad * 2));
-            int gap = 8;
-            int totalH = size * 5 + gap * 4;
-            int startX = r.X + (r.Width - size) / 2;
-            int startY = r.Y + (r.Height - totalH) / 2;
-            if (startY < r.Y + 8)
-            {
-                gap = 5;
-                totalH = size * 5 + gap * 4;
-                startY = r.Y + Math.Max(6, (r.Height - totalH) / 2);
-            }
-
-            for (int i = 0; i < 5; i++)
-            {
-                Rectangle itemR = new Rectangle(startX, startY + i * (size + gap), size, size);
-                bool isPlay = (i == 2);
-                Color bg = isPlay ? Palette.Accent : Palette.Elevated;
-                Color border = isPlay ? Palette.Accent : Palette.Border;
-                Color fg = isPlay ? Palette.AccentText : Palette.TextSecondary;
-
-                using (GraphicsPath ip = ThemeHelper.CreateRoundedRect(itemR, 8))
-                using (SolidBrush ib = new SolidBrush(bg))
-                using (Pen ipen = new Pen(border, 1f))
-                {
-                    g.FillPath(ib, ip);
-                    g.DrawPath(ipen, ip);
-                }
-
-                if (i == 0)
-                {
-                    DrawDoubleChevronRight(g, itemR, fg);
-                }
-                else if (i == 1)
-                {
-                    DrawMusicNoteGlyph(g, itemR, Palette.Muted);
-                }
-                else if (i == 2)
-                {
-                    DrawMediaPlayGlyph(g, itemR, fg);
-                }
-                else if (i == 3)
-                {
-                    DrawMediaNextGlyph(g, itemR, fg);
-                }
-                else
-                {
-                    DrawSpeakerGlyph(g, itemR, fg);
-                }
-            }
-        }
-
         private void DrawRightGridPanel(Graphics g, Rectangle r)
         {
             DrawCardSurface(g, r, 10);
 
             // Header
             int pad = 10;
-            string title = _collapsedPreview ? "Accesos Rápidos · Contraído" : "Accesos Rápidos";
+            string title = "Accesos Rápidos";
             Rectangle titleRect = new Rectangle(r.X + pad + 2, r.Y + pad - 1, Math.Max(40, r.Width - pad * 2 - 54), 20);
             TextRenderer.DrawText(
                 g,
@@ -810,7 +721,7 @@ namespace Mando
         {
             if (r.Width < 12 || r.Height < 12) return;
 
-            int radius = _collapsedPreview ? 7 : 8;
+            int radius = (GridCols >= 6) ? 7 : 8;
             Color fill = Palette.Elevated;
             Color border = Palette.Border;
             float borderWidth = 1f;
@@ -889,16 +800,6 @@ namespace Mando
                 return;
             }
 
-            // Corner indicator for CollapsedOnly tiles when viewing collapsed 6x3 mode
-            if (_collapsedPreview && btn.CollapsedOnly)
-            {
-                Rectangle dotR = new Rectangle(r.Right - 9, r.Y + 4, 5, 5);
-                using (SolidBrush db = new SolidBrush(Palette.Accent))
-                {
-                    g.FillEllipse(db, dotR);
-                }
-            }
-
             // Compute icon & label layout
             bool showLabel = (r.Height >= 40 && r.Width >= 34);
             int labelH = showLabel ? 17 : 0;
@@ -907,7 +808,7 @@ namespace Mando
 
             int availIconH = r.Height - topPad - labelH - bottomBarPad - 2;
             int iconSize = Math.Min(r.Width - 14, availIconH);
-            int maxIcon = _collapsedPreview ? 24 : 30;
+            int maxIcon = (GridCols >= 6) ? 24 : 30;
             if (iconSize > maxIcon) iconSize = maxIcon;
             if (iconSize < 14) iconSize = 14;
 
@@ -960,7 +861,7 @@ namespace Mando
             {
                 Rectangle labelRect = new Rectangle(r.X + 3, iconRect.Bottom + 1, r.Width - 6, labelH);
                 Color textCol = isSelected || isDropTarget ? Palette.Text : Palette.TextSecondary;
-                Font useFont = _collapsedPreview ? MetaFont : LabelFont;
+                Font useFont = (GridCols >= 6) ? MetaFont : LabelFont;
                 TextRenderer.DrawText(
                     g,
                     SafeLabel(btn),
@@ -979,7 +880,7 @@ namespace Mando
 
             // Soft drop shadow
             Rectangle shadowRect = new Rectangle(ghostRect.X + 2, ghostRect.Y + 4, gw, gh);
-            using (GraphicsPath sp = ThemeHelper.CreateRoundedRect(shadowRect, _collapsedPreview ? 7 : 8))
+            using (GraphicsPath sp = ThemeHelper.CreateRoundedRect(shadowRect, (GridCols >= 6) ? 7 : 8))
             using (SolidBrush sb = new SolidBrush(Color.FromArgb(95, 0, 0, 0)))
             {
                 g.FillPath(sb, sp);
@@ -1442,20 +1343,6 @@ namespace Mando
                 pen.LineJoin = LineJoin.Round;
                 g.DrawLines(pen, new PointF[] { new PointF(cx - 1f, cy - 3.5f), new PointF(cx - 4.5f, cy), new PointF(cx - 1f, cy + 3.5f) });
                 g.DrawLines(pen, new PointF[] { new PointF(cx + 3.5f, cy - 3.5f), new PointF(cx, cy), new PointF(cx + 3.5f, cy + 3.5f) });
-            }
-        }
-
-        private void DrawDoubleChevronRight(Graphics g, Rectangle r, Color color)
-        {
-            float cx = r.X + r.Width / 2f;
-            float cy = r.Y + r.Height / 2f;
-            using (Pen pen = new Pen(color, 1.5f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-                g.DrawLines(pen, new PointF[] { new PointF(cx - 3.5f, cy - 3.5f), new PointF(cx, cy), new PointF(cx - 3.5f, cy + 3.5f) });
-                g.DrawLines(pen, new PointF[] { new PointF(cx + 1f, cy - 3.5f), new PointF(cx + 4.5f, cy), new PointF(cx + 1f, cy + 3.5f) });
             }
         }
 
